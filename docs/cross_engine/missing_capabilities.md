@@ -78,9 +78,9 @@
   - `break_kernel`：实体类注册表（64 类、4096 个 Actor）、关卡、ActionMap、Area、物品/背包/武器，经 `core_app_runtime` 进入 `core_app`（`:1943-1944`）。
   - 测试 `test_ecs_replication`、`test_world_merge`、`test_world_session`、`test_break_kernel_*`、`test_break_kernel_target_contract`。
 - **仍缺：**
-  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World、跨 World 持久身份（`docs/Implementation_Status.md` 约 14157 行；`docs/design/runtime_network.md:473`）。
+  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，尚未接入线上格式（`docs/Implementation_Status.md` 约 14157 行；`docs/design/runtime_network.md:473`）。
   - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；AOI scope 谓词未被 Publication/Runtime adapter/`core_app --world-replication` 调用（`ecs_snapshot_replication_aoi.md:369`）。
-  - 关卡中每连接一个由其输入驱动的用户实体、物理角色、槽实体与持久身份绑定（`core_app_integration.md:2072`）。
+  - 关卡中每连接一个由其输入驱动的用户实体、物理角色与槽实体身份已由 `--level-users`（`8223d3ab`）和组件 10（`0f50fb87`）交付（`core_app_integration.md:2072`）。
   - 用组件代替 Cry 的代理/扩展体系，这是设计取舍，不计为缺口。
 
 ### 3. 世界 / 场景
@@ -135,9 +135,9 @@
   - 2026-12-12 hitscan 服务端起点：注册回调的 `BreakCombatSession` 以服务端起点（core_app 为 User 位置 + 0.25 眼高）射向客户端声称命中点结算 hitscan，客户端 origin 不再决定起点和遮挡；回调失败/非 finite/退化/重合时拒绝且不标记 replay。`max_distance` 仍来自客户端；本项交付时 projectile 发射参数也来自客户端（Cry 普通子弹 CBullet 经 `NetShoot` 从服务端起点发射），该缺口已由下一项收窄；hitscan 射线截断在声称点是 Break 自身限制；散布、helper/weaponPosition、准星辅助、回溯起点不交付。证据 `CRY-NETWORK-HITSCAN-SERVER-ORIGIN-001`（Session unit + core_app component + 测试客户端/真实服务端两进程 Linux loopback）；生产 remote fire 走 projectile 路径，未覆盖 hitscan 分支（弹丸路径自 `19d22cda` 起调用同一回调）。Task 4 fresh 门禁（代码 HEAD `4b07f149`）：未过滤 674 = 670 PASS + 4 SKIP + 0 FAIL，fuzz 36/36，ASan+UBSan/LSan 36/36，origin_tamper ASan 重复 10/10、普通树 0/20 失败，TSan 直接 153/153；生产 full-process Lua/core_app TSan NOT RUN；macOS 50 仅配置。首轮交付已将 `origin/cryengine-behavior-parity` 从 `2b10771de8ff2b38e31f9bba0cd6bdb454d553cc` 普通 fast-forward 到验证提交 `c898552b68c699fcc51e0f698f527768caeaf908`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。验证提交精确 HEAD 三项合同 **3/3 PASS（173.20 秒）**。本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。
   - 2026-12-12 projectile 服务端起点：注册回调时，弹丸与 hitscan 共用同一 helper，从服务端起点（User 位置 + 0.25 眼高）射向客户端声称命中点发射，BRPJ SPAWN 初始位置/方向为服务端值，飞行不截断（仅此一点与 Cry `Launch` 一致；继承速度未按开火方向点积缩放）；拒绝条件与 hitscan 相同且在占用 pending/发射前。证据 `CRY-NETWORK-PROJECTILE-SERVER-ORIGIN-001`（source-derived + Session unit + 测试客户端/真实 core_app 服务端两进程 Linux loopback `test_core_app_network_combat_projectile_origin_tamper`）；诚实模式不区分起点来源，生产 fire-only/remote fire 路径不检查起点，只靠既有数值回归。仍缺射程上限、散布、准星辅助、helper/weaponPosition、回溯起点、继承速度按开火方向点积缩放（Cry `GetFiringVelocity`）、serverSpawn 弹药类型（Cry 沿用客户端参数，Break 无对应类型）。fresh 门禁（代码 HEAD `34b91b38`）：未过滤 675 = 671 PASS + 4 SKIP + 0 FAIL、fuzz 36/36、ASan 37/37（两项 tamper 各 10/10）、TSan 直接 157/157；既有 `test_core_app_network_remote_projectile_production_lethal` 偶发失败（`576b8392` 8/120、HEAD 3/190，第 16 发偶为 BLOCKED）不是本切片引入，待下一切片修复。首轮交付已将 `origin/cryengine-behavior-parity` 从 `576b839200a8df83eda17a9066988a53b456755f` 普通 fast-forward 到验证提交 `7a80023bf262f56e8e41f0ad01a1a7b833fdceee`，post-push `ls-remote` 一致；Actions 无行，CI **NOT RUN**（不是 PASS）；PR=`[]` 且未创建；无强推或 master 合并。验证提交精确 HEAD 三项合同 **3/3 PASS（179.01 秒）**。本最终状态提交不包含自身 SHA、不声称自身已推送，其精确 HEAD 须重跑三项合同后由主代理 fast-forward，此前 **PENDING**。macOS 51 仅配置。
   - 通用 Aspect schema 协商、通用多人/NPC/跨 World 身份和真实远端 Actor 表现；当前固定 combat 8-schema 的 Aspect receive 及 BRCE/Aspect 收敛不再列为完全缺失，BRCE receive 也不再列为完全缺失。生产服务端 DEATH/REVIVE 新证据仍开放。
-  - Session/bridge 的完整接线：BRWD message ID、registry、fragment 映射、认证 phase、completion drain（`session_protocol.md:332`）。
+  - Session/bridge 接线已由 `a900c257` 交付：BRWD message ID、registry、fragment 映射、认证 phase、completion drain 都在 `0x400A`/`0x400B` 上（`session_protocol.md:332`）。
   - 完整 sanitizer suite 与远端验收仍未完成。`core_app` 网络默认 OFF；生产服务端的 World 自动 rebaseline 已由 `net_world_advance_level()` 交付。2026-12-10 新增正式 `core_app_remote` 和 `core_app --connect` 只读 World 接收器，已由生产进程间的 TLS/AUTH/full/delta/换代验证；它不是共享 live World 或完整游戏客户端。
-  - 2026-12-10 已有独立客户端真实角色预测、权威校正和 pending 回放证据（`test_core_app_network_character_prediction`），使用 76 字节 BRLC、真实 BRCC 和 `BreakPrediction`。仍缺完整生产客户端、预测器与生产 `break_ecs_replication` 快照流的完整接线、跨连接共享 live World，以及跨机/远端验收；本项不再描述为真实角色回滚或生产 World 接收完全未实现。
+  - 2026-12-10 已有独立客户端真实角色预测、权威校正和 pending 回放证据（`test_core_app_network_character_prediction`），使用 76 字节 BRLC、真实 BRCC 和 `BreakPrediction`。生产客户端已由 `11393b37` 交付只读 World 接收器，预测器接线由 `3c907e3a` 交付；仍缺跨连接共享 live World 与跨机/远端验收；本项不再描述为真实角色回滚或生产 World 接收完全未实现。
   - 认证后端、分布式 Cell、Lua logic callback、editor RPC（`runtime_network.md:19`）。
   - QUIC：Windows、IPv6、连接迁移上报、datagram 与 `break_replay_window` 接线（`quic_transport.md:248`）。
   - 让网络 lane 在 CI 中真正运行：需要 Snowflake 凭证，或不依赖私有仓库的构建方式。
@@ -205,7 +205,7 @@
   - 扩展事件、音乐、HRTF、DSP 链没有生产调用者：`core_app` 仍用 `audio_play_3d_source`（`core_app_audio.c:419`），拾取声只发 PLAY_3D、不跟随用户移动。
   - 没有任何听测结论，没有真实麦克风/扬声器验证（`audio_extended.md:16`、`:386`）；arm64 只有 QEMU 证据（`:453`）。
   - 语音编码只有 IMA ADPCM（BRV2），没有 Opus；多声道 AEC 与立体声参考未做（`audio_extended.md:211`、`:223`）。
-  - 对端混音器未接入应用，`core_app` 没有客户端模式（`core_app_integration.md:1776`）。
+  - 对端混音器未接入应用；`core_app` 自 `11393b37` 起有只读生产客户端 `--connect`，它不接收语音（`core_app_integration.md:1776`）。
   - 音频资产管线：未核实。
 
 ### 11. 资产 / 热重载
@@ -311,9 +311,9 @@
   - 测试 `test_world_stream_job`、`test_world_stream_world`、`test_break_cell_handoff`、`test_break_replication_fragment`、`test_break_replication_session`、`test_core_app_network_world_prediction_interest`。
 - **仍缺：**
   - 分布式 Cell 服务与世界持久化：只有库与进程内/本机测试，没有服务端部署（`runtime_network.md:19`）。
-  - 接收方 inbound 应用到 simulation、共享 live World、预测回滚（`runtime_network.md:473`）。
+  - 接收方 inbound 应用到 simulation、共享 live World；预测回滚已交付生产客户端（`3c907e3a`，`runtime_network.md:473`）。
   - 完整资产链（`ecs_snapshot_replication_aoi.md:283`）。
-  - `core_app` 的兴趣裁剪默认不裁剪固定诊断对象，需要 `--level-user-interest-radius`（`runtime_world_aoi_integration.md:245`）；`break_aoi` 网格未接入 `core_app`。
+  - `core_app` 的兴趣裁剪默认不裁剪固定诊断对象，需 `--level-user-interest-radius` 加 `--interest-cull-fixed-objects`（`de96f8af`，`runtime_world_aoi_integration.md:245`）；`break_aoi` 网格未接入 `core_app`。
   - 流式 IO 优先级与大世界工具链。
 
 ## 与 Break 的比较边界
@@ -1927,3 +1927,7 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 | CrySystem | XML 是受限格式；插件只做哈希白名单 | XML：BOM、数值引用、硬上限已按参考语料对齐；插件：参考没有任何校验，哈希白名单比参考更严，不做 | `docs/design/system_extensions.md` 2026-12-13 各节 |
 
 不在上表模块中、仍未覆盖的参考部分：CryFont（排版、字体描述加载、字形四边形、纹理槽缓存、myui 光栅化与 CPU 合成已移植，合成结果经 RHI 在真实 GPU 上逐像素一致，见 `docs/design/font_layout.md`；GPU 直接绘制字形四边形已交付，含 64 种混合组合、逐调用不可变资源及 Vulkan/OpenGL 真实 GPU 对照；统一 canvas 批处理接入和 D3D12/Metal 真机验收未做）、CryMovie（过场：样条、TCB 向量/旋转、离散轨道、播放（含在 Animate 中播放与停止序列）、序列与序列库（`<SequenceData>`）、参考 `CreateNodeInternal` 的全部八种节点（实体、导演、相机、控制台变量、脚本变量、材质、事件、组，含 ParentNode 关系）、导演的子序列轨道与父序列过场标志合并、实体节点的 Noise、LookAt、Sound、Expression、Facial Sequence 与角色动画轨道、相机的 FOV / 景深 / 焦点 / Shake 轨道、视图系统的相机交接与混合（真实设备上 Vulkan 与 OpenGL 截图核对）、视图震屏、ViewShake 与 ViewShakeEx 流图节点逻辑及其 break_flow/core_app 接入（含本地实体判定、Trigger/Frequency/Stop 端口激活、失败回滚与加载清理）、`Environment/Shake.cpp` 的距离衰减视图更新及 core_app 显式配置源接入（正式 Shake 单源关卡实体已接入（无绘制 id 8，多源与代理扩展体系未做）；Lua 沙箱已交付有界只读嵌套值查询，Lua Properties 已接入 `shake.lua`，显式源属性、位置与启用状态的 checkpoint v6 及 v5 读取已交付，MovieView 瞬态不随该切片序列化，见 `docs/design/movie_sequence.md` 第 55、58、65 节）、视锥默认值、YPR 转换数学与 Camera:Camera / Camera:CameraYPR 节点事件逻辑、VECTOR/标量输入激活、定期 Update 及 core_app 系统相机接入（含真实 Vulkan/OpenGL 对照），以及 core_app `--movie` 已交付；脚本变量节点已接入 core_app 的 director Lua 模块，材质节点已接入 core_app 命名材质（diffuse 同步 WorldObject；specular/shininess/自定义参数为运行时状态，未虚构 PBR 映射，emissive 已进入 WorldObject 着色器；opacity 已支持普通/透明分层、由远及近排序和透明禁用深度写入），角色动画轨道已接管 core_app locomotion 的 CPU 局部姿势并支持时长、混合、定位与停止恢复（walk/run 已有独立命名 clip 与选择/时长/seek 逻辑（初始数据一致保持基线），GPU 姿势验收已由 CPU 蒙皮上传路径交付（普通 cube，不是新增 SkinnedMesh 资产管线）），见 `docs/design/movie_sequence.md`）、Sandbox 编辑器（Break 用自有 myui 编辑器，不是移植）。`break_kernel` 与 `break_ai` 仍是独立静态库，接入 core_app 应用线，不链入 engine 主库。
+
+## 现状核对（2026-12-22）
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

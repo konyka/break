@@ -720,7 +720,7 @@ if old[820] != new[820]:
 if '见本文件 2026-12-14 缺口清单' not in new[188]:
     moved.append(('docs/design/online_session_network.md', '189: the correction did not land'))
 # Line counts: every file grew only by its appended closing section.
-files = [f for f, _ in checked] + ['docs/design/online_session_network.md', 'docs/design/runtime_world_aoi_integration.md']
+files = sorted({f for f, _ in checked} | {'docs/design/online_session_network.md', 'docs/design/runtime_world_aoi_integration.md'})
 for f in files:
     growth = len(now(f)) - len(before(f))
     expected = 6 if f.endswith('Implementation_Status.md') else 4

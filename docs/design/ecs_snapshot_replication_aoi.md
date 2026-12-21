@@ -763,3 +763,7 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 **剩余边界**：梯子（−40°..80°）、抓重物把下限抬到 −35°、趴下圆柱限制（`g_proneAimAngleRestrict_Enable`）仍未实现，因为 Break 的远端客户端没有梯子、持物或 `raise_distance` 状态；参考的姿态状态机与有效性守卫（`Player.cpp:1298-1310`）也未实现，Break 只读本 tick 的 held 动作、没有既往姿态状态；服务端仍没有用视角方向结算开火或视线。
 
 **完整门禁（2026-12-20）**：在 `a44bcd8d` 上首跑失败——未过滤 CTest 为 684 项中 4 项失败（452.05 秒），三项合同中 2 项失败；失败项为 `test_core_app_checkout_attributes_dangling`、`test_core_app_naming_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract`。门禁日志显示单一原因：本切片在 `core_app_remote_input.c` 的两处注释里写了参考源文件名，而 `core_app` 中性角色命名合同禁止 `core_app` 源码出现旧角色词；不是时序失败，也不是既有缺陷。`8e552312` 把两处注释改为引用参考函数名 `GetStanceAngleLimits` 与 `FigureOutStance`（仅注释，合同与测试未改）；`d660def8` 改写了计划 Task 5 段落里一处引用合同 CJK 违禁词的句子。全新独立评审 `agent-936` 核验该修复波：生产改动仅注释、去注释后的对象代码与基线逐字节相同、扫描范围内无违禁词、合同通过、无新破坏。在 `d660def8` 上复跑：构建退出码 0，未过滤 CTest **684 项全部通过、0 失败（570.04 秒）**，4 项按配置跳过，三项合同 **3/3（54.30 秒）**。本段改变了文档 HEAD，推送前在该 HEAD 上再跑一次完整门禁，其结果不在仓库内回写。
+
+## 现状核对（2026-12-22）
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

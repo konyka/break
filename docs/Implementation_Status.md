@@ -17642,3 +17642,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **推送**：`git push origin master` 为 `d63afa88..e1d448f2  master -> master`，退出码 0；推送后 `git ls-remote origin refs/heads/master` = 本地 HEAD = `e1d448f2dceb3c6e6a4441b4589dfaca23835260`，左右计数 `0 0`，工作区干净。
 - **远端结果（`e1d448f2`，按实际 `gh run view` 输出）**：`windows-d3d12` run `50780277906` **completed/success**（17 分 24 秒；Build、Headless + contract tests、WARP GPU-runtime floor、WARP push-constant write-drop gate、Agility deployment check、Real GPU runtime 全部 success），修复前该工作流连续 24 次在 Build 失败；其触发的 `proton-d3d12` run `50783185606` **success**；`QUIC Weak Network` run `50780277923` **success**。主 `CI` run `50780278004` 结论为 **failure**，28 个作业中 24 success、3 skipped、1 cancelled：此前连续 14 次失败的 `Windows + MinGW GCC (headless)`（job `156704602925`，runner `GitHub Actions 1000138712`）本次 **success**，`Windows + MSVC (headless)` 也 **success**（窄指针保护改为 `#if UINTPTR_MAX < UINTMAX_MAX` 未触发 MSVC `/W4 /WX`）。唯一非成功作业是 `iOS native Metal build-only`（job `156704602995`）：**cancelled，steps=0，`runner_name` 为空**，在 15 分 18 秒的等待窗口内从未被分配 runner；同一作业在 `d63afa88` 上 82 秒 success。这是未获得 runner 的基础设施取消，不是测试失败，也不是本切片引入；令牌只读，无法重跑，下一次 push 自然重试。
 - **边界**：合同只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。`test_core_app_network_identity_directory_concurrent`（#326）仍为未复现、未归因的开放项。长期 CryENGINE parity 目标保持 active。
+
+## World 复制线现状台账与当前状态更正（2026-12-22）
+
+- **台账**：新增 `docs/cross_engine/cryengine_parity_status.md`，按能力列出交付提交、树中身份锚点与已注册测试，并列出仍开放的边界与保持原文的过时语句。合同 `engine/tests/test_status_ledger.py`（CTest `test_status_ledger`）对树核对，不依赖 Git；Git 相关的两项由 `engine/tests/verify_status_ledger.py` 在交付时于完整克隆中核对。
+- **同位更正**：10 处同位更正（9 处删除已不成立的当前状态陈述、1 处只追加指向现状的指针），行数不变，56 处行号引用不移动；被其它文档按行号引用的行与按日期追加的交付日志不改写。
+- **测试与门禁**：本切片的实测结果在提交后追加，不预写。

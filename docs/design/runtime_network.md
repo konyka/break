@@ -618,3 +618,7 @@ fair outbound 的 `active_count` 仍按 `valid && key!=0 && !retired` 计算，�
 唯一 World 修改点是 owner 调用的 `break_world_session_drain()`，目标为 presentation 的 staging 副本；验证后 `world_replace_contents()` 才提交可见状态。CSNP accepted level 与 presentation level 分离，换代的未知 epoch 分片受固定预算约束。客户端只读，不做权威合并、生产预测或战斗授权。
 
 生产进程实测已完成 CA+AUTH、World full/delta、level 换代和正常关闭；Task 5 联合回归 11/11、no-tests 构建通过。该证据仍限本机 Linux loopback，不升级为远端 CI、实体平台或全模块 CryENGINE parity。
+
+## 现状核对（2026-12-22）
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

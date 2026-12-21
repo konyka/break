@@ -271,3 +271,7 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 归档的未提交旧 AOI `publish_filter` 补丁保持 **SUPERSEDED**。它在 clean/ACK gate 之前插入过滤、没有当前永久实现的完整身份对账与恢复语义；该问题不进入主分支。当前入口仍是 `BreakRuntimeWorldSessionConfig.publish_keep` 及配套的 per-connection view 身份处理，`8aacfc87` 之后由 `c091604c` 的重复 OVERLOAD 恢复修正和 `fd022509` 等可靠日志过滤实现补足；本次没有引入或恢复第二套 `publish_filter` API，也没有替换 `publish_keep`。
 
 完整配置、构建、CTest 命令和退出码见 `docs/testing/branch_completion_matrix.md` 的 `T5-WORLD` 与 Task 5 报告。本次只追加实测证据，未改动已通过的 runtime/Core App 产品实现。
+
+## 现状核对（2026-12-22）
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

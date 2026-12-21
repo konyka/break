@@ -497,3 +497,7 @@ plaintext 与 TLS 的 `send_recv` 都遵守这一边界，TLS identity 的 `ssl`
 `break_session_manager_key_id(manager, connection, out_key_id)`（`break_session.h`，仅 `BREAK_ENABLE_CRYPTO=ON`，与 `break_session_manager_close_key_id` 相邻）把 connection 上已认证会话的 AUTH v2 `key_id` 复制到 `out_key_id[8]` 并返回 true。以下情况返回 false，且 `out_key_id` 非 NULL 时被清零：manager 或 `out_key_id` 为 NULL；该 connection 没有会话；会话不是 AUTHENTICATED（NEW、AUTHENTICATING、CLOSING、CLOSED）；会话没有 AUTH v2 `key_id`（例如经 AUTH v1 处理函数认证，或 `close_key_id` 吊销后清掉了 `key_id_valid`）。只有 `out_key_id` 为 NULL 时不写出参。查找复用 `find_const_entry`，不改变会话状态；调用方在 Logic 线程上使用。`--psk-env` 等单密钥部署里所有设备共用同一 `key_id`，此时返回值不区分设备。
 
 测试（`test_break_session`）：`break_session_key_id_reports_the_authenticated_key`（真实 loopback AUTH v2 后返回相同 8 字节；`break_session_manager_close` 后为 false 且清零）；`break_session_key_id_is_false_before_auth_and_for_unknown_connections`（NEW 会话、未知 connection、NULL manager、NULL out、AUTH v1 认证的会话都为 false，预填 0xAA 的出参被清零）；`break_session_key_id_is_false_after_revocation`（`close_key_id` 后为 false 且清零）。变异：去掉 AUTHENTICATED 检查、false 时不清零、忽略 `key_id_valid`，各自使上述用例变红。
+
+## 现状核对（2026-12-22）
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

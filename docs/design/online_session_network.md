@@ -186,7 +186,7 @@ normal、ASan+UBSan（显式 leak 检测）和 TSan focused 均为 **6/6、112/1
 
 真实 socket 验收先 AUTH，再以不同 envelope sequence 反序发送并重复 BRWD 分片；接收 World 只在 drain 后与 target snapshot id 一致。注入内部 base mismatch 后产生 NEED_FULL，后续 full 使 World 达到恢复 target id。独立负对照从 manager registry 删除 0x400A，真实消息被分类 invalid 且 completion/World 都为零；恢复定义后新 socket 用例通过。新增 recovery **6/6**、loopback **2/2**，连同 world session/bridge/aspect/Session/wire/fragment/ECS/delta 直接计数共 **189/189**；normal focused **11/11**，ASan+UBSan（detect_leaks=1）和 TSan focused 均 **9/9**。
 
-完整 Vulkan 注册 **467**，**463 通过、4 条件 skip、0 失败**；OpenGL 注册 **465**，**461 通过、4 条件 skip、0 失败**。四项 skip 不计通过。**core_app 启用、生产 level rebaseline、跨连接共享 World、预测回滚及远端验收仍未完成**；本特性只承诺 at-least-once 和最终一致。
+完整 Vulkan 注册 **467**，**463 通过、4 条件 skip、0 失败**；OpenGL 注册 **465**，**461 通过、4 条件 skip、0 失败**。四项 skip 不计通过。**core_app 启用、生产 level rebaseline、跨连接共享 World、预测回滚及远端验收仍未完成**；本特性只承诺 at-least-once 和最终一致。上述四项的现状见本文件 2026-12-14 缺口清单。
 
 
 ## 补充（2026-11-24）：core_app 的 BRWD/BRWC 双向恢复验收
@@ -958,3 +958,7 @@ Controller 在 clean committed code HEAD `fd244292` 完整构建和未过滤 CTe
 Controller 随后在 clean committed HEAD `4757c8a4` 完整构建并运行未过滤 CTest：**684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（227.91 秒）**；四个 skip 为 D3D12 dependency gate 和三个 core_app NM 能力合同。三项最终 contracts **3/3 PASS（48.18 秒）**，diff/status 干净，Task 2 Step 3 在该最新 code HEAD 完成。既有 prediction mirror、tuple trace、`refresh_result`、stable projectile fixture 和此前 gate 证据保留。
 
 中间 fire-sequence 缺 damage、246/255 turn sample 及其它时序观察继续保留，不宣称所有网络时序敏感性消失。Step 4 最终 documentation-HEAD 完整门禁和 Step 5 push/remote identity 仍 PENDING；可选 failure-injection/reset-drain hardening 与预存 tmpnam 警告保持 deferred，无 renderer/GPU、CI、动态 Cry、原生平台、跨机或完整 CryENGINE parity 结论。
+
+## 现状核对（2026-12-22）
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
