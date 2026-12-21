@@ -6,6 +6,8 @@
 #include <lua/lua.h>
 
 #include <string.h>
+#include <errno.h>
+#include <stdint.h>
 
 static const char kEcho[] =
     "function echo(value)\n"
@@ -150,6 +152,30 @@ static BreakLuaTableValue handle_value(BreakLuaHostHandle handle)
     value.type = BREAK_LUA_TABLE_HOST_HANDLE;
     value.as.handle = handle;
     return value;
+}
+
+/* ISO C leaves %p implementation-defined (case, 0x prefix, width), so the
+ * text Lua produced is compared by value: an optional 0x/0X prefix, then
+ * hexadecimal digits and nothing else. */
+static bool is_hex_digit(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+static bool parse_pointer_text(const char *text, uintptr_t *out) {
+    const char *digits = text;
+    const char *cursor;
+    unsigned long long value;
+    if (!text || !out) return false;
+    if (strncmp(text, "0x", 2) == 0 || strncmp(text, "0X", 2) == 0) digits = text + 2;
+    if (*digits == '\0') return false;
+    for (cursor = digits; *cursor != '\0'; ++cursor) {
+        if (!is_hex_digit(*cursor)) return false;
+    }
+    errno = 0;
+    value = strtoull(digits, NULL, 16);
+    if (errno == ERANGE || value > (unsigned long long)UINTPTR_MAX) return false;
+    *out = (uintptr_t)value;
+    return true;
 }
 
 static u32 named_child(const BreakLuaTable *table, u32 parent, const char *name)
@@ -404,8 +430,6 @@ TEST(table_call_round_trips_light_userdata) {
     BreakLuaTable *input = break_lua_table_create(4u, 1u, 8u);
     BreakLuaTable *output = break_lua_table_create(4u, 1u, 32u);
     int token = 0;
-    char expected_address[64];
-    int expected_address_len;
     BreakLuaTableValue value;
     BreakLuaTableNodeInfo info;
     u32 node = 0u;
@@ -432,12 +456,21 @@ TEST(table_call_round_trips_light_userdata) {
     ASSERT_TRUE(node != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
     ASSERT_EQ(info.value.type, BREAK_LUA_TABLE_STRING);
-    expected_address_len = snprintf(expected_address, sizeof(expected_address),
-                                    "userdata: %p", (void *)&token);
-    ASSERT_TRUE(expected_address_len > 0);
-    ASSERT_TRUE((usize)expected_address_len < sizeof(expected_address));
-    ASSERT_EQ(info.value.as.s.len, (u32)expected_address_len);
-    ASSERT_STR_EQ(info.value.as.s.data, expected_address);
+    {
+        char host_address[64];
+        uintptr_t lua_address = 0u;
+        uintptr_t host_address_value = 0u;
+        ASSERT_TRUE(info.value.as.s.len >= sizeof("userdata: ") - 1u);
+        ASSERT_EQ(info.value.as.s.len, (u32)strlen(info.value.as.s.data));
+        ASSERT_TRUE(memcmp(info.value.as.s.data, "userdata: ",
+                           sizeof("userdata: ") - 1u) == 0);
+        ASSERT_TRUE(parse_pointer_text(info.value.as.s.data + sizeof("userdata: ") - 1u,
+                                       &lua_address));
+        ASSERT_TRUE(snprintf(host_address, sizeof(host_address), "%p", (void *)&token) > 0);
+        ASSERT_TRUE(parse_pointer_text(host_address, &host_address_value));
+        ASSERT_EQ(lua_address, host_address_value);
+        ASSERT_EQ(lua_address, (uintptr_t)&token);
+    }
     node = named_child(output, break_lua_table_root(output), "kind");
     ASSERT_TRUE(node != UINT32_MAX);
     ASSERT_EQ(break_lua_table_node(output, node, &info), BREAK_LUA_OK);
@@ -447,6 +480,49 @@ TEST(table_call_round_trips_light_userdata) {
     break_lua_table_destroy(output);
     break_lua_table_destroy(input);
     break_lua_runtime_destroy(rt);
+}
+
+/* The portable pointer check depends on this parser accepting only an
+ * optional 0x/0X prefix and hexadecimal digits: strtoull alone also accepts
+ * a sign and leading whitespace. */
+TEST(pointer_text_parser_accepts_only_hexadecimal_addresses)
+{
+    static const struct { const char *text; bool ok; uintptr_t value; } cases[] = {
+        { "000000884a1ffcc0", true, (uintptr_t)0x884a1ffcc0ULL },
+        { "000000884A1FFCC0", true, (uintptr_t)0x884a1ffcc0ULL },
+        { "0x7ffce15f191c", true, (uintptr_t)0x7ffce15f191cULL },
+        { "0X7FFCE15F191C", true, (uintptr_t)0x7ffce15f191cULL },
+        { "0x0000000000000000", true, (uintptr_t)0 },
+        { "00000000ffffffff", true, (uintptr_t)0xffffffffULL },
+        { "(nil)", false, 0 },
+        { "0x", false, 0 },
+        { "", false, 0 },
+        { "0x7ffce15f191cZ", false, 0 },
+        { "7ffce15f191c ", false, 0 },
+        { "-1", false, 0 },
+        { "+1", false, 0 },
+        { " 1", false, 0 },
+        { "0x1p3", false, 0 },
+        { "10000000000000000", false, 0 }
+    };
+    u32 i;
+    for (i = 0u; i < (u32)(sizeof(cases) / sizeof(cases[0])); ++i) {
+        uintptr_t parsed = (uintptr_t)0x5a5a5a5a5a5a5a5aULL;
+        bool ok = parse_pointer_text(cases[i].text, &parsed);
+        if (ok != cases[i].ok || (ok && parsed != cases[i].value)) {
+            printf("  FAIL: %s:%d: case %u (%s) ok=%d value=%llx\n", __FILE__, __LINE__,
+                   (unsigned)i, cases[i].text, (int)ok, (unsigned long long)parsed);
+            g_test_fail++;
+            return;
+        }
+    }
+    /* On a target whose pointer is narrower than unsigned long long, a value
+     * above UINTPTR_MAX must be rejected instead of truncated. */
+    if ((unsigned long long)UINTPTR_MAX < 0xffffffffffffffffULL) {
+        uintptr_t parsed = (uintptr_t)1u;
+        ASSERT_FALSE(parse_pointer_text("ffffffffffffffff", &parsed));
+        ASSERT_EQ(parsed, (uintptr_t)1u);
+    }
 }
 
 TEST(table_call_preserves_full_userdata_and_stops_at_threads)
@@ -1020,6 +1096,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(table_call_round_trips_nested_values_keys_and_host_handle);
     RUN_TEST(table_call_returns_reference_float_numbers);
     RUN_TEST(table_call_round_trips_light_userdata);
+    RUN_TEST(pointer_text_parser_accepts_only_hexadecimal_addresses);
     RUN_TEST(table_call_preserves_full_userdata_and_stops_at_threads);
     RUN_TEST(table_and_scalar_full_userdata_share_capacity_and_rollback);
     RUN_TEST(table_full_userdata_ref_capacity_and_oom_roll_back);
