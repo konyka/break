@@ -69,7 +69,7 @@ the tree, for example the public API name `break_world_session_publish_from_log`
 per-document notes point to; it does not replace the existing per-document current-status sections,
 it is the place that is checked.
 
-The ledger has two tables:
+The ledger is a new file next to the existing `docs/cross_engine/missing_capabilities.md`; `docs/design/cryengine_parity.md` is a behaviour-contract ledger with its own per-contract ids and is not changed. The ledger has two tables:
 
 - **Delivered**, one row per capability: `capability | commit | anchor (file + text) | test`.
 - **Still open**, one row per known open boundary that the line's documents still describe as
