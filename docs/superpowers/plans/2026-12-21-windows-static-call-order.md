@@ -808,7 +808,7 @@ copy of the rhi note still said `.c`/`.h`/`.m` (corrected to match the live note
 second documentation-only wave; the rereview verified the tick state, the preprocessor guard, the
 extended scan scope and that the plan's code blocks reproduce the committed files byte for byte.
 
-- [ ] **Step 5: Run the complete gate on the exact final HEAD**
+- [x] **Step 5: Run the complete gate on the exact final HEAD**
 
 ```bash
 git status --short
@@ -822,7 +822,14 @@ ctest --test-dir build-predict \
 
 Capture the complete output and exit codes. The expected result is **685 registered, 0 failures, 4 configuration skips** (`test_d3d12_dependency_gate`, `test_core_app_nm_missing`, `test_core_app_nm_unsupported`, `test_core_app_nm_symbol_missing_unsupported`), then **3/3** contracts. Report the actual result, including any timing-sensitive failure, rather than forcing the expected count. Do not substitute an isolated retry for a green full run. Do not run anything else in parallel with the gate.
 
-- [ ] **Step 6: Push and verify remote identity**
+Actual result on `e1d448f2` (task `bash-17fjw2pp`, logs `/tmp/sco-gate-{build,ctest,contracts}.log`):
+build exit 0; unfiltered `ctest -j3` **100% tests passed, 0 tests failed out of 685 (515.42 seconds)**;
+the four configuration skips unchanged; `test_static_call_order` (#208) 2.52 s, `test_break_lua_table`
+(#430) passed, #310 2.45 s, #327 32.60 s; contracts **3/3 (56.79 seconds)**; HEAD unchanged and tree
+clean. The documentation commit `e1d448f2` was the final HEAD; the record in Step 8 changes the
+documentation HEAD again, so the gate is repeated on that commit before the second push.
+
+- [x] **Step 6: Push and verify remote identity**
 
 ```bash
 git fetch origin
@@ -838,7 +845,11 @@ git rev-list --left-right --count HEAD...origin/master
 
 Require a clean tree, identical local/remote SHA and left/right **0 0**.
 
-- [ ] **Step 7: Observe the remote Windows lanes**
+Actual result: `git push origin master` printed `d63afa88..e1d448f2  master -> master`, exit 0;
+`git ls-remote origin refs/heads/master` = local HEAD = `e1d448f2dceb3c6e6a4441b4589dfaca23835260`;
+left/right `0 0`; tree clean.
+
+- [x] **Step 7: Observe the remote Windows lanes**
 
 ```bash
 gh run list --repo konyka/break --commit "$(git rev-parse HEAD)" --limit 10
@@ -849,6 +860,23 @@ gh run view <CI run id> --repo konyka/break --json jobs
 
 The two lanes are confirmed only when `windows-d3d12` reaches `completed/success` and the `CI` job `lane-headless-windows-mingw` (`Windows + MinGW GCC (headless)`) is `success`. If either fails, read `--log-failed`, record the actual message, and do not describe the defect as fixed remotely. Any further fix is a new RED/GREEN cycle, not an edit to this record.
 
+Actual result for `e1d448f2`: `windows-d3d12` run `50780277906` **completed/success** (17m24s, every
+step success including Build and the WARP steps); `proton-d3d12` run `50783185606` success; `QUIC Weak
+Network` run `50780277923` success. `CI` run `50780278004` concluded **failure** with 24 success,
+3 skipped and 1 cancelled of 28 jobs: `Windows + MinGW GCC (headless)` (job `156704602925`) is
+**success**, as is `Windows + MSVC (headless)`. The only non-success job is `iOS native Metal
+build-only` (job `156704602995`): **cancelled with steps=0 and an empty `runner_name`**, never
+acquired by a runner in 15m18s; the same job succeeded in 82 seconds on `d63afa88`. It is an
+infrastructure cancellation, not a test failure, and was not caused by this slice.
+
 - [ ] **Step 8: Record the remote result**
 
 After Step 7, append to `docs/Implementation_Status.md` the observed run ids, conclusions and the exact failing or passing lines. If the result is green, the documentation may then say the two lanes are green for this commit; if not, it says what failed. Commit that record, rerun the complete gate on the resulting documentation HEAD (Step 5), and push again (Step 6). Do not mark the overall CryENGINE parity goal complete.
+
+Recording so far (this commit): `docs/Implementation_Status.md` now carries the local gate on `e1d448f2`,
+the push, and the observed remote result of `e1d448f2` (`windows-d3d12` success, MinGW and MSVC jobs
+success, iOS job cancelled before a runner was assigned). This box stays unticked until the complete
+gate has been repeated on this documentation HEAD and the second push has been verified; ticking it
+inside this commit would claim work that has not happened yet. The result of that repeated gate and
+push is recorded in the slice ledger `.superpowers/sdd/2026-12-21-windows-static-call-order/progress.md`,
+which is not tracked.
