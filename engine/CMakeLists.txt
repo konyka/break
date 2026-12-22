@@ -6345,6 +6345,17 @@ endif()
     set_tests_properties(test_core_app_lifecycle_simulation PROPERTIES
         LABELS "headless;core_app;lifecycle" TIMEOUT 120)
 
+    add_test(NAME test_core_app_level_users_vehicle
+        COMMAND ${CMAKE_COMMAND}
+            -DCORE_APP=$<TARGET_FILE:core_app>
+            "-DCORE_APP_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}"
+            -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+            -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_level_users_vehicle.scenario
+            -DLOG=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_level_users_vehicle.log
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_level_users_vehicle
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_level_users_vehicle.cmake)
+    set_tests_properties(test_core_app_level_users_vehicle PROPERTIES
+        LABELS "headless;core_app" TIMEOUT 120)
     add_test(NAME test_core_app_lifecycle_locomotion
         COMMAND ${CMAKE_COMMAND}
             -DCORE_APP=$<TARGET_FILE:core_app>
