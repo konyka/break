@@ -17679,4 +17679,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **TDD 与变异**：4 个单元测试与回放合同 `test_core_app_level_users_vehicle` 都先在旧代码上判红；去掉 `core_app.c` 改动时回放合同失败、恢复后通过。6 个变异全部判红。相关 34 项测试与 4 项仓库合同通过。
 - **台账**：交付表新增 `c6f2833f`（57 行）；开放行收窄为"远端用户与区域、物品、chaser 的交互，用户间碰撞、渲染与存档"。合同 57/15/31、0 findings，Git 半边 57 行 0 findings。
 - **复审**：独立复审（`agent-948`）Ready to merge: No，1 项 Critical、4 项 Important、5 项 Minor。Critical 属实并修复：同一 tick 内司机槽位换会话时载具未释放，新会话的按键会对车执行下车；现在记下司机会话并比较，回放合同新增该场景（第 270 帧换会话释放载具、第 275 帧新会话按键为上车且被拒），去掉修复时该合同判红。Important：联网时按键按每条被消费的输入取边沿、远端司机触发客户端预测重置、检查点只记录本地司机，三项属实，记为已知限制写入设计文档，不在本切片改协议；"丢包会丢边沿"一项与按输入取边沿同源。Minor：补上 8 列与 7 列记录的解析测试、远端司机油门到达载具的断言；`az` 的 0/1 限制只在 `--level-users` 下生效，已核实。
-- **门禁与远端**：在推送前追加，不预写。
+- **续接复审**：`agent-948` 复核修复波 `e3f655df`：Ready to merge: Yes，无 Critical/Important；离开、换会话、关卡重载与检查点恢复四条路径都不会留下远端司机。指出的合同描述与两处限制措辞已在 `3dacfb4d` 更正。
+- **完整门禁（`3dacfb4d`）**：build 退出码 0；未过滤 `ctest -j3` 为 **100% tests passed, 0 tests failed out of 688（490.14 秒）**，四项配置跳过不变。注册数由 687 增至 688（新增 `test_core_app_level_users_vehicle`）。
+- **远端**：推送后追加，不预写。
