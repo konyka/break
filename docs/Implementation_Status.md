@@ -17646,5 +17646,6 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## World 复制线现状台账与当前状态更正（2026-12-22）
 
 - **台账**：新增 `docs/cross_engine/cryengine_parity_status.md`，按能力列出交付提交、树中身份锚点与已注册测试，并列出仍开放的边界与保持原文的过时语句。合同 `engine/tests/test_status_ledger.py`（CTest `test_status_ledger`）对树核对，不依赖 Git；Git 相关的两项由 `engine/tests/verify_status_ledger.py` 在交付时于完整克隆中核对。
-- **同位更正**：10 处同位更正（9 处删除已不成立的当前状态陈述、1 处只追加指向现状的指针），行数不变，56 处行号引用不移动；被其它文档按行号引用的行与按日期追加的交付日志不改写。
-- **测试与门禁**：本切片的实测结果在提交后追加，不预写。
+- **同位更正**：6 份文档共 23 处同位更正，每处只改该行文本、行数不变；`docs/**/*.md` 对九份文档的 55 处行号引用（另有 2 处在源码注释里），展开多段区间后共 381 个被引用行，无一处文本变化。被其它文档按行号引用的行、按日期追加的交付日志与文档首行标明的原设计正文不改写，改列入"保持原文的过时语句"。
+- **复审**：首轮独立复审（`agent-945`）无 Critical、7 项 Important、10 项 Minor，结论 Ready to merge: No。7 项 Important 全部核实属实并修复；10 项 Minor 全部处理，无延后项。修复波把 `core_app_integration.md` 第 33、41、49、57 行与 `runtime_world_aoi_integration.md` 第 172、173 行恢复为原文并登记为保持原文的语句。
+- **测试与门禁**：合同在基线树上为 RED（首次提交的合同 23 findings，最终合同 132 findings）、在最终树上为 GREEN（53 交付行、16 开放行、26 保持原文行、0 findings）；18 项变异全部按预期判红或判绿；`verify_status_ledger.py` 53 行 0 findings；完整门禁、推送与远端结果在提交后追加，不预写。

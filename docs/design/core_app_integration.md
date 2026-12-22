@@ -30,7 +30,7 @@ endpoint 支持 DNS、IPv4 和 bracket IPv6。client cert/key 必须成对，key
 
 生产发送允许新 full 先于对应 CSNP。组件用固定 64 片、每片 64 字节 fragment 的预算暂存同一未知 epoch/delta 的分片，按到达顺序去重保存；更高 CSNP 到达并 rebaseline 后，经同一真实 BRFG handler 回放并走原 drain/验证/ACK 路径。不同 delta/epoch 混入、重复片内容改变、错误 epoch 或回放失败均 fail-closed，不改变已呈现 World。
 
-`run(0)` 持续到对端结束；只有 poller HUP/ERROR 或 raw EOF 证据才把 I/O 结果归为 CLOSED，至少已应用一个 World 包的正常结束才映射 OK。无证据的 TLS/socket 错误仍 FAILED。连续运行和真实换级记录见 `Implementation_Status.md`，CLI 见本文件 Task 5。
+`run(0)` 持续到对端结束；只有 poller HUP/ERROR 或 raw EOF 证据才把 I/O 结果归为 CLOSED，至少已应用一个 World 包的正常结束才映射 OK。无证据的 TLS/socket 错误仍 FAILED。连续运行和真实换级记录见 `Implementation_Status.md`，CLI 仍未接入。
 
 ## 生产远端客户端 Task 3：World 重建（2026-12-10）
 
@@ -38,7 +38,7 @@ endpoint 支持 DNS、IPv4 和 bracket IPv6。client cert/key 必须成对，key
 
 BRFG 经真实 `break_replication_session_handle_message()` 重组，收包本身不写 World。每个 completion 先深拷贝 presentation 为 staging，调用一次有界 `break_world_session_drain()`，再核对 baseline id/tick 与 staging snapshot 的 id/tick/schema。全部成功后用 `world_replace_contents()` 原子提交，更新 stats/trace，最后轮询并发送 ACK/NEED_FULL。提交前失败不提交 presentation、不发 ACK；被拒且需要恢复的 completion 保留旧 World 并发送 NEED_FULL。trace 的 post-commit fatal 例外见上方 Task 6，不回滚已可见提交。
 
-`core_app_remote_run()` 支持按实际应用包数结束和 target=0 的持续接收，trace 使用现有 core_app writer。`core_app_remote_world()` 只读借用 presentation，不导出权威可写对象。更高 CSNP 的换代见本文件 Task 4，CLI 见 Task 5；完整客户端仍未完成。
+`core_app_remote_run()` 支持按实际应用包数结束和 target=0 的持续接收，trace 使用现有 core_app writer。`core_app_remote_world()` 只读借用 presentation，不导出权威可写对象。当前尚未实现更高 CSNP 的换代和 CLI，完整客户端仍未完成。
 
 ## 生产远端客户端 Task 2：配置与认证（2026-12-10）
 

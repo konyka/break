@@ -107,7 +107,7 @@ typedef enum BreakNetEventType {
 
 `break_net_envelope_encode` 先查 default registry、版本、flags 和 payload limit，再检查 `size_t` 加法和输出 buffer 大小。`break_net_envelope_decode_with_context` 先检查最小 header、magic、payload 上限和“buffer 必须恰好等于 header + payload”，然后做 registry/版本/flags 校验，再做 sequence 校验。拒绝时输出 envelope 被清零；成功时 `payload` 仍是输入 buffer 内的借用指针，不由 decode 分配或释放。
 
-默认 registry 当前包含下表各行（`BREAK_ENABLE_CRYPTO=ON` 时含 CHALLENGE，OFF 时没有 CHALLENGE、AUTH 收窄为 v1..1）：
+下表列出默认 registry 的 ID 1–3 与 `0x4001`–`0x4008` 共 11 行；`0x4009`–`0x400b`、`0x400e`、`0x400f` 见下文各补充，`0x400c`、`0x400d`、`0x4020`–`0x4023` 见 `client_prediction.md` 与 `online_session_network.md`；定义总数为 40（CRYPTO=ON）/ 37（OFF）。下表各行在 `BREAK_ENABLE_CRYPTO=ON` 时含 CHALLENGE，OFF 时没有 CHALLENGE、AUTH 收窄为 v1..1：
 
 | ID | Version | Payload limit | Phase | Duplicate policy |
 |---:|---:|---:|---|---|

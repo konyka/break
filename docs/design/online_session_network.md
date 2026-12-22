@@ -8,7 +8,7 @@
 
 **后续增量（2026-12-12）：** 正式 `core_app --connect --scenario ... --input-bindings ...` 现可从真实 scenario 输入边沿**发送** canonical BRCF 开火请求；World/BRCE/Aspect/BRPJ 的接收与镜像仍然只读，客户端不创建权威 kernel、不本地扣血。证据为 `CRY-NETWORK-REMOTE-INPUT-FIRE-001`，见文末 2026-12-12 记录；Task 6 fresh 门禁已通过并首轮推送，CI NOT RUN。
 
-P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break` 或编辑器，消费方显式选择该库。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
+P8 的正式可选静态库是 `break_online`，源码位于 `engine/src/network/break_online_*`。它不链入 `engine`、`engine_demo`、`dxx_break`；`break_net` 与 `core_app` 显式链接它，编辑器在 Snowflake 构建中经 `break_net` 间接获得。库 PUBLIC 依赖 `Threads::Threads` 与既有 `break_replication_core`；UDP 的 `net_*` 符号继续由既有 `network.c` 在最终消费链接中提供，没有第二套 socket、可靠传输、认证、安全分片或 AOI 实现。
 
 可变大厅、NAT 协议、语音播放和 aspect 状态均由创建线程（接入时为 LogicThread）拥有，错误线程返回 `BREAK_RUNTIME_REJECTED`。所有容器在 create 时分配并固定容量；运行路径没有 `malloc/calloc/realloc`。外部身份使用 `{index,generation}` 句柄，失效句柄返回 `STALE`，容量耗尽返回 `OVERLOAD`，非法输入返回 `INVALID`。用户认证回调只在 LogicThread 执行，网络接收路径只验证数据报界限、复制并入有界队列。
 
@@ -186,7 +186,7 @@ normal、ASan+UBSan（显式 leak 检测）和 TSan focused 均为 **6/6、112/1
 
 真实 socket 验收先 AUTH，再以不同 envelope sequence 反序发送并重复 BRWD 分片；接收 World 只在 drain 后与 target snapshot id 一致。注入内部 base mismatch 后产生 NEED_FULL，后续 full 使 World 达到恢复 target id。独立负对照从 manager registry 删除 0x400A，真实消息被分类 invalid 且 completion/World 都为零；恢复定义后新 socket 用例通过。新增 recovery **6/6**、loopback **2/2**，连同 world session/bridge/aspect/Session/wire/fragment/ECS/delta 直接计数共 **189/189**；normal focused **11/11**，ASan+UBSan（detect_leaks=1）和 TSan focused 均 **9/9**。
 
-完整 Vulkan 注册 **467**，**463 通过、4 条件 skip、0 失败**；OpenGL 注册 **465**，**461 通过、4 条件 skip、0 失败**。四项 skip 不计通过。**core_app 启用、生产 level rebaseline、跨连接共享 World、预测回滚及远端验收仍未完成**；本特性只承诺 at-least-once 和最终一致。上述四项的现状见本文件 2026-12-14 缺口清单。
+完整 Vulkan 注册 **467**，**463 通过、4 条件 skip、0 失败**；OpenGL 注册 **465**，**461 通过、4 条件 skip、0 失败**。四项 skip 不计通过。**core_app 启用、生产 level rebaseline、跨连接共享 World、预测回滚及远端验收仍未完成**；本特性只承诺 at-least-once 和最终一致。上述各项的现状见本文件 2026-12-14 缺口清单。
 
 
 ## 补充（2026-11-24）：core_app 的 BRWD/BRWC 双向恢复验收

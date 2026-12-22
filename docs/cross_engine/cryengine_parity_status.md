@@ -1,6 +1,6 @@
 # World 复制线的当前状态
 
-本文是 World 复制、按连接裁剪、权威合并、客户端视角、身份目录与关卡多用户这条线的当前状态单点参考。“交付”表每项给出交付提交、该提交在树中留下的身份锚点、以及覆盖它的已注册测试；“仍开放”表列出各文档仍写作未交付、而树中没有交付的边界；“保持原文的过时语句”表列出按日期追加的记录里已被取代、或被其它文档按行号引用而不能改写的语句。
+本文是 World 复制、按连接裁剪、权威合并、客户端视角、身份目录与关卡多用户这条线的当前状态单点参考。“交付”表每项给出交付提交、该提交在树中留下的身份锚点、以及覆盖它的已注册测试；“仍开放”表列出各文档仍写作未交付、而树中没有交付的边界；“保持原文的过时语句”表列出按日期追加的记录里已被取代、或被其它文档按行号引用、或属文档首行标明的原设计正文而不能改写的语句；原设计小节的标题另注明设计时点。
 
 阅读规则：各文档按日期追加的交付日志保持原文；它们与本表冲突时以本表为准。本表由 `engine/tests/test_status_ledger.py`（CTest `test_status_ledger`）对树核对，不依赖 Git。Git 相关的两项（提交是 HEAD 的祖先、锚点文本由该提交引入该文件）由 `engine/tests/verify_status_ledger.py` 在交付时于完整克隆中核对。
 
@@ -11,19 +11,21 @@
 | core_app 启用 World 复制 | `8183f552` | `engine/apps/core_app/main.c` | `"--world-replication"` | `test_core_app_network_world` |
 | World delta 线上格式与 Session 接线 | `a900c257` | `engine/src/network/break_net_message_registry.h` | `BREAK_NET_MESSAGE_ID_WORLD_DELTA` | `test_world_session` |
 | 分片 Session 桥与真实 socket loopback | `ec6cf06e` | `engine/src/network/break_net_message_registry.h` | `BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT` | `test_break_replication_session` |
+| 重组超时原语 | `64d1c961` | `engine/src/network/break_replication_fragment.h` | `break_replication_reassembler_expire` | `test_break_replication_fragment` |
+| 重组池超时驱逐 | `9e70a03a` | `engine/src/network/break_replication_fragment.h` | `break_replication_reassembly_pool_expire` | `test_break_replication_fragment` |
 | 重组池周期过期调度 | `a5e5f44f` | `engine/src/network/break_replication_fragment.h` | `break_replication_reassembly_pool_set_expiry_schedule` | `test_break_replication_fragment` |
 | core_app aspect 复制与 drain | `f32e3d73` | `engine/apps/core_app/main.c` | `"--aspect-replication"` | `test_core_app_network_aspect` |
 | Runtime World adapter 由 core_app 注册 | `52a2fc2f` | `engine/apps/core_app/core_app_net_transport.c` | `core_app_net_transport_world_adapter_register` | `test_core_app_net_transport` |
 | Runtime snapshot notice 数据面 | `14309349` | `engine/src/runtime/runtime_world_session.c` | `break_runtime_world_session_submit_publish_current` | `test_runtime_world_session` |
 | 服务端自动换级 | `592095d2` | `engine/apps/core_app/core_app_net_transport.c` | `net_world_advance_level` | `test_core_app_net_transport` |
 | 生产客户端 level rebaseline | `aacb91dc` | `engine/apps/core_app/core_app_remote.c` | `network_client_rebaseline` | `test_core_app_network_remote_world` |
-| 可靠每 epoch World 发布 | `fecfdcf8` | `engine/src/ecs/world_session.h` | `break_world_session_publish_from_log` | `test_world_session` |
+| 可靠每 epoch World 发布 | `fecfdcf8` | `engine/src/ecs/world_session.h` | `break_world_session_publish_from_log` | `test_world_session_recovery` |
 | adapter 日志模式 | `a53aac0d` | `engine/src/runtime/runtime_world_session.c` | `runtime_world_drop_reader` | `test_runtime_world_session` |
 | core_app --world-reliable 改走 adapter 日志模式 | `8d584134` | `engine/apps/core_app/core_app_net_transport.c` | `publish_log_max_unacked` | `test_core_app_net_transport` |
 | publication 路径按连接裁剪 | `491ffa02` | `engine/apps/core_app/core_app_net_transport.c` | `net_world_prediction_keep` | `test_core_app_network_world_prediction_interest` |
-| 可靠日志路径按连接裁剪 | `61381f6e` | `engine/apps/core_app/core_app_net_transport.c` | `latches the viewer afresh` | `test_core_app_network_world_reliable_prediction_interest` |
-| delta CREATE 按 wire 编号放置 | `572de061` | `engine/src/ecs/ecs_internal.h` | `Entity world_create_entity_at(World *world, Entity wanted);` | `test_ecs_replication` |
-| 二维预测体 | `f2030fbc` | `engine/apps/core_app/core_app_network.c` | `static u64 prediction_ring_distance(i32 from, i32 to) {` | `test_core_app_network` |
+| 可靠日志路径按连接裁剪 | `61381f6e` | `engine/tests/test_core_app_net_transport.c` | `world_prediction_interest_reliable_culls_every_epoch_per_connection` | `test_core_app_network_world_reliable_prediction_interest` |
+| delta CREATE 按 wire 编号放置 | `199e58a2` | `engine/src/ecs/world_delta.c` | `Entity created = world_create_entity_at(world, record->entity);` | `test_ecs_replication` |
+| 二维预测体（已被三维取代） | `f2030fbc` | `engine/apps/core_app/core_app_network.c` | `static u64 prediction_ring_distance(i32 from, i32 to) {` | `test_core_app_network` |
 | 三维预测体 | `5a737773` | `engine/apps/core_app/core_app_network.h` | `#define CORE_APP_PREDICTION_STATE_BYTES 24u` | `test_core_app_network` |
 | 按物理距离裁剪 level users | `a6ec4303` | `engine/apps/core_app/core_app_net_transport.c` | `level_user_interest_radius` | `test_core_app_net_transport` |
 | 固定诊断对象裁剪 | `de96f8af` | `engine/apps/core_app/core_app_net_transport.c` | `interest_cull_fixed_objects` | `test_core_app_net_transport` |
@@ -37,13 +39,19 @@
 | 权威合并接到连接生命周期 | `920a1bcd` | `engine/apps/core_app/core_app_net_transport.c` | `net_client_view_open` | `test_core_app_network_world_client_view` |
 | 生产客户端发送视角偏航 | `799e2ce9` | `engine/apps/core_app/core_app_remote.c` | `view_sent` | `test_core_app_network_remote_client_view` |
 | 视角偏航驱动移动方向 | `b88d2fde` | `engine/apps/core_app/core_app_remote_input.c` | `const f64 sy = sin(input->view_yaw);` | `test_core_app_network_remote_turn_move` |
+| 客户端视角俯仰积分与站立限制 | `7b4bad49` | `engine/apps/core_app/core_app_remote_input.c` | `core_app_remote_input_view_pitch` | `test_core_app_remote_input` |
+| 客户端视角俯仰按姿态夹取 | `9a785098` | `engine/apps/core_app/core_app_remote_input.c` | `#define CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT` | `test_core_app_remote_input` |
 | 视角方向驱动开火 | `b36ec634` | `engine/apps/core_app/core_app_remote_input.c` | `out->max_distance = 2000.0f;` | `test_core_app_network_remote_input_fire` |
 | 客户端角色预测与校正 | `3c907e3a` | `engine/apps/core_app/core_app_remote.h` | `predict_reconciles` | `test_core_app_network_remote_level_user_move` |
 | 服务端步校正的复审修正 | `e593bee5` | `engine/apps/core_app/core_app_remote.c` | `remote_prediction_first_pending_matches` | `test_core_app_network_remote_level_user_move` |
 | 预测表现 mirror | `6875776f` | `engine/apps/core_app/core_app_remote.h` | `core_app_remote_prediction_world` | `test_core_app_network_remote_level_user_move` |
 | 跨 World 持久身份映射 | `a6b3523f` | `engine/src/ecs/net_entity_map.h` | `BreakNetEntityId` | `test_net_entity_map` |
+| BRCE 事件线上格式的 source/target 字段采用持久身份 id | `fa492ae9` | `engine/src/network/break_combat_wire.h` | `BreakNetEntityId source;` | `test_break_combat_wire` |
+| 战斗 Session 从映射表取 BRCE 的 source/target 持久身份 id | `3f7c10a1` | `engine/src/network/break_combat_session.c` | `break_net_entity_map_id(session->entities, session->world_key, entity, out_id)` | `test_break_combat_session` |
+| BRPJ 事件线上格式的 owner/host 字段采用持久身份 id | `b6ad7651` | `engine/src/network/break_projectile_replica.h` | `BreakNetEntityId owner_id;` | `test_break_projectile_replica` |
+| 战斗 Session 用持久身份 id 填 BRPJ 的 owner | `4eed466b` | `engine/src/network/break_combat_session.c` | `event.owner_id = source_id;` | `test_break_combat_session` |
 | AOI scope 到谓词的适配器 | `6a16139e` | `engine/src/ecs/net_entity_map.h` | `break_net_entity_scope_keep` | `test_net_entity_map` |
-| 指标远程传输 | `baf4a14b` | `engine/src/runtime/runtime_metrics_push_http.h` | `break_runtime_metrics_push_http` | `test_runtime_metrics` |
+| 指标远程传输 | `baf4a14b` | `engine/src/runtime/runtime_metrics_push_http.h` | `break_runtime_metrics_push_http` | `test_runtime_metrics_push_http` |
 | 指标快照历史 | `97271caa` | `engine/src/runtime/runtime_metrics.h` | `BreakRuntimeMetricsHistory` | `test_runtime_metrics` |
 | 指标告警边沿投递 | `ee5a62df` | `engine/src/runtime/runtime_metrics_push_http.h` | `break_runtime_metrics_encode_alert_edges` | `test_runtime_metrics` |
 | 生产远端客户端 | `11393b37` | `engine/apps/core_app/main.c` | `"--connect"` | `test_core_app_network_remote_world` |
@@ -52,7 +60,7 @@
 | aspect drain 与 BRA1 schema-hash 校验 | `0a13971a` | `engine/src/network/break_online_aspect_session.c` | `break_aspect_session_drain` | `test_break_online_aspect_session` |
 | TLS 传输模式 | `576430fd` | `engine/src/network/break_net_adapter.h` | `break_net_reactor_set_tls` | `test_break_net_tls` |
 | AUTH-v2 会话握手 | `aa57893c` | `engine/src/network/break_session.h` | `break_session_set_auth` | `test_break_session` |
-| 生产远端复活回路 | `e4e73591` | `engine/tests/test_core_app_remote_input_fire.cmake` | `EXPECT_REVIVE` | `test_core_app_network_remote_input_revive` |
+| 生产服务端自动复活（`--combat-auto-revive`） | `d2b62b5f` | `engine/apps/core_app/main.c` | `"--combat-auto-revive"` | `test_core_app_network_remote_input_revive` |
 
 ## 仍开放
 
@@ -71,20 +79,37 @@
 | 视线按视角方向结算 | `docs/design/ecs_snapshot_replication_aoi.md:750` |
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
 | AOI scope 谓词未被生产调用 | `docs/cross_engine/missing_capabilities.md:82` |
+| wire schema negotiation | `docs/design/runtime_network.md:96`、`:307`、`docs/design/runtime_message_model.md:249`、`:306` |
+| 持久身份 id 未接入 BRWD/aspect 线上格式 | `docs/cross_engine/missing_capabilities.md:81` |
+| 通用 epoch reclamation 与 worker cancellation | `docs/design/runtime_network.md:312`、`docs/design/runtime_message_model.md:305` |
 
 ## 保持原文的过时语句
 
 | 位置 | 过时语句 | 引用它的行 |
 |---|---|---|
-| `docs/design/ecs_snapshot_replication_aoi.md:3` | `formal runtime/session integration is a separate boundary` | `docs/design/runtime_message_model.md:322`（`1-20`） |
-| `docs/design/ecs_snapshot_replication_aoi.md:153` | `formal runtime/session publication integration` | `docs/design/runtime_overview.md:32`（`134-159`） |
-| `docs/design/ecs_snapshot_replication_aoi.md:154` | `Wire schema/tick fields` | `docs/design/runtime_overview.md:32`（`134-159`） |
-| `docs/design/ecs_snapshot_replication_aoi.md:156` | `client prediction/rollback` | `docs/design/runtime_overview.md:32`（`134-159`） |
-| `docs/design/ecs_snapshot_replication_aoi.md:157` | `Real Snowflake registration/socket send integration` | `docs/design/runtime_overview.md:32`（`134-159`） |
-| `docs/design/ecs_snapshot_replication_aoi.md:158` | `security/authentication` | `docs/design/runtime_overview.md:32`（`134-159`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:3` | `formal runtime/session integration is a separate boundary` | `docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:71` | `Publication is not yet a separate mutex-protected current-snapshot service` | `docs/design/runtime_hot_reload.md:245`（`61-72`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:90`（`43-72`）、`docs/design/runtime_security.md:93`（`7-18,45-78`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:147` | `The focused API has no timeout or eviction policy` | `docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:153` | `formal runtime/session publication integration` | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:154` | `Wire schema/tick fields` | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:156` | `client prediction/rollback` | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:157` | `Real Snowflake registration/socket send integration` | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `docs/design/ecs_snapshot_replication_aoi.md:158` | `security/authentication` | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
 | `docs/design/ecs_snapshot_replication_aoi.md:160` | `cross-World persistent NetEntityId` | 无（现状表自身） |
 | `docs/design/ecs_snapshot_replication_aoi.md:369` | `所以生产路径仍向每个连接发送完整 World` | `docs/cross_engine/missing_capabilities.md:82` |
-| `docs/design/ecs_snapshot_replication_aoi.md:750` | `服务端还没有用视角方向结算开火或视线` | `docs/superpowers/specs/2026-12-20-remote-view-pitch-stance-design.md:10` |
-| `docs/design/runtime_network.md:19` | `生产客户端预测回滚集成` | `docs/cross_engine/missing_capabilities.md:141`、`:313` |
+| `docs/design/ecs_snapshot_replication_aoi.md:750` | `姿态相关的俯仰限制在 2026-12-14 当时记录为“趴下、梯子等”未做` | `docs/superpowers/specs/2026-12-20-remote-view-pitch-stance-design.md:10` |
+| `docs/design/core_app_integration.md:33` | `CLI 仍未接入` | 无；生产远端客户端 Task 4（2026-12-10）小节 |
+| `docs/design/core_app_integration.md:41` | `当前尚未实现更高 CSNP 的换代和 CLI` | 无；生产远端客户端 Task 3（2026-12-10）小节 |
+| `docs/design/core_app_integration.md:49` | `尚无 World 实例` | 无；生产远端客户端 Task 2（2026-12-10）小节 |
+| `docs/design/runtime_message_model.md:248` | `当前文档明确此 service 尚不存在` | 无；Phase A 正式化顺序（2026-10-22）小节 |
+| `docs/design/runtime_message_model.md:250` | `当前 reassembler 只支持 reset/destroy，无 timeout/eviction` | 无；同上 |
+| `docs/design/runtime_network.md:19` | `生产客户端预测回滚集成` | `docs/cross_engine/missing_capabilities.md:141`、`docs/cross_engine/missing_capabilities.md:313` |
+| `docs/design/runtime_network.md:473` | `本项没有自动换级` | `docs/cross_engine/missing_capabilities.md:81`、`docs/cross_engine/missing_capabilities.md:314` |
+| `docs/design/runtime_world_aoi_integration.md:23` | `（约 334 行）` | 无；2026-11-26 原设计正文，小节标题已注明设计时点 |
+| `docs/design/runtime_world_aoi_integration.md:24` | `break_world_session_publish_snapshot(session, key, lease->snapshot, level)` | 无；同上 |
+| `docs/design/runtime_world_aoi_integration.md:25` | `即所有连接收到同一份完整 target` | 无；同上 |
+| `docs/design/runtime_world_aoi_integration.md:172` | `` 未设置 `publish_keep` `` | 无；2026-11-26 原设计正文 |
+| `docs/design/runtime_world_aoi_integration.md:173` | `没有 AOI 数据来源，不属于可接线项` | 无；2026-11-26 原设计正文 |
 | `docs/design/runtime_world_aoi_integration.md:228` | `仍未交付：多维位置与空间索引` | `docs/cross_engine/missing_capabilities.md:97` |
-| `docs/design/session_protocol.md:332` | `没有 BRWD message ID` | `docs/cross_engine/missing_capabilities.md:138` |
+| `docs/design/runtime_world_aoi_integration.md:245` | `仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪` | `docs/cross_engine/missing_capabilities.md:316` |
+| `docs/design/session_protocol.md:332` | `没有 BRWD message ID` | 无；`missing_capabilities.md:138` 已更正，不再引用 |

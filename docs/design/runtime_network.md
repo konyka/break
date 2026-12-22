@@ -24,7 +24,7 @@
 
 ECS/network 新切片仍有明确边界：
 
-- `engine` 静态库没有 snapshot/schema/delta/AoI 源；2026-10-22 起它们由正式可选 `break_ecs_replication`（`engine/CMakeLists.txt:313-324`）承载。`test_ecs_replication` 改经 fault-injection 变体 `break_ecs_replication_test`（`:3235-3249`，`BREAK_WORLD_DELTA_TESTING=1`）编译这些源。formal runtime/session integration 仍未完成。
+- `engine` 静态库没有 snapshot/schema/delta/AoI 源；2026-10-22 起它们由正式可选 `break_ecs_replication`（`engine/CMakeLists.txt:313-324`）承载。`test_ecs_replication` 改经 fault-injection 变体 `break_ecs_replication_test`（`:3235-3249`，`BREAK_WORLD_DELTA_TESTING=1`）编译这些源。formal runtime/session integration 仍未完成（§10.3 判据尚未全部满足，例如 schema negotiation 仍未交付）。
 - AoI/replication/fragment 由正式可选非 Snowflake `break_replication_core`（`:326-333`）承载；`test_break_replication_fragment`（`:3405-3412`）链接该正式库。
 - `break_net` 在 `BREAK_ENABLE_SNOWFLAKE=ON` 时生成（独立于 `ENGINE_BUILD_TESTS`），链接 `break_replication_core` 与真实 `snow::net`；它包含 adapter、protocol/envelope/message/registry 和 Session 源（`:362-377`）。`engine_demo`/`dxx_break` 当前不链接它。
 - `test_break_net_adapter`、`test_break_replication`、`test_break_session` 只在 Snowflake 条件满足时生成。`SNOWFLAKE_SOURCE_DIR` 缺失或没有 CMake target `snow::net` 时配置失败；没有替代 transport。
@@ -110,7 +110,7 @@ publisher 必须明确 acquire/release 和 shutdown fence；不能返回无生�
 
 `engine/src/network/break_replication_fragment.{h,c}` 已实现有界分片和 opaque reassembly：payload 非空；单片受 `BREAK_NET_MAX_PAYLOAD_SIZE`（当前 64 KiB）限制；总重组预算 `BREAK_REPLICATION_MAX_REASSEMBLY_SIZE`（当前 16 MiB）；携带 `delta_id`、`base_id`、index/count、FNV-1a checksum；支持乱序、精确 duplicate、冲突拒绝、owned complete payload、reset/destroy。
 
-当前没有 timeout/eviction；上层 scheduler 必须管理半成品 lifetime。正式 bridge 的设计目标是：每个 connection/stream 有 bounded assembly budget 和 deadline；超时进入 `EXPIRED` 并释放 storage，重复/冲突/校验失败进入可计数的 drop reason。checksum 不得升级为 authentication。完整重组之后仍需回到 LogicThread 做 schema/base/tick/delta validation，再 apply。
+timeout/eviction 已交付（2026-11-23/24）：`break_replication_reassembler_expire` 与 `break_replication_reassembly_pool_expire` 按调用者时钟驱逐空闲未完成 stream 并释放 storage，`break_replication_reassembly_pool_set_expiry_schedule` 给出周期调度，Session bridge 按 `expiry_enabled` 应用并在 tick/收包时推进、被驱逐数计入 `expired_streams`；core_app 的 aspect 与 World 两条 Session 均已开启（间隔 10 ms、空闲 50 ms）。重复/冲突/校验失败仍进入可计数的 drop reason。checksum 不得升级为 authentication。完整重组之后仍需回到 LogicThread 做 schema/base/tick/delta validation，再 apply。
 
 ## 5. `break_net` 与 Session 边界
 
@@ -122,9 +122,9 @@ publisher 必须明确 acquire/release 和 shutdown fence；不能返回无生�
 
 ### 5.2 当前 Session
 
-`engine/src/network/break_session.{h,c}` 的 `BreakSessionManager` 是 LogicThread-only、非线程安全 opaque handle。状态为 `NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED`，也允许 `NEW -> CLOSING -> CLOSED`。`poll_adapter()` 在 LogicThread 分页消费 adapter queue；只有 event queue 排空后才 finalise close。closed entry 不回收，`max_sessions` 是 manager lifetime capacity，不是并发在线数。
+`engine/src/network/break_session.{h,c}` 的 `BreakSessionManager` 是 LogicThread-only、非线程安全 opaque handle。状态为 `NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED`，也允许 `NEW -> CLOSING -> CLOSED`。`poll_adapter()` 在 LogicThread 分页消费 adapter queue；只有 event queue 排空后才 finalise close。同一 connection key 的 entry 在新 `CONNECTION_OPENED` 证明属于新连接时原地回收并分配新 session ID（epoch 不同，或 CLOSED，或 CLOSING 且 live nonce 不同）；显式 `bind` 仍拒绝已关闭的 key，`max_sessions` 是槽位容量，不是并发在线数。
 
-当前 envelope 是固定 18-byte little-endian prefix，default registry 最大 64 项，目前 AUTH/PING 是已实现定义。Session handler 的 payload 只在 handler 调用期间有效；需要长期保存必须显式复制。当前 custom registry 可用于 Session policy，但 adapter envelope codec 仍使用 default registry；这是真实未决边界，不应在设计中默认为已解决。
+当前 envelope 是固定 18-byte little-endian prefix，registry 最大 64 项；default registry 有 40 项定义（CRYPTO=ON）/ 37 项（OFF）。Session handler 的 payload 只在 handler 调用期间有效；需要长期保存必须显式复制。custom registry 可用于 Session policy；reactor 自 2026-12-02 起经 `break_net_reactor_set_registry` 选择同一 registry 做 envelope 编码/解码，未设置时仍用 default registry。
 
 ### 5.3 目标 bridge
 
@@ -137,7 +137,7 @@ adapter callback -> bounded owned event -> LogicThread poll_adapter
                    -> Message encode -> bounded outbound queue -> IO driver
 ```
 
-Session 不拥有 socket，不执行 blocking I/O，不从 handler 线程调用 Lua 或 ECS。认证后端、权限和加密 handshake 不属于当前 Session slice；未来 handler 只能发布 `AuthCommand`/`SessionCommand`，由安全域另行批准。
+Session 不拥有 socket，不执行 blocking I/O，不从 handler 线程调用 Lua 或 ECS。CHALLENGE/AUTH-v2 会话认证属于 Session slice（`break_session_set_auth`），TLS handshake 属于 adapter（`break_net_reactor_set_tls`）；认证后端与权限仍不属于当前 slice，handler 只能发布 `AuthCommand`/`SessionCommand`，由安全域另行批准。
 
 ## 6. Runtime Core 接口方向
 
@@ -304,12 +304,12 @@ Stage 2 网络边界只有在以下条件同时满足后才能标记“formal ru
 - `break_net`/Session 的 Snowflake 可选性、payload ownership、queue capacity 和 shutdown semantics 在无 Snowflake/headless 与有 Snowflake 两条 lane 都有明确结果；
 - LogicThread-only mutation、network callback no-logic、worker read-only snapshot 由测试和代码扫描共同验证；
 - normal/ASan/TSan focused integration 全部通过，失败项没有以“未构建”冒充通过；
-- timeout/eviction、schema negotiation、认证和安全项仍分别标为未实现，直到各自 Stage 计划和验收完成。
+- timeout/eviction、TLS 传输与 CHALLENGE/AUTH-v2 会话认证已交付（见 `docs/cross_engine/cryengine_parity_status.md`）；schema negotiation、认证后端与其余安全项仍标为未实现，直到各自 Stage 计划和验收完成。
 
 ## 11. 后续依赖与未决风险
 
 1. **target promotion 风险**：把 focused sources 直接加入 `engine` 可能引入 Snowflake、测试 fault-injection 宏或重复符号；必须先拆 transport-independent library，再决定是否并入 `engine`。
-2. **snapshot publication 风险**：当前没有 mutex-protected current-snapshot service，也没有 epoch reclamation；在 publisher contract 交付前禁止跨线程保存裸 snapshot 指针。
+2. **snapshot publication 风险**：mutex-protected current-snapshot service 已由 `BreakWorldSnapshotPublication` 交付（2026-11-25），lease 靠 snapshot 引用计数在 replace/close/destroy 后保持可读；通用 epoch reclamation 仍没有，跨线程只应传递 lease 而不是裸 snapshot 指针。
 3. **queue 语义风险**：当前 adapter 256 项容量是事实，但 Runtime Core 可能需要按 workload 配置；扩容不能隐式改变 overload/retry 语义或允许无界 payload。
 4. **Snowflake 生命周期风险**：per-context completion/drop 通知较粗粒度，close/send-drained callback 只记录 identity 状态；closing identity 的 recv/TLS 对象在成功 driver step 后由统一 post-step pass 回收，pending send 计数不门控释放。停止驱动或 driver 失败时由 stop/destroy 兜底，正式 bridge 需继续保留 failure-atomic cleanup。
 5. **protocol/security 风险**：当前 envelope default registry、sequence 和 FNV-1a 只提供边界/完整性；不能推断为 authentication、replay protection 或可信 client identity。
@@ -318,7 +318,7 @@ Stage 2 网络边界只有在以下条件同时满足后才能标记“formal ru
 8. **Lua/editor 依赖风险**：Lua facade、editor RPC、remote diagnostics 和 online update 尚未实现；网络设计只能提供 owned command 边界，不能提前承诺 logic/editor integration。
 9. **验证完整性风险**：已有 full CTest 记录包含未构建 fuzz smoke 和无关环境/图形失败；后续报告必须逐项说明“测试通过”“未构建”“跳过”或“与本改动无关”。
 
-**结论：**当前仓库已经有可验证的 ECS snapshot/replication 和 Snowflake adapter/Session contract，target/ownership/queue/lifecycle 边界正式化已交付（2026-10-22 Tasks 1-2：正式可选 `break_ecs_replication`/`break_replication_core`/`break_net`），Runtime Core 首批 contract 也已交付（2026-10-22/23 Tasks 3-6 的 `runtime_core`）；但它们尚未构成正式 runtime network——各库均不链入 `engine`/`engine_demo`/`dxx_break`，LogicThread 集成、snapshot publication、authority 与真实子系统接线仍属后续 plan。
+**结论：**当前仓库已经有可验证的 ECS snapshot/replication 和 Snowflake adapter/Session contract，target/ownership/queue/lifecycle 边界正式化已交付（2026-10-22 Tasks 1-2：正式可选 `break_ecs_replication`/`break_replication_core`/`break_net`），Runtime Core 首批 contract 也已交付（2026-10-22/23 Tasks 3-6 的 `runtime_core`）；但它们尚未构成正式 runtime network——各库均不链入 `engine`/`engine_demo`/`dxx_break`，LogicThread 集成、authority 与真实子系统接线仍属后续 plan；只读 snapshot publication 已于 2026-11-25 交付（见 `docs/cross_engine/cryengine_parity_status.md`）。
 
 ## 补充（2026-11-15）：Envelope 关联 ID 扩展
 

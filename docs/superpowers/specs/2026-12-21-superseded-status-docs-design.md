@@ -47,10 +47,10 @@ Three consequences decided the design:
    diagnostic objects; the flag `--interest-cull-fixed-objects` exists but is off by default, so the
    default behaviour is as stated. Several other matches are words such as 告警 or publication used in
    unrelated contexts. A note written per match would therefore create new false statements.
-3. **In-place edits move line numbers that other documents cite.** 56 line citations point into the
-   nine documents. Most are above the stale sentences, but
-   `docs/superpowers/plans/2026-11-20-arm64-*.md` cite `missing_capabilities.md:280`, which lies
-   after line 208 of the same file, and one plan cites
+3. **In-place edits move line numbers that other documents cite.** 55 citations in `docs/**/*.md`
+   point into the nine documents (two more sit in source comments). Most are above the stale
+   sentences, but `docs/superpowers/plans/2026-11-20-arm64-*.md` cite `missing_capabilities.md:280`,
+   which lies after line 208 of the same file. No document outside this slice cites
    `docs/design/online_session_network.md:189`. Editing in the middle of a file shifts those
    citations. A correction that replaces text on the same lines, without adding or removing lines,
    does not shift anything.
@@ -88,6 +88,7 @@ line changes; the number of lines stays the same, so no citation shifts.
 | Document | Location | Presented as current by | Correction |
 |---|---|---|---|
 | `docs/cross_engine/missing_capabilities.md` | line 30, cross-module boundary | heading "跨模块的共同边界（2026-12-06）" | the network CI lane statement is accurate (no credential, no test ran; verified on run 50787756880); leave it |
+| same | line 137 | section "6. 网络", 仍缺 | the production DEATH/REVIVE loop to the production client is delivered (`d2b62b5f`, `test_core_app_network_remote_input_revive`) |
 | same | line 81 | section "2. ECS / 实体", 仍缺 | "跨 World 持久身份" is delivered as a library (`a6b3523f`); keep the other three items |
 | same | line 83 | section "2. ECS / 实体", 仍缺 | a per-connection level user, its physics character and the slot identity are delivered (`8223d3ab`, `0f50fb87`) |
 | same | line 138 | section "6. 网络", 仍缺 | BRWD message id, registry, fragment mapping, authenticated phase and completion drain are delivered (`a900c257`) |
@@ -96,38 +97,63 @@ line changes; the number of lines stays the same, so no citation shifts.
 | same | line 314 | section "17. 大世界 / 流式", 仍缺 | prediction rollback is delivered to the production client (`3c907e3a`); the other two items stay |
 | same | line 316 | section "17. 大世界 / 流式", 仍缺 | the default still does not cull the fixed objects, but the reason is the dedicated flag `--interest-cull-fixed-objects` (`de96f8af`), not `--level-user-interest-radius` |
 | `docs/design/online_session_network.md` | line 189 | dated 2026-11-24 section | add a same-line pointer to the reconciliation list at line 819; the sentence itself stays as the dated record |
-| `docs/design/core_app_integration.md` | lines 33, 41 | sections "生产远端客户端 Task 4" and "Task 3" (2026-12-10) | "CLI 仍未接入" and "尚未实现更高 CSNP 的换代和 CLI" are contradicted by the Task 4 and Task 5 sections above them in the same document; replace both clauses |
+| same | line 11 | section "1. 目标与边界" | `break_net` and `core_app` link `break_online`; the editor gets it through `break_net` in Snowflake builds |
+| `docs/design/runtime_world_aoi_integration.md` | lines 3, 21 | status line and the "现状" heading | the fan-out is culled per connection since 2026-11-30; the heading now names its design date |
+| `docs/design/runtime_network.md` | lines 27, 113, 125, 127, 140, 307, 312, 321 | sections 1.2, 4.3, 5.2, 5.3, 10.3, 11 | timeout/eviction, TLS, AUTH-v2, the registry contents, session reclaim and the read-only snapshot publication are delivered |
+| `docs/design/runtime_message_model.md` | lines 305, 307 | section 9 | same two deliveries as in `runtime_network.md` |
+| `docs/design/session_protocol.md` | line 110 | section "Envelope wire format" | the table lists IDs 1–3 and `0x4001`–`0x4008`; the registry holds 40 (CRYPTO=ON) / 37 (OFF) definitions |
+| `docs/design/core_app_integration.md` | lines 33, 41, 49, 57 | sections "生产远端客户端 Task 4", "Task 3", "Task 2" and "角色预测的提交 tick" (2026-12-10) | dated delivery records; first corrected, then restored and listed in the kept table after review |
 | `docs/design/session_protocol.md` | lines 21-25, 当前仍没有 | heading 当前仍没有 | the listed items are still open (account backend, Lua callback, editor RPC, online update, anti-tamper); no change |
 
-That is ten same-line corrections: nine remove a clause that is false, one adds a pointer.
+That is 23 same-line corrections in six documents. Lines 33, 41, 49 and 57 of
+`core_app_integration.md` were corrected in the first pass and restored after review: they are dated
+delivery records of 2026-12-10 and were true when written, so they belong in the kept table.
 
 **Statements that stay although they are stale.** A dated delivery record keeps its original text by
 the documents' own rule, and a line that another document cites by number is not rewritten, because
-the citing sentence depends on what the cited line said. The ledger lists every such statement in a
+the citing sentence depends on what the cited line said. The ledger lists such statements in a
 third table, "保持原文的过时语句", with its position, the clause that is stale and the citing lines.
 The contract checks that the clause is still on that line, so that a later edit of the line cannot
 leave the ledger behind. The rows are:
 
 | Position | Stale clause | Cited by |
 |---|---|---|
-| `ecs_snapshot_replication_aoi.md:3` | "formal runtime/session integration is a separate boundary" | `runtime_message_model.md:322` (`1-20`) |
-| same `:153` | "formal runtime/session publication integration" | `runtime_overview.md:32` (`134-159`) |
-| same `:154` | "Wire schema/tick fields" | `runtime_overview.md:32` |
-| same `:156` | "client prediction/rollback" | `runtime_overview.md:32` |
-| same `:157` | "Real Snowflake registration/socket send integration" | `runtime_overview.md:32` |
-| same `:158` | "security/authentication" | `runtime_overview.md:32` |
-| same `:160` | "cross-World persistent NetEntityId" | none; the table itself |
-| same `:369` | "所以生产路径仍向每个连接发送完整 World" | `missing_capabilities.md:82` |
-| same `:750` | "服务端还没有用视角方向结算开火或视线" | `2026-12-20-remote-view-pitch-stance-design.md:10` |
-| `runtime_network.md:19` | "生产客户端预测回滚集成" | `missing_capabilities.md:141`, `:313` |
-| `runtime_world_aoi_integration.md:228` | "仍未交付：多维位置与空间索引" | `missing_capabilities.md:97` |
-| `session_protocol.md:332` | "没有 BRWD message ID" | `missing_capabilities.md:138` |
+| `ecs_snapshot_replication_aoi.md:3` | "formal runtime/session integration is a separate boundary" | `docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`） |
+| `ecs_snapshot_replication_aoi.md:71` | "Publication is not yet a separate mutex-protected current-snapshot service" | `docs/design/runtime_hot_reload.md:245`（`61-72`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:90`（`43-72`）、`docs/design/runtime_security.md:93`（`7-18,45-78`） |
+| `ecs_snapshot_replication_aoi.md:147` | "The focused API has no timeout or eviction policy" | `docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `ecs_snapshot_replication_aoi.md:153` | "formal runtime/session publication integration" | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `ecs_snapshot_replication_aoi.md:154` | "Wire schema/tick fields" | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `ecs_snapshot_replication_aoi.md:156` | "client prediction/rollback" | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `ecs_snapshot_replication_aoi.md:157` | "Real Snowflake registration/socket send integration" | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `ecs_snapshot_replication_aoi.md:158` | "security/authentication" | `docs/design/runtime_hot_reload.md:36`（`5-20,148-159`）、`docs/design/runtime_message_model.md:322`（`1-20,43-78,100-159`）、`docs/design/runtime_overview.md:32`（`134-159`） |
+| `ecs_snapshot_replication_aoi.md:160` | "cross-World persistent NetEntityId" | 无（现状表自身） |
+| `ecs_snapshot_replication_aoi.md:369` | "所以生产路径仍向每个连接发送完整 World" | `docs/cross_engine/missing_capabilities.md:82` |
+| `ecs_snapshot_replication_aoi.md:750` | "姿态相关的俯仰限制在 2026-12-14 当时记录为“趴下、梯子等”未做" | `docs/superpowers/specs/2026-12-20-remote-view-pitch-stance-design.md:10` |
+| `core_app_integration.md:33` | "CLI 仍未接入" | 无；生产远端客户端 Task 4（2026-12-10）小节 |
+| `core_app_integration.md:41` | "当前尚未实现更高 CSNP 的换代和 CLI" | 无；生产远端客户端 Task 3（2026-12-10）小节 |
+| `core_app_integration.md:49` | "尚无 World 实例" | 无；生产远端客户端 Task 2（2026-12-10）小节 |
+| `runtime_message_model.md:248` | "当前文档明确此 service 尚不存在" | 无；Phase A 正式化顺序（2026-10-22）小节 |
+| `runtime_message_model.md:250` | "当前 reassembler 只支持 reset/destroy，无 timeout/eviction" | 无；同上 |
+| `runtime_network.md:19` | "生产客户端预测回滚集成" | `docs/cross_engine/missing_capabilities.md:141`、`docs/cross_engine/missing_capabilities.md:313` |
+| `runtime_network.md:473` | "本项没有自动换级" | `docs/cross_engine/missing_capabilities.md:81`、`docs/cross_engine/missing_capabilities.md:314` |
+| `runtime_world_aoi_integration.md:23` | "（约 334 行）" | 无；2026-11-26 原设计正文，小节标题已注明设计时点 |
+| `runtime_world_aoi_integration.md:24` | "break_world_session_publish_snapshot(session, key, lease->snapshot, level)" | 无；同上 |
+| `runtime_world_aoi_integration.md:25` | "即所有连接收到同一份完整 target" | 无；同上 |
+| `runtime_world_aoi_integration.md:172` | "未设置 `publish_keep`" | 无；2026-11-26 原设计正文 |
+| `runtime_world_aoi_integration.md:173` | "没有 AOI 数据来源，不属于可接线项" | 无；2026-11-26 原设计正文 |
+| `runtime_world_aoi_integration.md:228` | "仍未交付：多维位置与空间索引" | `docs/cross_engine/missing_capabilities.md:97` |
+| `runtime_world_aoi_integration.md:245` | "仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪" | `docs/cross_engine/missing_capabilities.md:316` |
+| `session_protocol.md:332` | "没有 BRWD message ID" | 无；`missing_capabilities.md:138` 已更正，不再引用 |
 
-Every other matched sentence lies in a dated delivery record and stays as written. That includes
-`missing_capabilities.md:538`, which says "core_app 没有客户端模式" (without backticks) inside the
-dated audio entry of 2026-11-19: the document's own reading rule keeps dated entries as written, so
-only line 208 in the current-status section is corrected. The contract's retired clause for that
-sentence is the backticked form `` `core_app` 没有客户端模式 ``, which occurs only on line 208.
+Every other matched sentence lies in a dated delivery record or in original design text and stays as
+written. That includes `missing_capabilities.md:538`, which says "core_app 没有客户端模式" (without
+backticks) inside the dated audio entry of 2026-11-19: the document's own reading rule keeps dated
+entries as written, so only line 208 in the current-status section is corrected. The contract's
+retired clause for that sentence is the backticked form `` `core_app` 没有客户端模式 ``, which
+occurs only on line 208. The 26 kept rows are the stale statements another document cites by number
+(14), the dated or original-design lines this slice corrected and then restored (10), one line
+whose only citer this slice corrected (`session_protocol.md:332`), and one row of a document's own
+status table.
 Each of the nine documents gets one section appended at its end, in its own style, that says the
 current status of the line is in the ledger and that dated sections keep their original text.
 Appending at the end shifts no line.
@@ -142,7 +168,9 @@ tree:
 - the commit is eight lower-case hexadecimal digits;
 - the anchor **file** exists and its text contains the anchor literal;
 - the test name is registered in `engine/CMakeLists.txt` (`add_test(NAME <name>` or
-  `add_test(NAME <name>_${...}`) or defined in `engine/tests/*.c` (`TEST(<name>)`).
+  `add_test(NAME <name>_${...}` over a `foreach` list); a name that only a C test defines is not a
+  registered test;
+- the Delivered, Open and Kept tables hold exactly the rows the contract lists.
 
 The contract does not run Git. A CI checkout is shallow by default (no `fetch-depth` in
 `.github/workflows/ci.yml`), and in a depth-1 clone `git merge-base --is-ancestor <old commit> HEAD`
@@ -155,14 +183,15 @@ independent reviewer re-checks:
 - the anchor literal was introduced in the anchor file by that commit (`git log --reverse -S
   <literal> -- <file>` lists it first).
 
-Both properties held for all 42 rows at `5d4e3512`. The contract keeps the tree-checkable half
-true on every lane.
+Both properties held for all 42 rows at `5d4e3512`, where the table was first verified, and for
+all 53 rows of the final ledger at HEAD. The contract keeps the tree-checkable half true on every
+lane.
 
 It also checks the coherency of the documentation:
 
-- the ledger file exists and has both tables with at least ten Delivered rows and at least five
-  Open rows;
-- each of the nine documents ends with a section that names `cryengine_parity_status.md`;
+- the ledger file exists and holds the exact Delivered, Open and Kept row sets the contract lists
+  (53, 16 and 26 rows);
+- each of the nine documents has a section that names `cryengine_parity_status.md`;
 - the statements corrected in place no longer contain the false clause (for example
   `missing_capabilities.md` line 208 no longer contains "没有客户端模式");
 - every Kept row names a line that exists and still carries its stale clause.
@@ -180,7 +209,7 @@ section fails the contract.
 | Option | Trade-off |
 |---|---|
 | **Ledger + in-place correction of current-state sections + closing pointer (chosen)** | One checked current-status reference; the log keeps its history; line numbers do not move; a test keeps every row true. |
-| Per-statement notes at all 289 matches | Unworkable: hundreds of duplicate notes; reading showed the scan includes true statements and unrelated matches; inserted lines shift 56 citations. |
+| Per-statement notes at all 289 matches | Unworkable: hundreds of duplicate notes; reading showed the scan includes true statements and unrelated matches; inserted lines shift 55 citations. |
 | One reconciliation section appended to each document | Duplicated tables per document drift apart; no single checked reference. |
 | Rewrite the dated sections | Loses the record the documents keep on purpose; no test can tell an intended rewrite from a mistake. |
 
@@ -190,13 +219,15 @@ The Delivered table is generated from the verified capability list. Each row was
 
 - `git merge-base --is-ancestor <commit> HEAD` exit 0;
 - the anchor text present in the tree at a named file;
-- the test present in `engine/CMakeLists.txt` or in `engine/tests/*.c`.
+- the test registered in `engine/CMakeLists.txt`.
 
 | Capability | Commit | Anchor (file + text) |
 |---|---|---|
 | core_app enables World replication (`--world-replication`) | `8183f552` | `engine/apps/core_app/main.c` + `"--world-replication"` |
 | World delta on the wire and in a session (`0x400A`, `0x400B`) | `a900c257` | `engine/src/network/break_net_message_registry.h` + `BREAK_NET_MESSAGE_ID_WORLD_DELTA` |
 | Fragment session bridge (`0x4009`) and real socket loopback | `ec6cf06e` | `engine/src/network/break_net_message_registry.h` + `BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT` |
+| 重组超时原语 | `64d1c961` | `engine/src/network/break_replication_fragment.h` + `break_replication_reassembler_expire` |
+| 重组池超时驱逐 | `9e70a03a` | `engine/src/network/break_replication_fragment.h` + `break_replication_reassembly_pool_expire` |
 | Reassembly pool expiry schedule | `a5e5f44f` | `engine/src/network/break_replication_fragment.h` + `break_replication_reassembly_pool_set_expiry_schedule` |
 | core_app aspect replication and drain (`--aspect-replication`) | `f32e3d73` | `engine/apps/core_app/main.c` + `"--aspect-replication"` |
 | Runtime World adapter registered by core_app | `52a2fc2f` | `engine/apps/core_app/core_app_net_transport.c` + `core_app_net_transport_world_adapter_register` |
@@ -207,10 +238,10 @@ The Delivered table is generated from the verified capability list. Each row was
 | Adapter log mode (log reader per connection) | `a53aac0d` | `engine/src/runtime/runtime_world_session.c` + `runtime_world_drop_reader` |
 | core_app `--world-reliable` through the adapter log mode | `8d584134` | `engine/apps/core_app/core_app_net_transport.c` + `publish_log_max_unacked` |
 | Per-connection culling on the publication path | `491ffa02` | `engine/apps/core_app/core_app_net_transport.c` + `net_world_prediction_keep` |
-| Per-connection culling on the reliable log path | `61381f6e` | `engine/apps/core_app/core_app_net_transport.c` + `latches the viewer afresh` |
-| Delta CREATE placed at the wire index/generation | `572de061` | `engine/src/ecs/ecs_internal.h` + `Entity world_create_entity_at(World *world, Entity wanted);` |
+| Per-connection culling on the reliable log path | `61381f6e` | `engine/tests/test_core_app_net_transport.c` + `world_prediction_interest_reliable_culls_every_epoch_per_connection` |
+| delta CREATE 按 wire 编号放置 | `199e58a2` | `engine/src/ecs/world_delta.c` + `Entity created = world_create_entity_at(world, record->entity);` |
 | Two-dimensional prediction body (superseded by 3D) | `f2030fbc` | `engine/apps/core_app/core_app_network.c` + `static u64 prediction_ring_distance(i32 from, i32 to) {` |
-| Three-dimensional prediction body | `5a737773` | `engine/apps/core_app/core_app_network.h` + `CORE_APP_PREDICTION_STATE_BYTES 24u` |
+| Three-dimensional prediction body | `5a737773` | `engine/apps/core_app/core_app_network.h` + `#define CORE_APP_PREDICTION_STATE_BYTES 24u` |
 | Cull level users by physics distance | `a6ec4303` | `engine/apps/core_app/core_app_net_transport.c` + `level_user_interest_radius` |
 | Fixed-object cull (`--interest-cull-fixed-objects`) | `de96f8af` | `engine/apps/core_app/core_app_net_transport.c` + `interest_cull_fixed_objects` |
 | Identity-group culling (`--prediction-interest-same-group`) | `5065659f` | `engine/apps/core_app/core_app_net_transport.c` + `prediction_interest_same_group` |
@@ -223,11 +254,17 @@ The Delivered table is generated from the verified capability list. Each row was
 | Authority merge wired to the connection lifecycle (client view) | `920a1bcd` | `engine/apps/core_app/core_app_net_transport.c` + `net_client_view_open` |
 | Production client sends its view yaw | `799e2ce9` | `engine/apps/core_app/core_app_remote.c` + `view_sent` |
 | View yaw drives the movement direction | `b88d2fde` | `engine/apps/core_app/core_app_remote_input.c` + `const f64 sy = sin(input->view_yaw);` |
+| 客户端视角俯仰积分与站立限制 | `7b4bad49` | `engine/apps/core_app/core_app_remote_input.c` + `core_app_remote_input_view_pitch` |
+| 客户端视角俯仰按姿态夹取 | `9a785098` | `engine/apps/core_app/core_app_remote_input.c` + `#define CORE_APP_REMOTE_VIEW_PITCH_PRONE_UP_LIMIT` |
 | View direction drives fire | `b36ec634` | `engine/apps/core_app/core_app_remote_input.c` + `out->max_distance = 2000.0f;` |
 | Client-side character prediction and reconciliation | `3c907e3a` | `engine/apps/core_app/core_app_remote.h` + `predict_reconciles` |
 | Server-step reconciliation review fix | `e593bee5` | `engine/apps/core_app/core_app_remote.c` + `remote_prediction_first_pending_matches` |
 | Prediction presentation mirror | `6875776f` | `engine/apps/core_app/core_app_remote.h` + `core_app_remote_prediction_world` |
 | Cross-World persistent identity map (library) | `a6b3523f` | `engine/src/ecs/net_entity_map.h` + `BreakNetEntityId` |
+| BRCE 事件线上格式的 source/target 字段采用持久身份 id | `fa492ae9` | `engine/src/network/break_combat_wire.h` + `BreakNetEntityId source;` |
+| 战斗 Session 从映射表取 BRCE 的 source/target 持久身份 id | `3f7c10a1` | `engine/src/network/break_combat_session.c` + `break_net_entity_map_id(session->entities, session->world_key, entity, out_id)` |
+| BRPJ 事件线上格式的 owner/host 字段采用持久身份 id | `b6ad7651` | `engine/src/network/break_projectile_replica.h` + `BreakNetEntityId owner_id;` |
+| 战斗 Session 用持久身份 id 填 BRPJ 的 owner | `4eed466b` | `engine/src/network/break_combat_session.c` + `event.owner_id = source_id;` |
 | AOI scope to filter predicate adapter (library) | `6a16139e` | `engine/src/ecs/net_entity_map.h` + `break_net_entity_scope_keep` |
 | Metrics remote transport | `baf4a14b` | `engine/src/runtime/runtime_metrics_push_http.h` + `break_runtime_metrics_push_http` |
 | Metrics snapshot history | `97271caa` | `engine/src/runtime/runtime_metrics.h` + `BreakRuntimeMetricsHistory` |
@@ -238,11 +275,11 @@ The Delivered table is generated from the verified capability list. Each row was
 | Aspect drain with BRA1 schema-hash check | `0a13971a` | `engine/src/network/break_online_aspect_session.c` + `break_aspect_session_drain` |
 | TLS transport mode | `576430fd` | `engine/src/network/break_net_adapter.h` + `break_net_reactor_set_tls` |
 | AUTH-v2 session handshake | `aa57893c` | `engine/src/network/break_session.h` + `break_session_set_auth` |
-| Production remote revive test | `e4e73591` | `engine/tests/test_core_app_remote_input_fire.cmake` + `EXPECT_REVIVE` |
+| 生产服务端自动复活（`--combat-auto-revive`） | `d2b62b5f` | `engine/apps/core_app/main.c` + `"--combat-auto-revive"` |
 
-The `test` column holds the registered test name that the plan assigns to each row: the direct C
-test name or the CTest name, whichever the plan verifies. When one test covers several rows it is
-repeated.
+The ledger's `test` column holds the name CMake registers for the test that exercises the anchor;
+when one test covers several rows it is repeated. Rows added after the first verification use the
+ledger's own capability names.
 
 Two rows name a capability that a later commit superseded. The two-dimensional body was replaced by
 the three-dimensional body in `5a737773`; its anchor is the ring-distance helper that the 2D commit

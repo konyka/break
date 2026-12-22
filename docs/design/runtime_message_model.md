@@ -302,9 +302,9 @@ C++11 framework 在 `Init/Tick/DeInit` 建立 runtime；每 tick 由 LogicThread
 ## 9. 后续依赖与未决风险
 
 1. **Formal target边界**：当前 focused source 直接编入测试 target，正式 `engine` 未链接；若过早移动，可能把测试宏、Snowflake 依赖和 production ABI 混入 engine。
-2. **Snapshot publication**：当前只有 caller-retain contract，没有 mutex-protected current-snapshot service；publication epoch、销毁时序和 worker cancellation 仍待单独设计。
+2. **Snapshot publication**：mutex-protected current-snapshot service 已由 `BreakWorldSnapshotPublication` 交付（2026-11-25），publication epoch 与销毁时序由该 API 规定；worker cancellation 与通用 epoch reclamation 仍待单独设计，本线当前状态见 `docs/cross_engine/cryengine_parity_status.md`。
 3. **Schema evolution**：schema hash 已确定性，但 wire negotiation、版本兼容、未知组件策略未实现；不能默认跨版本 delta 可用。
-4. **Reassembly lifetime**：当前 fragment reassembler 无 timeout/eviction；恶意或失联 peer 可长期占用 16 MiB budget，需 scheduler/authority policy。
+4. **Reassembly lifetime**：fragment reassembler 的 timeout/eviction 已交付并由 Session bridge 调度（2026-11-23/24），空闲未完成 stream 不再长期占用 16 MiB budget；驱逐阈值是配置给定的固定 `expiry_interval`/`expiry_max_idle`。
 5. **Authentication**：FNV-1a 只做完整性，不抵抗篡改；安全/密钥/重放属于 Stage 5，不应由 Runtime Message Model 假装解决。
 6. **Backpressure fairness**：固定 256 queue 可保护内存但可能造成高优先级控制与大量 dirty message 竞争；reserved slots、per-kind quotas 和 metrics 必须在实现前钉死。
 7. **TaskSystem singleton**：现有 `TaskSystem` 进程单实例且 external submit queue 为 256；Runtime 多实例/测试并行需要隔离策略，不能直接创建第二个 live system。
