@@ -33,6 +33,11 @@ struct CoreAppRemoteInput {
      * tick. */
     f64 view_yaw;
     f64 view_pitch;
+    /* Interact presses seen since the last movement input. Inputs go out one
+     * per received snapshot, many ticks apart, so the held state alone would
+     * drop a tap between two inputs and merge a long hold into one. */
+    u32 interact_presses;
+    bool interact_sent;
 };
 
 /* The reference stance angle limits in radians (GetStanceAngleLimits): stand
@@ -232,6 +237,11 @@ static BreakRuntimeError apply_event(CoreAppRemoteInput *input,
         if (result != BREAK_RUNTIME_OK) return result;
         result = core_app_input_frame(input->replay, &after_frame);
         if (result != BREAK_RUNTIME_OK) return result;
+        result = core_app_actions_interact_pressed(input->actions, event,
+                                                   &before_frame.state, &after_frame.state,
+                                                   &pressed);
+        if (result != BREAK_RUNTIME_OK) return result;
+        if (pressed && input->interact_presses < UINT32_MAX) input->interact_presses++;
         result = core_app_actions_fire_pressed(input->actions, event,
                                                &before_frame.state, &after_frame.state,
                                                &pressed);
@@ -504,7 +514,7 @@ static void put_i32(u8 *out, i32 value) {
 }
 
 BreakRuntimeError core_app_remote_input_move(
-    const CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]) {
+    CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]) {
     CoreAppInputFrame frame;
     BreakKernelActionValue values[CORE_APP_ACTION_COUNT];
     f32 forward;
@@ -545,10 +555,16 @@ BreakRuntimeError core_app_remote_input_move(
     }
     put_i32(out, move_eighths(strafe));
     put_i32(out + 4u, move_eighths(forward));
-    /* The third axis carries the held buttons; the server's level user
-     * reads its interact press from it (core_app_level_users_apply). */
-    put_i32(out + 8u, values[CORE_APP_ACTION_INTERACT].down
-                          ? (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT
-                          : 0);
+    /* The third axis carries the interact button. The server takes a press
+     * from a released input followed by a held one, so each press since the
+     * last input goes out as held, and the input after it as released; a
+     * second press waiting behind it is sent on the input after that. */
+    if (input->interact_sent) {
+        input->interact_sent = false;
+    } else if (input->interact_presses != 0u) {
+        input->interact_presses--;
+        input->interact_sent = true;
+        put_i32(out + 8u, (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT);
+    }
     return BREAK_RUNTIME_OK;
 }

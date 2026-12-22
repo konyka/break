@@ -31,3 +31,7 @@ BreakKernelError core_app_actions_bind_kernel(
 BreakRuntimeError core_app_actions_fire_pressed(
     const BreakKernelActionMap *map, const CoreAppScenarioEvent *event,
     const InputState *before, const InputState *after, bool *out_pressed);
+/* The same test for the interact action. */
+BreakRuntimeError core_app_actions_interact_pressed(
+    const BreakKernelActionMap *map, const CoreAppScenarioEvent *event,
+    const InputState *before, const InputState *after, bool *out_pressed);

@@ -158,3 +158,35 @@ BreakRuntimeError core_app_actions_fire_pressed(
                                                    before, after, out_pressed);
     return result == BREAK_KERNEL_OK ? BREAK_RUNTIME_OK : BREAK_RUNTIME_INVALID;
 }
+
+BreakRuntimeError core_app_actions_interact_pressed(
+    const BreakKernelActionMap *map, const CoreAppScenarioEvent *event,
+    const InputState *before, const InputState *after, bool *out_pressed) {
+    BreakKernelBindSource source;
+    i32 pad = 0;
+    BreakKernelError result;
+    if (out_pressed) *out_pressed = false;
+    if (!map || !event || !before || !after || !out_pressed) return BREAK_RUNTIME_INVALID;
+    switch (event->kind) {
+    case CORE_APP_SCENARIO_KEY:
+        if (event->key_source == CORE_APP_SCENARIO_KEYBOARD) {
+            source = BREAK_KERNEL_BIND_KEY;
+        } else if (event->key_source == CORE_APP_SCENARIO_MOUSE_BUTTON) {
+            source = BREAK_KERNEL_BIND_MOUSE_BUTTON;
+        } else {
+            return BREAK_RUNTIME_INVALID;
+        }
+        break;
+    case CORE_APP_SCENARIO_PAD_BUTTON:
+        if (event->pad > (u32)INT32_MAX) return BREAK_RUNTIME_INVALID;
+        source = BREAK_KERNEL_BIND_PAD_BUTTON;
+        pad = (i32)event->pad;
+        break;
+    default:
+        return BREAK_RUNTIME_OK;
+    }
+    result = break_kernel_action_map_event_pressed(map, CORE_APP_ACTION_INTERACT,
+                                                   source, event->key_code, pad,
+                                                   before, after, out_pressed);
+    return result == BREAK_KERNEL_OK ? BREAK_RUNTIME_OK : BREAK_RUNTIME_INVALID;
+}

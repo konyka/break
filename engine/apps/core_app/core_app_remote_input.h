@@ -35,10 +35,13 @@ bool core_app_remote_input_done(const CoreAppRemoteInput *input);
  * az, where the server moves with strafe = ax / 8 and forward = ay / 8.
  * The held actions and the first active touch stick give the same
  * forward/strafe intent as core_app_simulation_intent, clamped to [-1, 1]
- * and rounded to the nearest eighth; az is 0. INVALID (and
- * zeroed output) on NULL. */
+ * and rounded to the nearest eighth. az is
+ * CORE_APP_LEVEL_USER_BUTTON_INTERACT for one input per interact press seen
+ * since the previous input, and 0 on the input after it, so the server sees
+ * every press as one released-to-held edge. INVALID (and zeroed output) on
+ * NULL. */
 BreakRuntimeError core_app_remote_input_move(
-    const CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]);
+    CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]);
 /* The local view yaw in 1/65536 turns (wrapping): the reference rotateyaw
  * integration, each accepted snapshot frame adding the rotate_yaw delta
  * times 0.00333 * 45 radians (mouseSensitivity with the default
