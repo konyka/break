@@ -229,7 +229,8 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         bool present = (intent->flags & CORE_APP_LEVEL_USER_PRESENT) != 0u;
         if (intent->slot >= CORE_APP_LEVEL_USERS_MAX || (have_slot && intent->slot <= last_slot) ||
             (present && intent->session == 0u) || !level_user_accel_valid(intent->ax) ||
-            !level_user_accel_valid(intent->ay)) {
+            !level_user_accel_valid(intent->ay) ||
+            (intent->buttons & ~CORE_APP_LEVEL_USER_BUTTON_INTERACT) != 0u) {
             events->rejected++;
             continue;
         }
@@ -256,6 +257,7 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         slot->steps = 0u;
         slot->last_ax = 0;
         slot->last_ay = 0;
+        slot->last_buttons = 0u;
         events->joins[events->join_count++] =
             level_user_state(slot, i, CORE_APP_LEVEL_USER_LIVE);
     }
@@ -266,8 +268,13 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         u32 flags = CORE_APP_LEVEL_USER_LIVE;
         if (!slot->live) continue;
         if ((wanted[i]->flags & CORE_APP_LEVEL_USER_HAS_INPUT) != 0u) {
+            const u32 held = wanted[i]->buttons & CORE_APP_LEVEL_USER_BUTTON_INTERACT;
+            if (held && !(slot->last_buttons & CORE_APP_LEVEL_USER_BUTTON_INTERACT)) {
+                events->interact_slots[events->interact_count++] = i;
+            }
             slot->last_ax = wanted[i]->ax;
             slot->last_ay = wanted[i]->ay;
+            slot->last_buttons = wanted[i]->buttons;
         }
         events->applied[events->applied_count++] = *wanted[i];
         memset(&move_input, 0, sizeof(move_input));

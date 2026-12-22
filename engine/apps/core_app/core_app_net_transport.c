@@ -3165,6 +3165,9 @@ static bool net_prediction_apply(void *user, BreakConnectionKey connection, u64 
             az < -CORE_APP_PREDICTION_MAX_ACCEL || az > CORE_APP_PREDICTION_MAX_ACCEL) {
             return false;
         }
+        /* A level user's third axis carries its buttons (0 or 1: interact
+         * held); the character moves in the plane and never reads it. */
+        if (az != 0 && az != (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT) return false;
         if (*count == CORE_APP_LEVEL_USERS_MAX) {
             t->level_user_queue_dropped++;
             return false;
@@ -5430,6 +5433,7 @@ static u32 net_level_user_intents(void *user, u32 tick, CoreAppLevelUserIntent *
             intent->flags |= CORE_APP_LEVEL_USER_HAS_INPUT;
             intent->ax = (i32)net_world_prediction_get_u32(input);
             intent->ay = (i32)net_world_prediction_get_u32(input + 4);
+            intent->buttons = net_world_prediction_get_u32(input + 8);
             t->level_user_committed_tick[i] =
                 t->level_user_input_ticks[i][t->level_user_head[i]];
             t->level_user_head[i] = (t->level_user_head[i] + 1u) % CORE_APP_LEVEL_USERS_MAX;

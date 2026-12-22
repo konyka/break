@@ -8655,6 +8655,34 @@ TEST(level_users_queue_drops_the_newest_input) {
 }
 
 
+TEST(level_users_third_axis_carries_the_interact_button) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey key = 0x6f92u;
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    u64 last = 99u;
+    ASSERT_TRUE(level_users_start(&fixture, "core_app_level_user_buttons.port") &&
+                world_fixture_open(&fixture, key) && world_fixture_welcome(&fixture, key) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key));
+    world_clear_outbound(&fixture);
+    /* only 0 and 1 are buttons; any other in-range value is refused */
+    ASSERT_FALSE(deliver_level_user_input_axes(&fixture, key, 1u, 1u, 0, 0, 2));
+    ASSERT_FALSE(deliver_level_user_input_axes(&fixture, key, 1u, 2u, 0, 0, -1));
+    ASSERT_TRUE(core_app_net_transport_prediction_last_tick_for_test(fixture.transport, key,
+                                                                     &last));
+    ASSERT_EQ(last, 0u);
+    ASSERT_TRUE(deliver_level_user_input_axes(&fixture, key, 1u, 3u, 2, 0, 1));
+    ASSERT_TRUE(deliver_level_user_input_axes(&fixture, key, 2u, 4u, 2, 0, 0));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    ASSERT_EQ(intents[0].ax, 2);
+    ASSERT_EQ(intents[0].buttons, CORE_APP_LEVEL_USER_BUTTON_INTERACT);
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 2u, intents,
+                                               CORE_APP_LEVEL_USERS_MAX), 1u);
+    ASSERT_EQ(intents[0].buttons, 0u);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST(level_users_invalid_input_cannot_be_committed) {
     AspectTransportFixture fixture;
     const BreakConnectionKey key = 0x6f91u;
@@ -11996,6 +12024,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_character_snapshots_follow_committed_ticks);
     RUN_TEST(level_users_queue_drops_the_newest_input);
     RUN_TEST(level_users_invalid_input_cannot_be_committed);
+    RUN_TEST(level_users_third_axis_carries_the_interact_button);
     RUN_TEST(level_users_level_unbind_requires_a_new_prediction_epoch);
     RUN_TEST(level_users_context_tick_follows_actual_commit);
     RUN_TEST(level_users_two_slots_publish_and_close_clears_state);

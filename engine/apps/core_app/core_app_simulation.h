@@ -81,6 +81,7 @@ typedef struct CoreAppLevelUserSlot {
     u64 steps;    /* character_update calls since the slot joined */
     i32 last_ax;  /* the last consumed input, reused by frames without one */
     i32 last_ay;
+    u32 last_buttons; /* held buttons of the last consumed input */
 } CoreAppLevelUserSlot;
 
 typedef struct CoreAppLevelUsers CoreAppLevelUsers;
@@ -106,6 +107,9 @@ typedef struct CoreAppLevelUserEvents {
     i32 stepped_ax[CORE_APP_LEVEL_USERS_MAX];
     i32 stepped_ay[CORE_APP_LEVEL_USERS_MAX];
     u32 state_count;
+    /* slots whose interact button went from released to held this tick */
+    u32 interact_slots[CORE_APP_LEVEL_USERS_MAX];
+    u32 interact_count;
     u32 rejected;
 } CoreAppLevelUserEvents;
 
@@ -124,7 +128,10 @@ BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spaw
  * no jump) and character_update, and counts the step in `steps`. An intent
  * with has_input sets the slot's last input; one without it steps with the
  * last input (zero after a join), as the reference's network input handler
- * reuses its current input every frame.
+ * reuses its current input every frame. The buttons follow the same rule;
+ * a slot whose interact button goes from released to held is listed in
+ * interact_slots. Buttons other than CORE_APP_LEVEL_USER_BUTTON_INTERACT
+ * reject the intent.
  * intents may be NULL only when count is 0. NULL users, physics or events
  * are INVALID and change nothing. */
 BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,

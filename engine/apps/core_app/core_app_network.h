@@ -206,6 +206,7 @@ CoreAppSnapshotOutcome core_app_voice_mute_decode(const u8 *payload, size_t size
 #define CORE_APP_LEVEL_USERS_MAX 8u
 #define CORE_APP_LEVEL_USER_PRESENT 1u
 #define CORE_APP_LEVEL_USER_HAS_INPUT 2u
+#define CORE_APP_LEVEL_USER_BUTTON_INTERACT 1u
 #define CORE_APP_LEVEL_USER_LIVE 1u
 #define CORE_APP_LEVEL_USER_GROUNDED 2u
 typedef struct CoreAppLevelUserIntent {
@@ -213,6 +214,7 @@ typedef struct CoreAppLevelUserIntent {
     u32 flags;     /* bit0 present, bit1 has_input */
     u64 session;   /* non-zero when present; a change is a leave then a join */
     i32 ax, ay;    /* +-CORE_APP_PREDICTION_MAX_ACCEL */
+    u32 buttons;   /* CORE_APP_LEVEL_USER_BUTTON_*; held state, used with has_input */
 } CoreAppLevelUserIntent;
 typedef struct CoreAppLevelUserState {
     u32 slot;
