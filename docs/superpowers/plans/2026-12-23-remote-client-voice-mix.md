@@ -12,7 +12,7 @@ Design: `docs/superpowers/specs/2026-12-23-remote-client-voice-mix-design.md`.
 
 ## Global Constraints
 
-- Naming contract: no `玩家`/`敌人`/`游戏`/`[Gg]ame`/`GAME`/`cry_`/`Cry[A-Z]`/`CRY_` in `core_app` sources, tests or docs.
+- Naming contract: `engine/tests/test_repo_naming_contract.cmake` stage 4 must stay green; use the neutral role words of `core_app` (user, peer, source) in code, tests and docs.
 - Mixer settings: 48000 Hz, 1 channel, 480 samples, jitter delay 40 ms, jitter capacity 64, queue 4, 16 sources, idle timeout 1000 ms.
 - Per-step pop cap 16; final flush cap 128 with `now_ms = UINT64_MAX`.
 - A bad relay is counted in `voice_relay_invalid`, never in `protocol_errors`, and does not fail the client.
