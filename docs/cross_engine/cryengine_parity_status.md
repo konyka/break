@@ -35,6 +35,7 @@
 | 身份目录持久化到文件 | `9080ce8f` | `engine/apps/core_app/main.c` | `"--identity-directory-file"` | `test_core_app_net_transport` |
 | 共享文件身份目录 | `72c63755` | `engine/apps/core_app/main.c` | `"--identity-directory-shared-file"` | `test_core_app_network_shared_identity` |
 | 远程 mTLS 身份目录 | `a6364b09` | `engine/apps/core_app/main.c` | `"--identity-directory-address"` | `test_core_app_network_identity_directory_remote` |
+| 重连设备经身份目录回到原槽 | `ccf11d16` | `engine/apps/core_app/core_app_net_transport.c` | `static void net_reclaim_identity_slots(CoreAppNetTransport *t)` | `test_core_app_net_transport` |
 | 关卡多用户与物理角色 | `8223d3ab` | `engine/apps/core_app/main.c` | `"--level-users"` | `test_core_app_network_world_level_users` |
 | 权威合并接到连接生命周期 | `920a1bcd` | `engine/apps/core_app/core_app_net_transport.c` | `net_client_view_open` | `test_core_app_network_world_client_view` |
 | 生产客户端发送视角偏航 | `799e2ce9` | `engine/apps/core_app/core_app_remote.c` | `view_sent` | `test_core_app_network_remote_client_view` |
@@ -57,7 +58,7 @@
 | 生产远端客户端 | `11393b37` | `engine/apps/core_app/main.c` | `"--connect"` | `test_core_app_network_remote_world` |
 | 只读 World snapshot publication | `97406a1a` | `engine/src/ecs/world_snapshot_publication.h` | `BreakWorldSnapshotPublication` | `test_world_snapshot_publication` |
 | BRWD/v1 World delta codec | `34b882c3` | `engine/src/ecs/world_delta_wire.h` | `BREAK_WORLD_DELTA_WIRE_VERSION` | `test_world_delta_wire` |
-| aspect drain 与 BRA1 schema-hash 校验 | `0a13971a` | `engine/src/network/break_online_aspect_session.c` | `break_aspect_session_drain` | `test_break_online_aspect_session` |
+| aspect completion drain | `0a13971a` | `engine/src/network/break_online_aspect_session.c` | `break_aspect_session_drain` | `test_break_online_aspect_session` |
 | TLS 传输模式 | `576430fd` | `engine/src/network/break_net_adapter.h` | `break_net_reactor_set_tls` | `test_break_net_tls` |
 | AUTH-v2 会话握手 | `aa57893c` | `engine/src/network/break_session.h` | `break_session_set_auth` | `test_break_session` |
 | 生产服务端自动复活（`--combat-auto-revive`） | `d2b62b5f` | `engine/apps/core_app/main.c` | `"--combat-auto-revive"` | `test_core_app_network_remote_input_revive` |
@@ -70,7 +71,6 @@
 | 权威 simulation 合并 | `docs/design/ecs_snapshot_replication_aoi.md:278`、`:287`、`docs/cross_engine/missing_capabilities.md:81`、`:1375` |
 | 完整资产链 | `docs/design/ecs_snapshot_replication_aoi.md:241`、`docs/design/online_session_network.md:156`、`docs/cross_engine/missing_capabilities.md:315` |
 | `break_aoi` 网格接入 `core_app`（有意不接） | `docs/cross_engine/missing_capabilities.md:97`、`:316`、`docs/design/runtime_world_aoi_integration.md:234` |
-| 槽号不按 `key_id` 固定 | `docs/Implementation_Status.md:15514`、`docs/cross_engine/missing_capabilities.md:1419`、`docs/design/core_app_integration.md:2175` |
 | 远端用户的交互、碰撞、渲染与存档 | `docs/Implementation_Status.md:15618`、`docs/cross_engine/missing_capabilities.md:1463`、`docs/design/core_app_integration.md:2264` |
 | 跨机、公网与实体平台验收 | `docs/design/online_session_network.md:827` |
 | 多副本目录服务与跨实例状态交接 | `docs/cross_engine/missing_capabilities.md:1511`、`:1514` |
@@ -101,6 +101,8 @@
 | `docs/design/core_app_integration.md:33` | `CLI 仍未接入` | 无；生产远端客户端 Task 4（2026-12-10）小节 |
 | `docs/design/core_app_integration.md:41` | `当前尚未实现更高 CSNP 的换代和 CLI` | 无；生产远端客户端 Task 3（2026-12-10）小节 |
 | `docs/design/core_app_integration.md:49` | `尚无 World 实例` | 无；生产远端客户端 Task 2（2026-12-10）小节 |
+| `docs/design/core_app_integration.md:57` | `完整生产客户端仍未接入` | 无；角色预测的提交 tick（2026-12-10）小节 |
+| `docs/design/core_app_integration.md:1776` | `仍缺：对端语音混音、按对端静音` | `docs/cross_engine/missing_capabilities.md:208` |
 | `docs/design/runtime_message_model.md:248` | `当前文档明确此 service 尚不存在` | 无；Phase A 正式化顺序（2026-10-22）小节 |
 | `docs/design/runtime_message_model.md:250` | `当前 reassembler 只支持 reset/destroy，无 timeout/eviction` | 无；同上 |
 | `docs/design/runtime_network.md:19` | `生产客户端预测回滚集成` | `docs/cross_engine/missing_capabilities.md:141`、`docs/cross_engine/missing_capabilities.md:313` |
@@ -112,4 +114,6 @@
 | `docs/design/runtime_world_aoi_integration.md:173` | `没有 AOI 数据来源，不属于可接线项` | 无；2026-11-26 原设计正文 |
 | `docs/design/runtime_world_aoi_integration.md:228` | `仍未交付：多维位置与空间索引` | `docs/cross_engine/missing_capabilities.md:97` |
 | `docs/design/runtime_world_aoi_integration.md:245` | `仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪` | `docs/cross_engine/missing_capabilities.md:316` |
+| `docs/design/session_protocol.md:25` | `envelope codec 当前仍以 default registry 为编码/解码入口` | `docs/design/runtime_message_model.md:323`（`1-19,21-84,174-237`）、`docs/design/runtime_security.md:125`（`21-37,40-84,164-187`）、`docs/design/security_threat_model.md:23`（`21-37`）、`docs/design/security_threat_model.md:169`（`21-37`） |
+| `docs/design/session_protocol.md:197` | `entry 关闭后不会复用` | `docs/design/runtime_message_model.md:323`（`1-19,21-84,174-237`） |
 | `docs/design/session_protocol.md:332` | `没有 BRWD message ID` | 无；`missing_capabilities.md:138` 已更正，不再引用 |

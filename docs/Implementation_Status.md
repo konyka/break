@@ -17647,5 +17647,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **台账**：新增 `docs/cross_engine/cryengine_parity_status.md`，按能力列出交付提交、树中身份锚点与已注册测试，并列出仍开放的边界与保持原文的过时语句。合同 `engine/tests/test_status_ledger.py`（CTest `test_status_ledger`）对树核对，不依赖 Git；Git 相关的两项由 `engine/tests/verify_status_ledger.py` 在交付时于完整克隆中核对。
 - **同位更正**：6 份文档共 23 处同位更正，每处只改该行文本、行数不变；`docs/**/*.md` 对九份文档的 55 处行号引用（另有 2 处在源码注释里），展开多段区间后共 381 个被引用行，无一处文本变化。被其它文档按行号引用的行、按日期追加的交付日志与文档首行标明的原设计正文不改写，改列入"保持原文的过时语句"。
-- **复审**：首轮独立复审（`agent-945`）无 Critical、7 项 Important、10 项 Minor，结论 Ready to merge: No。7 项 Important 全部核实属实并修复；10 项 Minor 全部处理，无延后项。修复波把 `core_app_integration.md` 第 33、41、49、57 行与 `runtime_world_aoi_integration.md` 第 172、173 行恢复为原文并登记为保持原文的语句。
-- **测试与门禁**：合同在基线树上为 RED（首次提交的合同 23 findings，最终合同 132 findings）、在最终树上为 GREEN（53 交付行、16 开放行、26 保持原文行、0 findings）；18 项变异全部按预期判红或判绿；`verify_status_ledger.py` 53 行 0 findings；完整门禁、推送与远端结果在提交后追加，不预写。
+- **首轮复审**：独立复审（`agent-945`）无 Critical、7 项 Important、10 项 Minor，结论 Ready to merge: No。7 项 Important 全部核实属实并修复；10 项 Minor 全部处理，无延后项。首轮更正改过 `core_app_integration.md` 第 33、41 行，修复波把这两行恢复为原文；同文件第 49 行与 `runtime_world_aoi_integration.md` 第 172、173 行从未改写。这五行都登记为保持原文的语句。
+- **第二轮复审**：续接复审（`agent-946`）无 Critical、5 项 Important，结论 Ready to merge: No。5 项全部核实属实并修复：`runtime_network.md:125` 改为 `max_sessions` 限制 manager 生命期内绑定过的不同 key 数；`:140` 恢复"未来 handler"（`AuthCommand`/`SessionCommand` 在树中不存在）；被其它文档引用的 `session_protocol.md:25`、`:197`、`core_app_integration.md:1776` 与未登记的 `core_app_integration.md:57` 列入保持原文表；开放行"槽号不按 `key_id` 固定"已由 `ccf11d16` 交付，移入交付表；本条目对首轮修复波的描述更正为上一要点。Minor 全部处理：`0a13971a` 行改名为 aspect completion drain，`runtime_message_model.md:307` 注明阈值只在启用 `expiry_enabled` 时生效，`session_protocol.md:110` 补上编辑器 ID 4..21，结束说明检查改为要求某小节内有以固定句开头的行。
+- **测试与门禁**：合同在基线树上为 RED（首次提交的合同 23 findings，最终合同 135 findings）、在最终树上为 GREEN（54 交付行、15 开放行、30 保持原文行、0 findings）；18 项变异全部按预期判红或判绿；`verify_status_ledger.py` 54 行 0 findings；完整门禁、推送与远端结果在提交后追加，不预写。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

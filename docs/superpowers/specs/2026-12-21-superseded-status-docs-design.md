@@ -75,7 +75,7 @@ The ledger is a new file next to the existing `docs/cross_engine/missing_capabil
 - **Still open**, one row per known open boundary that the line's documents still describe as
   missing and that the tree does not deliver: for example the editor aspect wiring, the full asset
   chain, authoritative simulation merge, the `break_aoi` grid in `core_app` (deliberately not
-  used), slot numbers not fixed by `key_id`, remote user presentation and interaction, cross-machine
+  used), remote user presentation and interaction, cross-machine
   acceptance, the multi-replica directory service. Each row names the document and sentence it
   corresponds to.
 
@@ -102,12 +102,13 @@ line changes; the number of lines stays the same, so no citation shifts.
 | `docs/design/runtime_network.md` | lines 27, 113, 125, 127, 140, 307, 312, 321 | sections 1.2, 4.3, 5.2, 5.3, 10.3, 11 | timeout/eviction, TLS, AUTH-v2, the registry contents, session reclaim and the read-only snapshot publication are delivered |
 | `docs/design/runtime_message_model.md` | lines 305, 307 | section 9 | same two deliveries as in `runtime_network.md` |
 | `docs/design/session_protocol.md` | line 110 | section "Envelope wire format" | the table lists IDs 1–3 and `0x4001`–`0x4008`; the registry holds 40 (CRYPTO=ON) / 37 (OFF) definitions |
-| `docs/design/core_app_integration.md` | lines 33, 41, 49, 57 | sections "生产远端客户端 Task 4", "Task 3", "Task 2" and "角色预测的提交 tick" (2026-12-10) | dated delivery records; first corrected, then restored and listed in the kept table after review |
-| `docs/design/session_protocol.md` | lines 21-25, 当前仍没有 | heading 当前仍没有 | the listed items are still open (account backend, Lua callback, editor RPC, online update, anti-tamper); no change |
+| `docs/design/core_app_integration.md` | lines 33, 41 | sections "生产远端客户端 Task 4" and "Task 3" (2026-12-10) | dated delivery records; first corrected, then restored and listed in the kept table after review |
+| `docs/design/session_protocol.md` | lines 21-25, 当前仍没有 | heading 当前仍没有 | the listed items are still open (account backend, Lua callback, editor RPC, online update, anti-tamper); no change. Line 25 also says the codec uses only the default registry, which is stale; other documents cite it, so it is listed in the kept table |
 
-That is 23 same-line corrections in six documents. Lines 33, 41, 49 and 57 of
-`core_app_integration.md` were corrected in the first pass and restored after review: they are dated
-delivery records of 2026-12-10 and were true when written, so they belong in the kept table.
+That is 23 same-line corrections in six documents. Lines 33 and 41 of `core_app_integration.md`
+were corrected in the first pass and restored after the first review: they are dated delivery
+records of 2026-12-10 and were true when written, so they belong in the kept table. Lines 49 and 57
+of the same file are records of the same kind; they were never rewritten and are listed there too.
 
 **Statements that stay although they are stale.** A dated delivery record keeps its original text by
 the documents' own rule, and a line that another document cites by number is not rewritten, because
@@ -132,6 +133,8 @@ leave the ledger behind. The rows are:
 | `core_app_integration.md:33` | "CLI 仍未接入" | 无；生产远端客户端 Task 4（2026-12-10）小节 |
 | `core_app_integration.md:41` | "当前尚未实现更高 CSNP 的换代和 CLI" | 无；生产远端客户端 Task 3（2026-12-10）小节 |
 | `core_app_integration.md:49` | "尚无 World 实例" | 无；生产远端客户端 Task 2（2026-12-10）小节 |
+| `core_app_integration.md:57` | "完整生产客户端仍未接入" | 无；角色预测的提交 tick（2026-12-10）小节 |
+| `core_app_integration.md:1776` | "仍缺：对端语音混音、按对端静音" | `docs/cross_engine/missing_capabilities.md:208` |
 | `runtime_message_model.md:248` | "当前文档明确此 service 尚不存在" | 无；Phase A 正式化顺序（2026-10-22）小节 |
 | `runtime_message_model.md:250` | "当前 reassembler 只支持 reset/destroy，无 timeout/eviction" | 无；同上 |
 | `runtime_network.md:19` | "生产客户端预测回滚集成" | `docs/cross_engine/missing_capabilities.md:141`、`docs/cross_engine/missing_capabilities.md:313` |
@@ -143,6 +146,8 @@ leave the ledger behind. The rows are:
 | `runtime_world_aoi_integration.md:173` | "没有 AOI 数据来源，不属于可接线项" | 无；2026-11-26 原设计正文 |
 | `runtime_world_aoi_integration.md:228` | "仍未交付：多维位置与空间索引" | `docs/cross_engine/missing_capabilities.md:97` |
 | `runtime_world_aoi_integration.md:245` | "仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪" | `docs/cross_engine/missing_capabilities.md:316` |
+| `session_protocol.md:25` | "envelope codec 当前仍以 default registry 为编码/解码入口" | `docs/design/runtime_message_model.md:323`（`1-19,21-84,174-237`）、`docs/design/runtime_security.md:125`（`21-37,40-84,164-187`）、`docs/design/security_threat_model.md:23`（`21-37`）、`docs/design/security_threat_model.md:169`（`21-37`） |
+| `session_protocol.md:197` | "entry 关闭后不会复用" | `docs/design/runtime_message_model.md:323`（`1-19,21-84,174-237`） |
 | `session_protocol.md:332` | "没有 BRWD message ID" | 无；`missing_capabilities.md:138` 已更正，不再引用 |
 
 Every other matched sentence lies in a dated delivery record or in original design text and stays as
@@ -150,10 +155,11 @@ written. That includes `missing_capabilities.md:538`, which says "core_app 没�
 backticks) inside the dated audio entry of 2026-11-19: the document's own reading rule keeps dated
 entries as written, so only line 208 in the current-status section is corrected. The contract's
 retired clause for that sentence is the backticked form `` `core_app` 没有客户端模式 ``, which
-occurs only on line 208. The 26 kept rows are the stale statements another document cites by number
-(14), the dated or original-design lines this slice corrected and then restored (10), one line
-whose only citer this slice corrected (`session_protocol.md:332`), and one row of a document's own
-status table.
+occurs only on line 208. The 30 kept rows are the stale statements another document cites by number
+(17), the two dated lines this slice corrected and then restored (`core_app_integration.md:33`,
+`:41`), dated or original-design lines that were never rewritten (9), one line whose only citer
+this slice corrected (`session_protocol.md:332`), and one row of a document's own status table
+(`ecs_snapshot_replication_aoi.md:160`).
 Each of the nine documents gets one section appended at its end, in its own style, that says the
 current status of the line is in the ledger and that dated sections keep their original text.
 Appending at the end shifts no line.
@@ -184,14 +190,16 @@ independent reviewer re-checks:
   <literal> -- <file>` lists it first).
 
 Both properties held for all 42 rows at `5d4e3512`, where the table was first verified, and for
-all 53 rows of the final ledger at HEAD. The contract keeps the tree-checkable half true on every
+all 54 rows of the final ledger at HEAD. The contract keeps the tree-checkable half true on every
 lane.
 
 It also checks the coherency of the documentation:
 
 - the ledger file exists and holds the exact Delivered, Open and Kept row sets the contract lists
-  (53, 16 and 26 rows);
-- each of the nine documents has a section that names `cryengine_parity_status.md`;
+  (54, 15 and 30 rows);
+- each of the nine documents has, under some `## ` section, a line that starts with the closing
+  pointer `` 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准 ``; a
+  sentence that only cites the ledger in the middle of the text does not count;
 - the statements corrected in place no longer contain the false clause (for example
   `missing_capabilities.md` line 208 no longer contains "没有客户端模式");
 - every Kept row names a line that exists and still carries its stale clause.
@@ -250,6 +258,7 @@ The Delivered table is generated from the verified capability list. Each row was
 | Identity directory persisted to a file | `9080ce8f` | `engine/apps/core_app/main.c` + `"--identity-directory-file"` |
 | Shared-file identity directory | `72c63755` | `engine/apps/core_app/main.c` + `"--identity-directory-shared-file"` |
 | Remote mTLS identity directory | `a6364b09` | `engine/apps/core_app/main.c` + `"--identity-directory-address"` |
+| A reconnecting device returns to its slot through the identity directory | `ccf11d16` | `engine/apps/core_app/core_app_net_transport.c` + `static void net_reclaim_identity_slots(CoreAppNetTransport *t)` |
 | Level users and physics characters (`--level-users`) | `8223d3ab` | `engine/apps/core_app/main.c` + `"--level-users"` |
 | Authority merge wired to the connection lifecycle (client view) | `920a1bcd` | `engine/apps/core_app/core_app_net_transport.c` + `net_client_view_open` |
 | Production client sends its view yaw | `799e2ce9` | `engine/apps/core_app/core_app_remote.c` + `view_sent` |
@@ -272,7 +281,7 @@ The Delivered table is generated from the verified capability list. Each row was
 | Production remote client (`core_app --connect`) | `11393b37` | `engine/apps/core_app/main.c` + `"--connect"` |
 | Read-only World snapshot publication | `97406a1a` | `engine/src/ecs/world_snapshot_publication.h` + `BreakWorldSnapshotPublication` |
 | BRWD/v1 World delta codec | `34b882c3` | `engine/src/ecs/world_delta_wire.h` + `BREAK_WORLD_DELTA_WIRE_VERSION` |
-| Aspect drain with BRA1 schema-hash check | `0a13971a` | `engine/src/network/break_online_aspect_session.c` + `break_aspect_session_drain` |
+| Aspect completion drain | `0a13971a` | `engine/src/network/break_online_aspect_session.c` + `break_aspect_session_drain` |
 | TLS transport mode | `576430fd` | `engine/src/network/break_net_adapter.h` + `break_net_reactor_set_tls` |
 | AUTH-v2 session handshake | `aa57893c` | `engine/src/network/break_session.h` + `break_session_set_auth` |
 | 生产服务端自动复活（`--combat-auto-revive`） | `d2b62b5f` | `engine/apps/core_app/main.c` + `"--combat-auto-revive"` |
@@ -293,7 +302,7 @@ contract checks that the literal is present in the file at test time.
 
 The Open table lists at least these rows, each with the document and sentence that still says so:
 editor aspect wiring; authoritative simulation merge; full asset chain; the `break_aoi` grid in
-`core_app` (deliberately not used, 8 slots compared pairwise); slot numbers not fixed by `key_id`;
+`core_app` (deliberately not used, 8 slots compared pairwise);
 remote user presentation, interaction, collision and saving; cross-machine and physical-device
 acceptance; the multi-replica directory service; per-connection selection of `key_id` visibility;
 the aspect voice mixer in the production client (the library `BreakVoiceMixer` exists; `core_app

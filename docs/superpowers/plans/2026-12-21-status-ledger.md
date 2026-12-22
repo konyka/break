@@ -65,7 +65,7 @@ Git, so it also runs in a shallow CI checkout and in a clean-room export:
   dated record or original design text, or because another document cites its
   line by number) is still on its line; a later edit of such a line must update
   the ledger;
-- each document of the line has a section that points at the ledger;
+- each document of the line carries the closing pointer line to the ledger;
 - the clauses that the ledger corrected in place are gone, and the pointers
   those corrections added are present.
 
@@ -100,6 +100,8 @@ DOCUMENTS = (
     'docs/design/runtime_message_model.md',
 )
 LEDGER_NAME = 'cryengine_parity_status.md'
+# Every document of the line carries a line that starts with this text.
+CLOSING_POINTER = '本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准'
 # The exact row set. A later slice that delivers or retires a capability edits this
 # tuple and the ledger in the same change, so a dropped row fails the contract.
 DELIVERED = (
@@ -130,6 +132,7 @@ DELIVERED = (
     ('9080ce8f', '身份目录持久化到文件'),
     ('72c63755', '共享文件身份目录'),
     ('a6364b09', '远程 mTLS 身份目录'),
+    ('ccf11d16', '重连设备经身份目录回到原槽'),
     ('8223d3ab', '关卡多用户与物理角色'),
     ('920a1bcd', '权威合并接到连接生命周期'),
     ('799e2ce9', '生产客户端发送视角偏航'),
@@ -152,7 +155,7 @@ DELIVERED = (
     ('11393b37', '生产远端客户端'),
     ('97406a1a', '只读 World snapshot publication'),
     ('34b882c3', 'BRWD/v1 World delta codec'),
-    ('0a13971a', 'aspect drain 与 BRA1 schema-hash 校验'),
+    ('0a13971a', 'aspect completion drain'),
     ('576430fd', 'TLS 传输模式'),
     ('aa57893c', 'AUTH-v2 会话握手'),
     ('d2b62b5f', '生产服务端自动复活（`--combat-auto-revive`）'),
@@ -162,7 +165,6 @@ OPEN = (
     '权威 simulation 合并',
     '完整资产链',
     '`break_aoi` 网格接入 `core_app`（有意不接）',
-    '槽号不按 `key_id` 固定',
     '远端用户的交互、碰撞、渲染与存档',
     '跨机、公网与实体平台验收',
     '多副本目录服务与跨实例状态交接',
@@ -190,6 +192,8 @@ KEPT = (
     ('docs/design/core_app_integration.md', 33, 'CLI 仍未接入'),
     ('docs/design/core_app_integration.md', 41, '当前尚未实现更高 CSNP 的换代和 CLI'),
     ('docs/design/core_app_integration.md', 49, '尚无 World 实例'),
+    ('docs/design/core_app_integration.md', 57, '完整生产客户端仍未接入'),
+    ('docs/design/core_app_integration.md', 1776, '仍缺：对端语音混音、按对端静音'),
     ('docs/design/runtime_message_model.md', 248, '当前文档明确此 service 尚不存在'),
     ('docs/design/runtime_message_model.md', 250, '当前 reassembler 只支持 reset/destroy，无 timeout/eviction'),
     ('docs/design/runtime_network.md', 19, '生产客户端预测回滚集成'),
@@ -201,6 +205,8 @@ KEPT = (
     ('docs/design/runtime_world_aoi_integration.md', 173, '没有 AOI 数据来源，不属于可接线项'),
     ('docs/design/runtime_world_aoi_integration.md', 228, '仍未交付：多维位置与空间索引'),
     ('docs/design/runtime_world_aoi_integration.md', 245, '仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪'),
+    ('docs/design/session_protocol.md', 25, 'envelope codec 当前仍以 default registry 为编码/解码入口'),
+    ('docs/design/session_protocol.md', 197, 'entry 关闭后不会复用'),
     ('docs/design/session_protocol.md', 332, '没有 BRWD message ID'),
 )
 # (document, clause) that a same-line correction put on a line in the middle of
@@ -253,6 +259,10 @@ RETIRED = (
      'default registry 最大 64 项，目前 AUTH/PING 是已实现定义'),
     ('docs/design/runtime_network.md',
      '认证后端、权限和加密 handshake 不属于当前 Session slice'),
+    ('docs/design/runtime_network.md',
+     '`max_sessions` 是槽位容量'),
+    ('docs/design/runtime_network.md',
+     '仍不属于当前 slice，handler 只能发布'),
     ('docs/design/runtime_message_model.md',
      '当前只有 caller-retain contract，没有 mutex-protected current-snapshot service'),
     ('docs/design/runtime_message_model.md',
@@ -385,17 +395,17 @@ def check_kept(row, root):
 
 
 def check_document(text):
-    """Some section of the document names the ledger, in the heading or in its
-    body. Any section counts: a later slice appends its own sections and must not
-    be forced to repeat the pointer."""
-    lines = text.split('\n')
+    """The document carries the closing pointer: a line of its own that names the
+    ledger as the reference for the current status, under some `## ` section. A
+    later slice may append sections after it. A sentence that merely cites the
+    ledger in the middle of the text does not count."""
     section = False
-    for line in lines:
+    for line in text.split('\n'):
         if line.startswith('## '):
             section = True
-        elif section and LEDGER_NAME in line:
+        elif section and line.startswith(CLOSING_POINTER):
             return None
-    return f'no section names {LEDGER_NAME}'
+    return f'no section carries the closing pointer to {LEDGER_NAME}'
 
 
 PARSE_TESTS = (
@@ -472,16 +482,18 @@ def run_self_tests():
         got = check_fields(capability, commit, anchor_file, text, literal, test, registered)
         if len(got) != want:
             failures.append(f'{label}: want {want} findings, got {len(got)}: {got}')
-    if check_document('## 现状核对\n当前状态见 `cryengine_parity_status.md`。\n') is not None:
-        failures.append('a section naming the ledger was rejected')
+    if check_document('## 现状核对\n' + CLOSING_POINTER + '；其余。\n') is not None:
+        failures.append('a section carrying the closing pointer was rejected')
+    if check_document('## 其他\n正文中引用 `docs/cross_engine/cryengine_parity_status.md` 的一句。\n') is None:
+        failures.append('a mid-text citation of the ledger was accepted as the closing pointer')
     if check_document('## 其他\n没有指针。\n') is None:
         failures.append('a document without the pointer was accepted')
-    if check_document('## 现状核对\n当前状态见 `cryengine_parity_status.md`。\n'
+    if check_document('## 现状核对\n' + CLOSING_POINTER + '。\n'
                       '\n## 后续切片\n新的内容。\n') is not None:
         failures.append('a later section after the pointer was rejected')
-    if check_document('当前状态见 `cryengine_parity_status.md`。\n') is None:
+    if check_document(CLOSING_POINTER + '。\n') is None:
         failures.append('a pointer before any section heading was accepted')
-    if check_document('## 其他\n没有指针。\n\n## 现状核对\n见 `cryengine_parity_status.md`。\n') is not None:
+    if check_document('## 其他\n没有指针。\n\n## 现状核对\n' + CLOSING_POINTER + '。\n') is not None:
         failures.append('a pointer in a later section was rejected')
     kept_text = ('## 保持原文的过时语句\n| 位置 | 过时语句 | 引用它的行 |\n|---|---|---|\n'
                  '| `docs/a.md:3` | ``未设置 `publish_keep` `` | 无 |\n'
@@ -631,7 +643,7 @@ add
 Run: `python3 engine/tests/test_status_ledger.py`
 Expected: exit 1, the last line `status ledger: 0 delivered rows, 0 open rows, 0 kept rows, 9 documents, 23 findings`, the first finding `docs/cross_engine/cryengine_parity_status.md: ledger is missing`, and the last finding `docs/design/online_session_network.md: required pointer is missing: 见本文件 2026-12-14 缺口清单`.
 
-Actual result (first pass, commit `a6027fa6`): exit 1 with those three lines. The final contract, run on the same base tree, gives exit 1 with 132 findings: it lists every Delivered, Open and Kept row as missing or changed and names every retired clause and required pointer. Either contract is RED before the ledger exists.
+Actual result (first pass, commit `a6027fa6`): exit 1 with those three lines. The final contract, run on the same base tree, gives exit 1 with 135 findings: it lists every Delivered, Open and Kept row as missing or changed and names every retired clause and required pointer. Either contract is RED before the ledger exists.
 
 - [x] **Step 4: Reconfigure and confirm CTest fails**
 
@@ -705,6 +717,7 @@ Create `docs/cross_engine/cryengine_parity_status.md` with exactly this content:
 | 身份目录持久化到文件 | `9080ce8f` | `engine/apps/core_app/main.c` | `"--identity-directory-file"` | `test_core_app_net_transport` |
 | 共享文件身份目录 | `72c63755` | `engine/apps/core_app/main.c` | `"--identity-directory-shared-file"` | `test_core_app_network_shared_identity` |
 | 远程 mTLS 身份目录 | `a6364b09` | `engine/apps/core_app/main.c` | `"--identity-directory-address"` | `test_core_app_network_identity_directory_remote` |
+| 重连设备经身份目录回到原槽 | `ccf11d16` | `engine/apps/core_app/core_app_net_transport.c` | `static void net_reclaim_identity_slots(CoreAppNetTransport *t)` | `test_core_app_net_transport` |
 | 关卡多用户与物理角色 | `8223d3ab` | `engine/apps/core_app/main.c` | `"--level-users"` | `test_core_app_network_world_level_users` |
 | 权威合并接到连接生命周期 | `920a1bcd` | `engine/apps/core_app/core_app_net_transport.c` | `net_client_view_open` | `test_core_app_network_world_client_view` |
 | 生产客户端发送视角偏航 | `799e2ce9` | `engine/apps/core_app/core_app_remote.c` | `view_sent` | `test_core_app_network_remote_client_view` |
@@ -727,7 +740,7 @@ Create `docs/cross_engine/cryengine_parity_status.md` with exactly this content:
 | 生产远端客户端 | `11393b37` | `engine/apps/core_app/main.c` | `"--connect"` | `test_core_app_network_remote_world` |
 | 只读 World snapshot publication | `97406a1a` | `engine/src/ecs/world_snapshot_publication.h` | `BreakWorldSnapshotPublication` | `test_world_snapshot_publication` |
 | BRWD/v1 World delta codec | `34b882c3` | `engine/src/ecs/world_delta_wire.h` | `BREAK_WORLD_DELTA_WIRE_VERSION` | `test_world_delta_wire` |
-| aspect drain 与 BRA1 schema-hash 校验 | `0a13971a` | `engine/src/network/break_online_aspect_session.c` | `break_aspect_session_drain` | `test_break_online_aspect_session` |
+| aspect completion drain | `0a13971a` | `engine/src/network/break_online_aspect_session.c` | `break_aspect_session_drain` | `test_break_online_aspect_session` |
 | TLS 传输模式 | `576430fd` | `engine/src/network/break_net_adapter.h` | `break_net_reactor_set_tls` | `test_break_net_tls` |
 | AUTH-v2 会话握手 | `aa57893c` | `engine/src/network/break_session.h` | `break_session_set_auth` | `test_break_session` |
 | 生产服务端自动复活（`--combat-auto-revive`） | `d2b62b5f` | `engine/apps/core_app/main.c` | `"--combat-auto-revive"` | `test_core_app_network_remote_input_revive` |
@@ -740,7 +753,6 @@ Create `docs/cross_engine/cryengine_parity_status.md` with exactly this content:
 | 权威 simulation 合并 | `docs/design/ecs_snapshot_replication_aoi.md:278`、`:287`、`docs/cross_engine/missing_capabilities.md:81`、`:1375` |
 | 完整资产链 | `docs/design/ecs_snapshot_replication_aoi.md:241`、`docs/design/online_session_network.md:156`、`docs/cross_engine/missing_capabilities.md:315` |
 | `break_aoi` 网格接入 `core_app`（有意不接） | `docs/cross_engine/missing_capabilities.md:97`、`:316`、`docs/design/runtime_world_aoi_integration.md:234` |
-| 槽号不按 `key_id` 固定 | `docs/Implementation_Status.md:15514`、`docs/cross_engine/missing_capabilities.md:1419`、`docs/design/core_app_integration.md:2175` |
 | 远端用户的交互、碰撞、渲染与存档 | `docs/Implementation_Status.md:15618`、`docs/cross_engine/missing_capabilities.md:1463`、`docs/design/core_app_integration.md:2264` |
 | 跨机、公网与实体平台验收 | `docs/design/online_session_network.md:827` |
 | 多副本目录服务与跨实例状态交接 | `docs/cross_engine/missing_capabilities.md:1511`、`:1514` |
@@ -771,6 +783,8 @@ Create `docs/cross_engine/cryengine_parity_status.md` with exactly this content:
 | `docs/design/core_app_integration.md:33` | `CLI 仍未接入` | 无；生产远端客户端 Task 4（2026-12-10）小节 |
 | `docs/design/core_app_integration.md:41` | `当前尚未实现更高 CSNP 的换代和 CLI` | 无；生产远端客户端 Task 3（2026-12-10）小节 |
 | `docs/design/core_app_integration.md:49` | `尚无 World 实例` | 无；生产远端客户端 Task 2（2026-12-10）小节 |
+| `docs/design/core_app_integration.md:57` | `完整生产客户端仍未接入` | 无；角色预测的提交 tick（2026-12-10）小节 |
+| `docs/design/core_app_integration.md:1776` | `仍缺：对端语音混音、按对端静音` | `docs/cross_engine/missing_capabilities.md:208` |
 | `docs/design/runtime_message_model.md:248` | `当前文档明确此 service 尚不存在` | 无；Phase A 正式化顺序（2026-10-22）小节 |
 | `docs/design/runtime_message_model.md:250` | `当前 reassembler 只支持 reset/destroy，无 timeout/eviction` | 无；同上 |
 | `docs/design/runtime_network.md:19` | `生产客户端预测回滚集成` | `docs/cross_engine/missing_capabilities.md:141`、`docs/cross_engine/missing_capabilities.md:313` |
@@ -782,6 +796,8 @@ Create `docs/cross_engine/cryengine_parity_status.md` with exactly this content:
 | `docs/design/runtime_world_aoi_integration.md:173` | `没有 AOI 数据来源，不属于可接线项` | 无；2026-11-26 原设计正文 |
 | `docs/design/runtime_world_aoi_integration.md:228` | `仍未交付：多维位置与空间索引` | `docs/cross_engine/missing_capabilities.md:97` |
 | `docs/design/runtime_world_aoi_integration.md:245` | `仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪` | `docs/cross_engine/missing_capabilities.md:316` |
+| `docs/design/session_protocol.md:25` | `envelope codec 当前仍以 default registry 为编码/解码入口` | `docs/design/runtime_message_model.md:323`（`1-19,21-84,174-237`）、`docs/design/runtime_security.md:125`（`21-37,40-84,164-187`）、`docs/design/security_threat_model.md:23`（`21-37`）、`docs/design/security_threat_model.md:169`（`21-37`） |
+| `docs/design/session_protocol.md:197` | `entry 关闭后不会复用` | `docs/design/runtime_message_model.md:323`（`1-19,21-84,174-237`） |
 | `docs/design/session_protocol.md:332` | `没有 BRWD message ID` | 无；`missing_capabilities.md:138` 已更正，不再引用 |
 ```
 
@@ -970,7 +986,7 @@ old:
 
 new:
 ```
-`engine/src/network/break_session.{h,c}` 的 `BreakSessionManager` 是 LogicThread-only、非线程安全 opaque handle。状态为 `NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED`，也允许 `NEW -> CLOSING -> CLOSED`。`poll_adapter()` 在 LogicThread 分页消费 adapter queue；只有 event queue 排空后才 finalise close。同一 connection key 的 entry 在新 `CONNECTION_OPENED` 证明属于新连接时原地回收并分配新 session ID（epoch 不同，或 CLOSED，或 CLOSING 且 live nonce 不同）；显式 `bind` 仍拒绝已关闭的 key，`max_sessions` 是槽位容量，不是并发在线数。
+`engine/src/network/break_session.{h,c}` 的 `BreakSessionManager` 是 LogicThread-only、非线程安全 opaque handle。状态为 `NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED`，也允许 `NEW -> CLOSING -> CLOSED`。`poll_adapter()` 在 LogicThread 分页消费 adapter queue；只有 event queue 排空后才 finalise close。同一 connection key 的 entry 在新 `CONNECTION_OPENED` 证明属于新连接时原地回收并分配新 session ID（epoch 不同，或 CLOSED，或 CLOSING 且 live nonce 不同）；显式 `bind` 仍拒绝已关闭的 key。`max_sessions` 限制 manager 生命期内绑定过的不同 key 数（entry 计数只增不减），不是并发在线数。
 ```
 
 `docs/design/runtime_network.md` line 127:
@@ -994,7 +1010,7 @@ Session 不拥有 socket，不执行 blocking I/O，不从 handler 线程调用 
 
 new:
 ```
-Session 不拥有 socket，不执行 blocking I/O，不从 handler 线程调用 Lua 或 ECS。CHALLENGE/AUTH-v2 会话认证属于 Session slice（`break_session_set_auth`），TLS handshake 属于 adapter（`break_net_reactor_set_tls`）；认证后端与权限仍不属于当前 slice，handler 只能发布 `AuthCommand`/`SessionCommand`，由安全域另行批准。
+Session 不拥有 socket，不执行 blocking I/O，不从 handler 线程调用 Lua 或 ECS。CHALLENGE/AUTH-v2 会话认证属于 Session slice（`break_session_set_auth`），TLS handshake 属于 adapter（`break_net_reactor_set_tls`）；认证后端与权限不属于当前 slice；未来 handler 只能发布 `AuthCommand`/`SessionCommand`，由安全域另行批准。
 ```
 
 `docs/design/runtime_network.md` line 307:
@@ -1054,7 +1070,7 @@ old:
 
 new:
 ```
-4. **Reassembly lifetime**：fragment reassembler 的 timeout/eviction 已交付并由 Session bridge 调度（2026-11-23/24），空闲未完成 stream 不再长期占用 16 MiB budget；驱逐阈值是配置给定的固定 `expiry_interval`/`expiry_max_idle`。
+4. **Reassembly lifetime**：fragment reassembler 的 timeout/eviction 已交付并由 Session bridge 调度（2026-11-23/24），空闲未完成 stream 不再长期占用 16 MiB budget；在启用 `expiry_enabled` 时，驱逐阈值是配置给定的固定 `expiry_interval`/`expiry_max_idle`。
 ```
 
 `docs/design/session_protocol.md` line 110:
@@ -1066,10 +1082,10 @@ old:
 
 new:
 ```
-下表列出默认 registry 的 ID 1–3 与 `0x4001`–`0x4008` 共 11 行；`0x4009`–`0x400b`、`0x400e`、`0x400f` 见下文各补充，`0x400c`、`0x400d`、`0x4020`–`0x4023` 见 `client_prediction.md` 与 `online_session_network.md`；定义总数为 40（CRYPTO=ON）/ 37（OFF）。下表各行在 `BREAK_ENABLE_CRYPTO=ON` 时含 CHALLENGE，OFF 时没有 CHALLENGE、AUTH 收窄为 v1..1：
+下表列出默认 registry 的 ID 1–3 与 `0x4001`–`0x4008` 共 11 行；编辑器 ID 4..21（18 项）见下文 `0x4001` 段，`0x4009`–`0x400b`、`0x400e`、`0x400f` 见下文各补充，`0x400c`、`0x400d`、`0x4020`–`0x4023` 见 `client_prediction.md` 与 `online_session_network.md`；定义总数为 40（CRYPTO=ON）/ 37（OFF）。下表各行在 `BREAK_ENABLE_CRYPTO=ON` 时含 CHALLENGE，OFF 时没有 CHALLENGE、AUTH 收窄为 v1..1：
 ```
 
-Lines 33, 41, 49 and 57 of `docs/design/core_app_integration.md` were corrected in the first pass and restored to their original text after the review; they are listed in the kept table.
+Lines 33 and 41 of `docs/design/core_app_integration.md` were corrected in the first pass and restored to their original text after the first review; lines 49 and 57 of the same file were never rewritten. All four are listed in the kept table.
 
 - [x] **Step 4: Append one closing section to each of the nine documents**
 
@@ -1082,8 +1098,11 @@ Append at the end of each file, after a blank line. The heading must start with 
 
 - **台账**：新增 `docs/cross_engine/cryengine_parity_status.md`，按能力列出交付提交、树中身份锚点与已注册测试，并列出仍开放的边界与保持原文的过时语句。合同 `engine/tests/test_status_ledger.py`（CTest `test_status_ledger`）对树核对，不依赖 Git；Git 相关的两项由 `engine/tests/verify_status_ledger.py` 在交付时于完整克隆中核对。
 - **同位更正**：6 份文档共 23 处同位更正，每处只改该行文本、行数不变；`docs/**/*.md` 对九份文档的 55 处行号引用（另有 2 处在源码注释里），展开多段区间后共 381 个被引用行，无一处文本变化。被其它文档按行号引用的行、按日期追加的交付日志与文档首行标明的原设计正文不改写，改列入"保持原文的过时语句"。
-- **复审**：首轮独立复审（`agent-945`）无 Critical、7 项 Important、10 项 Minor，结论 Ready to merge: No。7 项 Important 全部核实属实并修复；10 项 Minor 全部处理，无延后项。修复波把 `core_app_integration.md` 第 33、41、49、57 行与 `runtime_world_aoi_integration.md` 第 172、173 行恢复为原文并登记为保持原文的语句。
-- **测试与门禁**：合同在基线树上为 RED（首次提交的合同 23 findings，最终合同 132 findings）、在最终树上为 GREEN（53 交付行、16 开放行、26 保持原文行、0 findings）；18 项变异全部按预期判红或判绿；`verify_status_ledger.py` 53 行 0 findings；完整门禁、推送与远端结果在提交后追加，不预写。
+- **首轮复审**：独立复审（`agent-945`）无 Critical、7 项 Important、10 项 Minor，结论 Ready to merge: No。7 项 Important 全部核实属实并修复；10 项 Minor 全部处理，无延后项。首轮更正改过 `core_app_integration.md` 第 33、41 行，修复波把这两行恢复为原文；同文件第 49 行与 `runtime_world_aoi_integration.md` 第 172、173 行从未改写。这五行都登记为保持原文的语句。
+- **第二轮复审**：续接复审（`agent-946`）无 Critical、5 项 Important，结论 Ready to merge: No。5 项全部核实属实并修复：`runtime_network.md:125` 改为 `max_sessions` 限制 manager 生命期内绑定过的不同 key 数；`:140` 恢复"未来 handler"（`AuthCommand`/`SessionCommand` 在树中不存在）；被其它文档引用的 `session_protocol.md:25`、`:197`、`core_app_integration.md:1776` 与未登记的 `core_app_integration.md:57` 列入保持原文表；开放行"槽号不按 `key_id` 固定"已由 `ccf11d16` 交付，移入交付表；本条目对首轮修复波的描述更正为上一要点。Minor 全部处理：`0a13971a` 行改名为 aspect completion drain，`runtime_message_model.md:307` 注明阈值只在启用 `expiry_enabled` 时生效，`session_protocol.md:110` 补上编辑器 ID 4..21，结束说明检查改为要求某小节内有以固定句开头的行。
+- **测试与门禁**：合同在基线树上为 RED（首次提交的合同 23 findings，最终合同 135 findings）、在最终树上为 GREEN（54 交付行、15 开放行、30 保持原文行、0 findings）；18 项变异全部按预期判红或判绿；`verify_status_ledger.py` 54 行 0 findings；完整门禁、推送与远端结果在提交后追加，不预写。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
 ```
 
 The other eight documents (`docs/design/ecs_snapshot_replication_aoi.md`, `docs/design/runtime_world_aoi_integration.md`, `docs/cross_engine/missing_capabilities.md`, `docs/design/online_session_network.md`, `docs/design/core_app_integration.md`, `docs/design/session_protocol.md`, `docs/design/runtime_network.md`, `docs/design/runtime_message_model.md`):
@@ -1097,7 +1116,7 @@ The other eight documents (`docs/design/ecs_snapshot_replication_aoi.md`, `docs/
 - [x] **Step 5: Run the contract and confirm GREEN**
 
 Run: `python3 engine/tests/test_status_ledger.py`
-Expected: exit 0, one line `status ledger: 53 delivered rows, 16 open rows, 26 kept rows, 9 documents, 0 findings`.
+Expected: exit 0, one line `status ledger: 54 delivered rows, 15 open rows, 30 kept rows, 9 documents, 0 findings`.
 
 - [x] **Step 6: Verify no line moved**
 
@@ -1141,7 +1160,7 @@ for f in NINE:
     old = subprocess.run(['git', 'show', f'{BASE}:{f}'], capture_output=True, text=True).stdout.split('\n')
     new = pathlib.Path(f).read_text(encoding='utf-8').split('\n')
     growth = len(new) - len(old)
-    expected = 7 if f.endswith('Implementation_Status.md') else 4
+    expected = 10 if f.endswith('Implementation_Status.md') else 4
     if growth != expected:
         moved.append((f, f'grew by {growth}, expected {expected}'))
     for i, (o, n) in enumerate(zip(old, new), 1):
@@ -1152,7 +1171,7 @@ print('moved:', moved)
 PY
 ```
 
-Expected: `cited (document, line) pairs: 381` and `moved: []`. Each of the eight documents grows by 4 lines (a blank line, the heading, a blank line, the sentence); `docs/Implementation_Status.md` grows by 7 (a blank line, the heading, a blank line and four bullets).
+Expected: `cited (document, line) pairs: 381` and `moved: []`. Each of the eight documents grows by 4 lines (a blank line, the heading, a blank line, the sentence); `docs/Implementation_Status.md` grows by 10 (a blank line, the heading, a blank line, five bullets, a blank line and the closing sentence).
 
 Actual result: `cited (document, line) pairs: 381`, `moved: []`. The parser also reads multi-range citations such as `file.md:1-20,43-78,100-159`; a first version that did not saw only 268 pairs.
 
@@ -1247,7 +1266,7 @@ if __name__ == '__main__':
 - [x] **Step 2: Run the Git half and keep the output**
 
 Run: `python3 engine/tests/verify_status_ledger.py | tee /tmp/ledger-git-half.log`
-Expected: exit 0, `status ledger git half: 53 rows, 0 findings`.
+Expected: exit 0, `status ledger git half: 54 rows, 0 findings`.
 
 - [x] **Step 3: Mutation checks on the contract**
 
@@ -1269,7 +1288,7 @@ Each mutation is applied to a temporary copy of the ledger, the nine documents, 
 14. Retired clause restored in `runtime_network.md` line 125. Expected exit 1, `retired clause is back`.
 15. Retired clause restored in `runtime_network.md` line 140. Expected exit 1, `retired clause is back`.
 16. Required pointer removed from `runtime_message_model.md` line 305. Expected exit 1, `required pointer is missing`.
-17. Closing section removed from `session_protocol.md`. Expected exit 1, `no section names cryengine_parity_status.md`.
+17. Closing section removed from `session_protocol.md`. Expected exit 1, `no section carries the closing pointer to cryengine_parity_status.md`.
 18. A later section appended after the pointer in `Implementation_Status.md`. Expected exit 0, no findings.
 
 Actual result: 18 of 18 cases behaved as required. The contract's self-tests were probed the same way: a parser that ignores a double-backtick kept clause, or does not strip its padding space, or takes the clause from the wrong group, and an `empty capability` check that is not reachable through the parser each make the self-tests fail with exit 2.
@@ -1289,11 +1308,13 @@ Fix every Critical and Important finding. Record in the `docs/Implementation_Sta
 Actual result for the first review (`agent-945`, **Ready to merge: No**, no Critical, seven Important, ten Minor): all seven Important findings were verified against the tree and fixed. Three were fixed in the first pass (the wrong commit for the delta CREATE row; three rows naming a test that does not exercise the anchor; the kept clause on `ecs_snapshot_replication_aoi.md:750`). The other four (current-state statements the tree contradicts; two sentences of the same class in `core_app_integration.md`; a contract that could not detect a dropped row; a closing-section check that fails on the next slice) and the ten Minors were fixed in the review fix wave, which also
 
 - tightened `Registry` to the names CMake registers, and `DELIVERED`, `OPEN` and `KEPT` to exact row sets;
-- restored four dated lines of `core_app_integration.md` (33, 41, 49, 57) and two lines of original design text in `runtime_world_aoi_integration.md` (172, 173) to their original text and listed them in the kept table;
+- restored two dated lines of `core_app_integration.md` (33, 41), which the first pass had corrected, to their original text, and listed them, line 49 of the same file and two lines of original design text in `runtime_world_aoi_integration.md` (172, 173), none of which had been rewritten, in the kept table;
 - completed the kept table's citing column with a parser that reads multi-range citations, and added the three stale lines it had missed (`runtime_world_aoi_integration.md:173`, `runtime_world_aoi_integration.md:245`, `runtime_network.md:473`);
 - gave the contract self-tests for `Registry`, for every branch of `check_kept` and for a kept clause that contains a backtick.
 
 After the fix wave `python3 engine/tests/test_status_ledger.py` prints `status ledger: 53 delivered rows, 16 open rows, 26 kept rows, 9 documents, 0 findings` and `python3 engine/tests/verify_status_ledger.py` prints `status ledger git half: 53 rows, 0 findings`. No Minor finding was deferred.
+
+Actual result for the second review (`agent-946`, resumed, **Ready to merge: No**, no Critical, five Important): all five were verified against the tree and fixed. `runtime_network.md:125` said `max_sessions` is a slot capacity; `manager->count` only grows, so the line now says it limits the distinct keys bound over the manager's lifetime. `runtime_network.md:140` had dropped "future" before the handler commands, which do not exist in the tree; the word is back. Four stale lines that other documents cite or that the first pass missed (`session_protocol.md:25`, `:197`, `core_app_integration.md:57`, `:1776`) are listed in the kept table. The Open row on slot numbers not following `key_id` was delivered by `ccf11d16` and moved to the delivered table. The status entry had said the first fix wave restored lines 49 and 57 of `core_app_integration.md` and lines 172 and 173 of `runtime_world_aoi_integration.md`; only lines 33 and 41 had been rewritten, and the entry, this plan and the design now say so. The Minors were all handled: the `0a13971a` row is renamed to aspect completion drain (the schema-hash check came from an earlier commit), `runtime_message_model.md:307` and `session_protocol.md:110` gained same-line qualifiers, and `check_document` now requires a line that starts with the closing pointer, so a mid-text citation of the ledger no longer counts. After the second wave the contract prints `status ledger: 54 delivered rows, 15 open rows, 30 kept rows, 9 documents, 0 findings` and the Git half prints `status ledger git half: 54 rows, 0 findings`.
 
 - [x] **Step 6: Confirm the CI network boundary**
 

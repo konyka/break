@@ -122,7 +122,7 @@ timeout/eviction 已交付（2026-11-23/24）：`break_replication_reassembler_e
 
 ### 5.2 当前 Session
 
-`engine/src/network/break_session.{h,c}` 的 `BreakSessionManager` 是 LogicThread-only、非线程安全 opaque handle。状态为 `NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED`，也允许 `NEW -> CLOSING -> CLOSED`。`poll_adapter()` 在 LogicThread 分页消费 adapter queue；只有 event queue 排空后才 finalise close。同一 connection key 的 entry 在新 `CONNECTION_OPENED` 证明属于新连接时原地回收并分配新 session ID（epoch 不同，或 CLOSED，或 CLOSING 且 live nonce 不同）；显式 `bind` 仍拒绝已关闭的 key，`max_sessions` 是槽位容量，不是并发在线数。
+`engine/src/network/break_session.{h,c}` 的 `BreakSessionManager` 是 LogicThread-only、非线程安全 opaque handle。状态为 `NEW -> AUTHENTICATING -> AUTHENTICATED -> CLOSING -> CLOSED`，也允许 `NEW -> CLOSING -> CLOSED`。`poll_adapter()` 在 LogicThread 分页消费 adapter queue；只有 event queue 排空后才 finalise close。同一 connection key 的 entry 在新 `CONNECTION_OPENED` 证明属于新连接时原地回收并分配新 session ID（epoch 不同，或 CLOSED，或 CLOSING 且 live nonce 不同）；显式 `bind` 仍拒绝已关闭的 key。`max_sessions` 限制 manager 生命期内绑定过的不同 key 数（entry 计数只增不减），不是并发在线数。
 
 当前 envelope 是固定 18-byte little-endian prefix，registry 最大 64 项；default registry 有 40 项定义（CRYPTO=ON）/ 37 项（OFF）。Session handler 的 payload 只在 handler 调用期间有效；需要长期保存必须显式复制。custom registry 可用于 Session policy；reactor 自 2026-12-02 起经 `break_net_reactor_set_registry` 选择同一 registry 做 envelope 编码/解码，未设置时仍用 default registry。
 
@@ -137,7 +137,7 @@ adapter callback -> bounded owned event -> LogicThread poll_adapter
                    -> Message encode -> bounded outbound queue -> IO driver
 ```
 
-Session 不拥有 socket，不执行 blocking I/O，不从 handler 线程调用 Lua 或 ECS。CHALLENGE/AUTH-v2 会话认证属于 Session slice（`break_session_set_auth`），TLS handshake 属于 adapter（`break_net_reactor_set_tls`）；认证后端与权限仍不属于当前 slice，handler 只能发布 `AuthCommand`/`SessionCommand`，由安全域另行批准。
+Session 不拥有 socket，不执行 blocking I/O，不从 handler 线程调用 Lua 或 ECS。CHALLENGE/AUTH-v2 会话认证属于 Session slice（`break_session_set_auth`），TLS handshake 属于 adapter（`break_net_reactor_set_tls`）；认证后端与权限不属于当前 slice；未来 handler 只能发布 `AuthCommand`/`SessionCommand`，由安全域另行批准。
 
 ## 6. Runtime Core 接口方向
 

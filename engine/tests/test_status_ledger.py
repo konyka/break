@@ -16,7 +16,7 @@ Git, so it also runs in a shallow CI checkout and in a clean-room export:
   dated record or original design text, or because another document cites its
   line by number) is still on its line; a later edit of such a line must update
   the ledger;
-- each document of the line has a section that points at the ledger;
+- each document of the line carries the closing pointer line to the ledger;
 - the clauses that the ledger corrected in place are gone, and the pointers
   those corrections added are present.
 
@@ -51,6 +51,8 @@ DOCUMENTS = (
     'docs/design/runtime_message_model.md',
 )
 LEDGER_NAME = 'cryengine_parity_status.md'
+# Every document of the line carries a line that starts with this text.
+CLOSING_POINTER = '本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准'
 # The exact row set. A later slice that delivers or retires a capability edits this
 # tuple and the ledger in the same change, so a dropped row fails the contract.
 DELIVERED = (
@@ -81,6 +83,7 @@ DELIVERED = (
     ('9080ce8f', '身份目录持久化到文件'),
     ('72c63755', '共享文件身份目录'),
     ('a6364b09', '远程 mTLS 身份目录'),
+    ('ccf11d16', '重连设备经身份目录回到原槽'),
     ('8223d3ab', '关卡多用户与物理角色'),
     ('920a1bcd', '权威合并接到连接生命周期'),
     ('799e2ce9', '生产客户端发送视角偏航'),
@@ -103,7 +106,7 @@ DELIVERED = (
     ('11393b37', '生产远端客户端'),
     ('97406a1a', '只读 World snapshot publication'),
     ('34b882c3', 'BRWD/v1 World delta codec'),
-    ('0a13971a', 'aspect drain 与 BRA1 schema-hash 校验'),
+    ('0a13971a', 'aspect completion drain'),
     ('576430fd', 'TLS 传输模式'),
     ('aa57893c', 'AUTH-v2 会话握手'),
     ('d2b62b5f', '生产服务端自动复活（`--combat-auto-revive`）'),
@@ -113,7 +116,6 @@ OPEN = (
     '权威 simulation 合并',
     '完整资产链',
     '`break_aoi` 网格接入 `core_app`（有意不接）',
-    '槽号不按 `key_id` 固定',
     '远端用户的交互、碰撞、渲染与存档',
     '跨机、公网与实体平台验收',
     '多副本目录服务与跨实例状态交接',
@@ -141,6 +143,8 @@ KEPT = (
     ('docs/design/core_app_integration.md', 33, 'CLI 仍未接入'),
     ('docs/design/core_app_integration.md', 41, '当前尚未实现更高 CSNP 的换代和 CLI'),
     ('docs/design/core_app_integration.md', 49, '尚无 World 实例'),
+    ('docs/design/core_app_integration.md', 57, '完整生产客户端仍未接入'),
+    ('docs/design/core_app_integration.md', 1776, '仍缺：对端语音混音、按对端静音'),
     ('docs/design/runtime_message_model.md', 248, '当前文档明确此 service 尚不存在'),
     ('docs/design/runtime_message_model.md', 250, '当前 reassembler 只支持 reset/destroy，无 timeout/eviction'),
     ('docs/design/runtime_network.md', 19, '生产客户端预测回滚集成'),
@@ -152,6 +156,8 @@ KEPT = (
     ('docs/design/runtime_world_aoi_integration.md', 173, '没有 AOI 数据来源，不属于可接线项'),
     ('docs/design/runtime_world_aoi_integration.md', 228, '仍未交付：多维位置与空间索引'),
     ('docs/design/runtime_world_aoi_integration.md', 245, '仍未交付：按身份或按组的裁剪范围、固定诊断对象的裁剪'),
+    ('docs/design/session_protocol.md', 25, 'envelope codec 当前仍以 default registry 为编码/解码入口'),
+    ('docs/design/session_protocol.md', 197, 'entry 关闭后不会复用'),
     ('docs/design/session_protocol.md', 332, '没有 BRWD message ID'),
 )
 # (document, clause) that a same-line correction put on a line in the middle of
@@ -204,6 +210,10 @@ RETIRED = (
      'default registry 最大 64 项，目前 AUTH/PING 是已实现定义'),
     ('docs/design/runtime_network.md',
      '认证后端、权限和加密 handshake 不属于当前 Session slice'),
+    ('docs/design/runtime_network.md',
+     '`max_sessions` 是槽位容量'),
+    ('docs/design/runtime_network.md',
+     '仍不属于当前 slice，handler 只能发布'),
     ('docs/design/runtime_message_model.md',
      '当前只有 caller-retain contract，没有 mutex-protected current-snapshot service'),
     ('docs/design/runtime_message_model.md',
@@ -336,17 +346,17 @@ def check_kept(row, root):
 
 
 def check_document(text):
-    """Some section of the document names the ledger, in the heading or in its
-    body. Any section counts: a later slice appends its own sections and must not
-    be forced to repeat the pointer."""
-    lines = text.split('\n')
+    """The document carries the closing pointer: a line of its own that names the
+    ledger as the reference for the current status, under some `## ` section. A
+    later slice may append sections after it. A sentence that merely cites the
+    ledger in the middle of the text does not count."""
     section = False
-    for line in lines:
+    for line in text.split('\n'):
         if line.startswith('## '):
             section = True
-        elif section and LEDGER_NAME in line:
+        elif section and line.startswith(CLOSING_POINTER):
             return None
-    return f'no section names {LEDGER_NAME}'
+    return f'no section carries the closing pointer to {LEDGER_NAME}'
 
 
 PARSE_TESTS = (
@@ -423,16 +433,18 @@ def run_self_tests():
         got = check_fields(capability, commit, anchor_file, text, literal, test, registered)
         if len(got) != want:
             failures.append(f'{label}: want {want} findings, got {len(got)}: {got}')
-    if check_document('## 现状核对\n当前状态见 `cryengine_parity_status.md`。\n') is not None:
-        failures.append('a section naming the ledger was rejected')
+    if check_document('## 现状核对\n' + CLOSING_POINTER + '；其余。\n') is not None:
+        failures.append('a section carrying the closing pointer was rejected')
+    if check_document('## 其他\n正文中引用 `docs/cross_engine/cryengine_parity_status.md` 的一句。\n') is None:
+        failures.append('a mid-text citation of the ledger was accepted as the closing pointer')
     if check_document('## 其他\n没有指针。\n') is None:
         failures.append('a document without the pointer was accepted')
-    if check_document('## 现状核对\n当前状态见 `cryengine_parity_status.md`。\n'
+    if check_document('## 现状核对\n' + CLOSING_POINTER + '。\n'
                       '\n## 后续切片\n新的内容。\n') is not None:
         failures.append('a later section after the pointer was rejected')
-    if check_document('当前状态见 `cryengine_parity_status.md`。\n') is None:
+    if check_document(CLOSING_POINTER + '。\n') is None:
         failures.append('a pointer before any section heading was accepted')
-    if check_document('## 其他\n没有指针。\n\n## 现状核对\n见 `cryengine_parity_status.md`。\n') is not None:
+    if check_document('## 其他\n没有指针。\n\n## 现状核对\n' + CLOSING_POINTER + '。\n') is not None:
         failures.append('a pointer in a later section was rejected')
     kept_text = ('## 保持原文的过时语句\n| 位置 | 过时语句 | 引用它的行 |\n|---|---|---|\n'
                  '| `docs/a.md:3` | ``未设置 `publish_keep` `` | 无 |\n'
