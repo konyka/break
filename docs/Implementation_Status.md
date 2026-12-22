@@ -17663,4 +17663,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **台账**：交付表新增一行（55 行）；开放行改为"对端语音经音频设备播放"；`missing_capabilities.md:208` 同位更正。`test_status_ledger.py` 55/15/30、0 findings，`verify_status_ledger.py` 55 行 0 findings。
 - **既有偶发失败**：并行运行 `test_core_app_network_remote_*` 时 `test_core_app_network_remote_projectile_production_reload` 曾失败一次（`fire_only_non_eof_is_never_expected_shutdown`）；该组在不含本切片的树上并行 30 次失败 3 次，其客户端不经过本切片改动的代码。本切片不归因、不修复。
 - **复审**：独立复审（`agent-947`）Ready to merge: Yes，无 Critical/Important，5 项 Minor 全部处理：pop 改为每 10 ms 帧周期一次（混音器头文件的要求；原先循环 pop 会让两路错开一帧），每步最多补 16 个周期；`voice_relay_invalid` 注释改正（帧畸形计入 `voice_invalid`）；`voice_peak` 匹配不再依赖它是行末字段；补上只去掉冲刷的变异；冲刷在每次 `run` 结束都执行一事记为已知限制。改后 5 个变异（同一来源、pop 不出帧、只去掉冲刷、跳过解码检查、不推入）全部判红，连续 5 次运行均为 mixed=21、peak=5972。
-- **门禁与远端**：在推送前追加，不预写。
+- **完整门禁（`a44694f6`）**：build 退出码 0；未过滤 `ctest -j3` 为 **100% tests passed, 0 tests failed out of 687（497.85 秒）**，四项配置跳过为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。注册测试数由 686 增至 687（新增 `test_core_app_network_remote_voice_mix`）。
+- **远端**：网络合同只在开启 Snowflake 的本机构建树中注册与运行（见「网络合同的验证范围」），远端 CI 不覆盖本切片的新测试；推送结果在推送后追加，不预写。
