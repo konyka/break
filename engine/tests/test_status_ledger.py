@@ -110,6 +110,7 @@ DELIVERED = (
     ('576430fd', 'TLS 传输模式'),
     ('aa57893c', 'AUTH-v2 会话握手'),
     ('d2b62b5f', '生产服务端自动复活（`--combat-auto-revive`）'),
+    ('b36ec634', '开火方向取客户端视角（BRCF 方向由 `view_yaw/view_pitch` 生成）'),
     ('c578e208', '生产客户端混音对端语音（`0x4007` → `BreakVoiceMixer`）'),
 )
 OPEN = (
@@ -122,7 +123,7 @@ OPEN = (
     '多副本目录服务与跨实例状态交接',
     '按连接选择性公开 `key_id`',
     '对端语音经音频设备播放',
-    '视线按视角方向结算',
+    '服务端读取合并的视角组件 19/20（交互与视线）',
     '梯子、抓重物与趴下圆柱限制',
     'AOI scope 谓词未被生产调用',
     'wire schema negotiation',
@@ -141,6 +142,7 @@ KEPT = (
     ('docs/design/ecs_snapshot_replication_aoi.md', 160, 'cross-World persistent NetEntityId'),
     ('docs/design/ecs_snapshot_replication_aoi.md', 369, '所以生产路径仍向每个连接发送完整 World'),
     ('docs/design/ecs_snapshot_replication_aoi.md', 750, '姿态相关的俯仰限制在 2026-12-14 当时记录为“趴下、梯子等”未做'),
+    ('docs/design/ecs_snapshot_replication_aoi.md', 763, '服务端仍没有用视角方向结算开火或视线'),
     ('docs/design/core_app_integration.md', 33, 'CLI 仍未接入'),
     ('docs/design/core_app_integration.md', 41, '当前尚未实现更高 CSNP 的换代和 CLI'),
     ('docs/design/core_app_integration.md', 49, '尚无 World 实例'),
