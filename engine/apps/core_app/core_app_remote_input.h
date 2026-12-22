@@ -41,8 +41,8 @@ bool core_app_remote_input_done(const CoreAppRemoteInput *input);
  * and rounded to the nearest eighth. With the interact latch on, az is
  * CORE_APP_LEVEL_USER_BUTTON_INTERACT for one input per interact press seen
  * since the previous input, and 0 on the input after it, so the server sees
- * every press as one released-to-held edge. INVALID (and zeroed output) on
- * NULL. */
+ * every press as one released-to-held edge; with the latch off az is 0.
+ * INVALID (and zeroed output) on NULL. */
 BreakRuntimeError core_app_remote_input_move(
     CoreAppRemoteInput *input, u8 out[CORE_APP_PREDICTION_INPUT_BYTES]);
 /* The local view yaw in 1/65536 turns (wrapping): the reference rotateyaw
