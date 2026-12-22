@@ -1179,6 +1179,59 @@ TEST(move_input_sends_the_held_interact_button) {
     remove(path);
 }
 
+/* A press between two produced inputs is not lost: the next input carries
+ * it, and the one after reports released so the server sees one edge per
+ * press even while the key stays held across several inputs. */
+TEST(move_input_latches_an_interact_press_between_inputs) {
+    char path[512];
+    u8 bytes[CORE_APP_PREDICTION_INPUT_BYTES];
+    i32 axes[3];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_move_interact_latch.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "3 key e 1\n4 key e 0\n"
+                           "7 key e 1\n20 key e 0\n"
+                           "21 key e 1\n22 key e 0\n23 key e 1\n24 key e 0\n30 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    /* tap at 3..4 lands between the snapshots at 1 and 5 */
+    snapshot = snapshot_two_actors(1u, 5u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], 0);
+    /* pressed at 7 and held past the snapshots at 10 and 15: one press */
+    snapshot = snapshot_two_actors(1u, 10u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT);
+    snapshot = snapshot_two_actors(1u, 15u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], 0);
+    /* two taps before one snapshot: held, released, held */
+    snapshot = snapshot_two_actors(1u, 25u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    {
+        const i32 expected[4] = {(i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT, 0,
+                                 (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT, 0};
+        for (u32 i = 0u; i < 4u; ++i) {
+            ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+            decode_move(bytes, axes);
+            ASSERT_EQ(axes[2], expected[i]);
+        }
+    }
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
 /* With a view yaw the movement goes out in world axes, as the reference
  * client multiplies its local movement by its base rotation before sending
  * (its input GetState): forward at yaw y is (sin y, cos y) in
@@ -1293,6 +1346,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);
     RUN_TEST(move_input_quantises_the_held_movement_intent);
     RUN_TEST(move_input_sends_the_held_interact_button);
+    RUN_TEST(move_input_latches_an_interact_press_between_inputs);
     RUN_TEST(move_input_turns_with_the_view_yaw);
     RUN_TEST(move_input_clamps_a_touch_stick_before_turning_it);
     RUN_TEST(move_input_rounds_a_pad_axis_to_eighths);
