@@ -1163,6 +1163,7 @@ TEST(move_input_sends_the_held_interact_button) {
                            "2 key e 1\n4 key e 0\n9 quit\n"));
     CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
     ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_remote_input_set_latch_interact(input, true), BREAK_RUNTIME_OK);
     CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     snapshot = snapshot_two_actors(1u, 2u);
@@ -1195,6 +1196,7 @@ TEST(move_input_latches_an_interact_press_between_inputs) {
                            "28 key e 1\n29 key e 0\n30 quit\n"));
     CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
     ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_remote_input_set_latch_interact(input, true), BREAK_RUNTIME_OK);
     CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
     ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
     /* tap at 3..4 lands between the snapshots at 1 and 5 */
@@ -1242,6 +1244,27 @@ TEST(move_input_latches_an_interact_press_between_inputs) {
     decode_move(bytes, axes);
     ASSERT_EQ(axes[2], 0);
     ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
+/* Without movement inputs (a client that is not a level user) nothing would
+ * drain a latched press, so presses are not latched and do not hold the
+ * scenario open. */
+TEST(interact_presses_do_not_hold_a_client_without_movement_inputs) {
+    char path[512];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_interact_no_latch.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "3 key e 1\n4 key e 0\n6 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 7u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    ASSERT_EQ(core_app_remote_input_set_latch_interact(NULL, true), BREAK_RUNTIME_INVALID);
     core_app_remote_input_destroy(input);
     remove(path);
 }
@@ -1361,6 +1384,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(move_input_quantises_the_held_movement_intent);
     RUN_TEST(move_input_sends_the_held_interact_button);
     RUN_TEST(move_input_latches_an_interact_press_between_inputs);
+    RUN_TEST(interact_presses_do_not_hold_a_client_without_movement_inputs);
     RUN_TEST(move_input_turns_with_the_view_yaw);
     RUN_TEST(move_input_clamps_a_touch_stick_before_turning_it);
     RUN_TEST(move_input_rounds_a_pad_axis_to_eighths);
