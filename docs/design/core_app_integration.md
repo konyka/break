@@ -3490,8 +3490,14 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **合同**：`test_core_app_level_users_vehicle` 用记录格式的输入回放驱动槽 0：第 1–50 帧左移靠近载具，第 80 帧按键上车，第 140 帧下车，第 160–190 帧右移离开，第 200 帧再按因超出 3 m 被拒；随后走回、第 250 帧上车并前进（第 269 帧载具 throttle=1），第 270 帧槽位换会话，载具当帧释放，新会话第 275 帧的按键是上车且因超出范围被拒。要求五条事件完全按此顺序、第 80–139 帧载具 occupied=1、第 140 帧为 0、下车后位置在底盘右侧、第 270 帧 occupied=0。未选用两进程端到端测试：生产客户端每收到一个 World 快照才产生一条移动输入，快照间隔几十到上百帧，按键无法落在指定帧。单元测试：`level_users_report_interact_presses_as_edges`、`level_users_seated_slot_keeps_input_but_does_not_step`（`test_core_app_runtime`）、`level_users_third_axis_carries_the_interact_button`（`test_core_app_net_transport`）、`move_input_sends_the_held_interact_button`（`test_core_app_remote_input`）。各测试先于实现提交并判红。六个变异（去掉距离检查、司机按键不下车、按键不按边沿、在车上仍步进、第三轴不校验、客户端不发按键）都使对应测试判红。
 
 - **已知限制**：
-  - 按键按"每条被消费的输入"取边沿。生产客户端每收到一个 World 快照才产生一条移动输入，快照间隔几十到上百帧；在两个快照之间按下又松开的交互不会被发送，按住跨过多个快照也只算一次。因此联网时上下车需要按住交互直到下一个快照、再松开直到下一个快照；离线回放与逐 tick 输入不受影响。
+  - 按键按"每条被消费的输入"取边沿，而生产客户端每收到一个 World 快照才产生一条移动输入。同日后续修复（见下一小节）让客户端锁存两条输入之间的按下，此条限制已解除。
   - 远端司机在车上时服务端不推进其人物步数，客户端的人物预测仍按 ax/ay 步进，每个确认了新输入、而步数未推进的快照都会重置预测（计入 `predict_timing_resyncs`）；同一输入 tick 的快照正常对账。
   - 关卡检查点只记录本地司机；远端司机与关卡用户一样不进入检查点：保存时若是远端用户在驾驶，恢复后载具为空。
 
-仍缺：远端用户与区域、物品、chaser 的交互；远端司机的客户端预测；客户端按 tick 发送按键；用户间碰撞；远端用户的渲染与存档。
+仍缺：远端用户与区域、物品、chaser 的交互；远端司机的客户端预测；用户间碰撞；远端用户的渲染与存档。
+
+## 补充（2026-12-23）：客户端锁存两条移动输入之间的交互按下
+
+- **问题**：上一小节的客户端只写本条输入时交互键是否按住。移动输入每个 World 快照才产生一条，快照间隔几十到上百帧，于是两条输入之间的点按丢失，按住跨过多条输入也只被服务端认作一次，联网时上下车不可靠。
+- **改动**：`core_app_remote_input` 在应用 scenario 键事件时用 `core_app_actions_interact_pressed`（与开火的 `core_app_actions_fire_pressed` 同一套 `break_kernel_action_map_event_pressed` 判定）计数交互按下。`core_app_remote_input_move` 每有一次未发送的按下就输出一条 `az = 1`，紧接着的一条输出 `az = 0`，使服务端每次按下都看到一个"未按→按住"的边沿；两次按下排队时依次为 1、0、1、0。按住不放不再重复发送。服务端与 BRPI 不变。`core_app_remote_input_move` 的输入参数因此不再是 const。
+- **合同**：`move_input_latches_an_interact_press_between_inputs`（`test_core_app_remote_input`）：两个快照之间的点按在下一条输入为 1、再下一条为 0；跨多个快照的按住只产生一次 1；同一快照前的两次点按依次输出 1、0、1、0。先提交并判红（`de5ecf7e`），实现 `32476e9c` 后 30/30。两个变异（不计数按下、发送后不插入松开）各使该测试判红。
