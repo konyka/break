@@ -1101,7 +1101,8 @@ Append at the end of each file, after a blank line. The heading must start with 
 - **首轮复审**：独立复审（`agent-945`）无 Critical、7 项 Important、10 项 Minor，结论 Ready to merge: No。7 项 Important 全部核实属实并修复；10 项 Minor 全部处理，无延后项。首轮更正改过 `core_app_integration.md` 第 33、41 行，修复波把这两行恢复为原文；同文件第 49 行与 `runtime_world_aoi_integration.md` 第 172、173 行从未改写。这五行都登记为保持原文的语句。
 - **第二轮复审**：续接复审（`agent-946`）无 Critical、5 项 Important，结论 Ready to merge: No。5 项全部核实属实并修复：`runtime_network.md:125` 改为 `max_sessions` 限制 manager 生命期内绑定过的不同 key 数；`:140` 恢复"未来 handler"（`AuthCommand`/`SessionCommand` 在树中不存在）；被其它文档引用的 `session_protocol.md:25`、`:197`、`core_app_integration.md:1776` 与未登记的 `core_app_integration.md:57` 列入保持原文表；开放行"槽号不按 `key_id` 固定"已由 `ccf11d16` 交付，移入交付表；本条目对首轮修复波的描述更正为上一要点。Minor 全部处理：`0a13971a` 行改名为 aspect completion drain，`runtime_message_model.md:307` 注明阈值只在启用 `expiry_enabled` 时生效，`session_protocol.md:110` 补上编辑器 ID 4..21，结束说明检查改为要求某小节内有以固定句开头的行。
 - **测试与门禁**：合同在基线树上为 RED（首次提交的合同 23 findings，最终合同 136 findings）、在最终树上为 GREEN（54 交付行、15 开放行、30 保持原文行、0 findings）；18 项变异全部按预期判红或判绿；`verify_status_ledger.py` 54 行 0 findings。
-- **完整门禁（`aef99152`）**：build 退出码 0。第一次未过滤 `ctest -j3` 为 686 项中 1 项失败（467.45 秒）：`test_core_app_network_remote_input_fire_sequence`（#311）检查器报 `missing or out-of-order event`，缺 `event_id=3` 的 damage 事件；本切片只改文档与 Python 合同，不触及该测试的任何输入。该测试单独连跑 20/20 通过；第二次未过滤 `ctest -j3` 为 **100% tests passed, 0 tests failed out of 686（495.07 秒）**，四项配置跳过为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，`test_status_ledger`（#209）两次均通过。这是该测试在完整并行运行中已记录过的时序敏感失败（见 2026-12-20「连续两发夹具的第二发边沿」的残余风险），本切片不归因、不宣称已消除。三项仓库合同 3/3 通过。推送与远端结果在推送后追加，不预写。
+- **完整门禁（`aef99152`）**：build 退出码 0。第一次未过滤 `ctest -j3` 为 686 项中 1 项失败（467.45 秒）：`test_core_app_network_remote_input_fire_sequence`（#311）检查器报 `missing or out-of-order event`，缺 `event_id=3` 的 damage 事件；本切片只改文档与 Python 合同，不触及该测试的任何输入。该测试单独连跑 20/20 通过；第二次未过滤 `ctest -j3` 为 **100% tests passed, 0 tests failed out of 686（495.07 秒）**，四项配置跳过为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，`test_status_ledger`（#209）两次均通过。这是该测试在完整并行运行中已记录过的时序敏感失败（见 2026-12-20「连续两发夹具的第二发边沿」的残余风险），本切片不归因、不宣称已消除。三项仓库合同 3/3 通过。
+- **推送与远端**：`git push origin master` 为 `d3e4931e..df6f13ca`，`ls-remote` = 本地 HEAD，左右计数 `0 0`。按 `gh run view` 实际输出：`windows-d3d12` run `51119291170` success，其触发的 `proton-d3d12` run `51123617969` success；主 `CI` run `51119291192` 结论 failure，20 个作业 success（含 `Linux + GCC (rule engine with native Redis provider)`）、3 个按条件 skipped、5 个 macOS/iOS 作业 cancelled；`QUIC Weak Network` run `51119291019` 唯一作业（macOS）cancelled。6 个 cancelled 作业的注释均为 `The job was not acquired by Runner of type hosted even after multiple attempts`（另有 macOS arm64 容量受限通知），没有运行任何步骤；`gh run rerun` 返回 `Resource not accessible by personal access token`，未能重跑。macOS 与 iOS 在本推送上未验证。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
 ```
@@ -1161,7 +1162,7 @@ for f in NINE:
     old = subprocess.run(['git', 'show', f'{BASE}:{f}'], capture_output=True, text=True).stdout.split('\n')
     new = pathlib.Path(f).read_text(encoding='utf-8').split('\n')
     growth = len(new) - len(old)
-    expected = 11 if f.endswith('Implementation_Status.md') else 4
+    expected = 12 if f.endswith('Implementation_Status.md') else 4
     if growth != expected:
         moved.append((f, f'grew by {growth}, expected {expected}'))
     for i, (o, n) in enumerate(zip(old, new), 1):
@@ -1172,7 +1173,7 @@ print('moved:', moved)
 PY
 ```
 
-Expected: `cited (document, line) pairs: 381` and `moved: []`. Each of the eight documents grows by 4 lines (a blank line, the heading, a blank line, the sentence); `docs/Implementation_Status.md` grows by 11 (a blank line, the heading, a blank line, six bullets, a blank line and the closing sentence).
+Expected: `cited (document, line) pairs: 381` and `moved: []`. Each of the eight documents grows by 4 lines (a blank line, the heading, a blank line, the sentence); `docs/Implementation_Status.md` grows by 12 (a blank line, the heading, a blank line, seven bullets, a blank line and the closing sentence).
 
 Actual result: `cited (document, line) pairs: 381`, `moved: []`. The parser also reads multi-range citations such as `file.md:1-20,43-78,100-159`; a first version that did not saw only 268 pairs.
 
@@ -1358,7 +1359,7 @@ git add docs/Implementation_Status.md engine/tests/verify_status_ledger.py docs/
 git commit -m "docs: record the status ledger gate and review"
 ```
 
-- [ ] **Step 9: Push and verify the remote**
+- [x] **Step 9: Push and verify the remote**
 
 ```bash
 git fetch origin
@@ -1372,6 +1373,6 @@ git status --porcelain
 
 Expected: push exit 0; `ls-remote` equals `HEAD`; `0	0`; empty status. Then `gh run list --repo konyka/break --limit 6 --json databaseId,workflowName,headSha,status,conclusion` and record the actual run ids and conclusions in Step 10; do not write them before they exist.
 
-- [ ] **Step 10: Observe the remote runs**
+- [x] **Step 10: Observe the remote runs**
 
 For the runs triggered by the push, `gh run view <id> --repo konyka/break --json status,conclusion,jobs`. Record the conclusions in the `docs/Implementation_Status.md` slice entry in a follow-up commit only after they are observed. A job that fails for a reason outside this slice (for example a runner image dependency outage) is recorded as such with its log line, not as a pass.
