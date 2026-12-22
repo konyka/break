@@ -3479,3 +3479,13 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **已知限制**：结束前冲刷在每次 `core_app_remote_run` 返回前执行；生产 `main.c` 只调用一次，测试 driver 多次调用时之后到达的帧不再经过抖动延迟。
 
 仍缺：混音结果不经音频设备播放（`--connect` 不打开音频系统）；每来源增益；Opus；真实声学验证。
+
+## 补充（2026-12-23）：远端关卡用户进出载具
+
+- **输入**：远端关卡用户（`--level-users`）的 BRPI 输入第三轴 `az` 此前两端只做 ±8 校验、无人读取。现在约定它承载按住的按键：客户端 `core_app_remote_input_move` 在交互动作按住时写 1，否则写 0；服务端 `net_prediction_apply` 只接受 0 或 1，其它值与越界轴一样拒收；`net_level_user_intents` 把它填入 `CoreAppLevelUserIntent.buttons`（bit 0 = `CORE_APP_LEVEL_USER_BUTTON_INTERACT`）。BRPI 布局、大小与预测步骤不变。
+- **关卡层**：`core_app_level_users_apply` 与轴一样保存每个槽的上次按键；本次有输入且交互由未按变为按住时，把槽号写入 `CoreAppLevelUserEvents.interact_slots`；新会话从未按开始；未知按键位拒收该 intent。`seated` 的槽保留输入、列入 `states`，但人物不步进。
+- **载具**：`app_level_users_vehicle`（`core_app.c`）按槽号顺序处理按键，规则与本地 `app_tick_vehicle` 相同：车空且水平距离不超过 3 m 时上车，该槽成为司机；司机再按在下车点下车（人物置于下车点、速度清零）；车上有人时别的槽按键被拒。trace 为 `event=level_user_vehicle_enter|exit tick generation slot ok`。远端司机的 `ax/ay` 作为转向与油门；每个物理 tick 把司机放到底盘位置；司机的连接离开时车被释放。本地用户在远端用户驾驶时按键写 `event=vehicle_enter ... ok=0`。原来把 `vehicle.occupied` 当作"本地用户在车上"的读取点（追踪者占位转向、战斗绑定、视角抖动宿主、本地人物步进与贴底盘、关卡检查点标志）改为只看本地司机。
+- **记录与回放**：关卡用户记录行末尾追加按键字段，解析接受 7 或 8 列（7 列按键为 0）。
+- **合同**：`test_core_app_level_users_vehicle` 用记录格式的输入回放驱动槽 0：第 1–50 帧左移靠近载具，第 80 帧按键上车，第 140 帧下车，第 160–190 帧右移离开，第 200 帧再按因超出 3 m 被拒；要求三条事件完全按此顺序、第 80–139 帧载具 occupied=1、第 140 帧为 0、下车后位置在底盘右侧。未选用两进程端到端测试：生产客户端每收到一个 World 快照才产生一条移动输入，快照间隔几十到上百帧，按键无法落在指定帧。单元测试：`level_users_report_interact_presses_as_edges`、`level_users_seated_slot_keeps_input_but_does_not_step`（`test_core_app_runtime`）、`level_users_third_axis_carries_the_interact_button`（`test_core_app_net_transport`）、`move_input_sends_the_held_interact_button`（`test_core_app_remote_input`）。各测试先于实现提交并判红。六个变异（去掉距离检查、司机按键不下车、按键不按边沿、在车上仍步进、第三轴不校验、客户端不发按键）都使对应测试判红。
+
+仍缺：远端用户与区域、物品、chaser 的交互；远端司机的客户端预测；用户间碰撞；远端用户的渲染与存档。

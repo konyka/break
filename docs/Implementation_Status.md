@@ -17671,3 +17671,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **核实**：台账开放行"视线按视角方向结算"引用 `ecs_snapshot_replication_aoi.md:750`（及同节 `:763`）的"服务端还没有用视角方向结算开火或视线"。树中开火部分已交付：`b36ec634`（2026-12-17）起 `core_app_remote_input.c:318-321` 由 `view_yaw/view_pitch` 生成 BRCF 方向，服务端 `resolve_server_aim`（`break_combat_session.c:125-145`）从服务端眼位指向客户端声称点、再做散布与命中；`test_core_app_remote_input` 的 `view_rotation_drives_fire_direction` 覆盖方向公式。服务端的权威 World 只在 `net_client_view_validate` 校验组件 19/20，没有其它代码读取合并后的视角，所以"视线"一半仍未交付。
 - **台账**：交付表新增 `b36ec634` 一行（56 行）；开放行改为"服务端读取合并的视角组件 19/20（交互与视线）"；`ecs_snapshot_replication_aoi.md:763` 是 2026-12-20 的日期记录，按规则不改写，列入保持原文表（31 行）；`:750` 已因被引用而在表中。合同 56/15/31、0 findings，Git 半边 56 行 0 findings。本条只改文档与合同元组，不改代码。
+
+## 远端关卡用户进出载具（2026-12-23）
+
+- **缺口**：远端关卡用户的输入只有平面加速度，交互键只接到本地用户的 `app_tick_vehicle`，远端用户走到载具旁也上不了车；台账开放行"远端用户的交互、碰撞、渲染与存档"的一部分。
+- **交付**：BRPI 第三轴承载按住的交互键（0/1，其它值拒收），关卡层按边沿报告按键，`app_level_users_vehicle` 以本地规则让远端用户上下车并驾驶；关卡用户记录行追加按键字段。详见 `docs/design/core_app_integration.md`「远端关卡用户进出载具」，设计 `docs/superpowers/specs/2026-12-23-remote-user-vehicle-interact-design.md`（含"As delivered"偏离说明）。提交：`8ec273a7` 设计，`bc55e306` 关卡层与服务端解码（其 RED 测试为前一提交），`812be54b` 客户端，`dbfecc45` 回放合同（RED），`c6f2833f` 上下车。
+- **TDD 与变异**：4 个单元测试与回放合同 `test_core_app_level_users_vehicle` 都先在旧代码上判红；去掉 `core_app.c` 改动时回放合同失败、恢复后通过。6 个变异全部判红。相关 34 项测试与 4 项仓库合同通过。
+- **台账**：交付表新增 `c6f2833f`（57 行）；开放行收窄为"远端用户与区域、物品、chaser 的交互，用户间碰撞、渲染与存档"。合同 57/15/31、0 findings，Git 半边 57 行 0 findings。
+- **门禁与远端**：在推送前追加，不预写。

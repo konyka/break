@@ -58,3 +58,21 @@ it in level-user mode. This slice gives it a meaning there: bit 0 of `az` is "in
 - One vehicle per level, as today.
 - Remote drivers are not predicted on the client in this slice; the client keeps predicting its
   character, which the server snapshot then corrects.
+
+## As delivered (2026-12-23)
+
+- `az` values other than 0 and 1 make `net_prediction_apply` return false, so the input is refused
+  the way an out-of-range axis already was; no new counter was added.
+- A seated slot keeps its input and is listed in `states`, but its character does not step
+  (`CoreAppLevelUserSlot.seated`); each physics tick places it on the chassis. The local user's
+  press while a remote slot drives writes `event=vehicle_enter ... ok=0`. The level checkpoint flag
+  `VEHICLE_OCCUPIED` only records a local driver, because level users are not part of that state.
+- The level-user record line gains an eighth field (buttons); the parsers accept seven or eight
+  fields.
+- The end-to-end test is an offline replay (`test_core_app_level_users_vehicle`) of a recorded
+  level-user log instead of a two-process run: the production client produces one movement input per
+  received World snapshot, which arrive tens to hundreds of ticks apart, so a two-process run cannot
+  place a press on a chosen tick. The log is the server's own record format, so the replay drives the
+  same `app_tick_level_users` path the network does. The client and transport halves are covered by
+  `move_input_sends_the_held_interact_button` and
+  `level_users_third_axis_carries_the_interact_button`.
