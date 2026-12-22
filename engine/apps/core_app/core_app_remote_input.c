@@ -466,7 +466,8 @@ void core_app_remote_input_acknowledge(
 
 bool core_app_remote_input_done(const CoreAppRemoteInput *input) {
     return input && input->enabled && input->stats.quit_requested != 0u &&
-           input->cursor == input->scenario.event_count && input->stats.fire_pending == 0u;
+           input->cursor == input->scenario.event_count && input->stats.fire_pending == 0u &&
+           input->interact_presses == 0u && !input->interact_sent;
 }
 
 BreakRuntimeError core_app_remote_input_view_yaw(const CoreAppRemoteInput *input,

@@ -29,6 +29,9 @@ BreakRuntimeError core_app_remote_input_mark_sent(
     CoreAppRemoteInput *input, const BreakCombatFireRequest *request);
 void core_app_remote_input_acknowledge(
     CoreAppRemoteInput *input, const BreakCombatEvent *event);
+/* True once quit has been applied, every scenario event consumed, every fire
+ * request acknowledged and every interact press sent with its released
+ * input after it. */
 bool core_app_remote_input_done(const CoreAppRemoteInput *input);
 /* The level-user movement input for the scenario state the snapshots have
  * applied so far, in the prediction wire layout: little-endian i32 ax, ay,
