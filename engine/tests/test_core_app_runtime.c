@@ -1807,7 +1807,7 @@ TEST(level_users_report_interact_presses_as_edges) {
     sim_fixture_dispose(&fixture);
 }
 
-TEST(level_users_seated_slot_keeps_input_but_does_not_step) {
+TEST(level_users_seated_slot_keeps_input_and_counts_but_does_not_move) {
     SimFixture fixture;
     CoreAppLevelUsers users;
     CoreAppLevelUserEvents events;
@@ -1822,7 +1822,10 @@ TEST(level_users_seated_slot_keeps_input_but_does_not_step) {
     intent = level_intent(2u, 5u, 8, -8);
     ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
               BREAK_RUNTIME_OK);
-    ASSERT_EQ(users.slots[2].steps, steps);
+    /* the step count still advances, so a client predicting this character
+     * sees one step per consumed input and corrects to the seat instead of
+     * resetting its predictor */
+    ASSERT_EQ(users.slots[2].steps, steps + 1u);
     ASSERT_EQ(users.slots[2].last_ax, 8);
     ASSERT_EQ(users.slots[2].last_ay, -8);
     ASSERT_FLOAT_EQ(users.slots[2].character.position.e[0], before.e[0], 0.0f);
@@ -6981,7 +6984,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_session_change_is_a_leave_then_a_join);
     RUN_TEST(level_users_reject_invalid_intents);
     RUN_TEST(level_users_report_interact_presses_as_edges);
-    RUN_TEST(level_users_seated_slot_keeps_input_but_does_not_step);
+    RUN_TEST(level_users_seated_slot_keeps_input_and_counts_but_does_not_move);
     RUN_TEST(level_users_step_in_ascending_slot_order);
     RUN_TEST(level_user_log_parses_header_and_entries);
     RUN_TEST(level_user_log_rejects_invalid_files_without_partial_entries);
