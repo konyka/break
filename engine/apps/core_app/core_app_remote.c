@@ -20,6 +20,7 @@
 #include <ecs/world_delta_wire.h>
 #include <network/break_replication_fragment.h>
 #include <network/break_replication_wire.h>
+#include <network/break_voice_mixer.h>
 #include <snow/common.h>
 #include <snow/network_buffer.h>
 #include <snow/openssl.h>
@@ -56,6 +57,7 @@ struct CoreAppRemoteClient {
     World *presentation_world;
     World *prediction_world;
     BreakWorldSession *world_session;
+    BreakVoiceMixer *voice_mixer;
     BreakSessionManager *projectile_manager;
     BreakProjectileSession *projectile_receiver;
     CoreAppRemoteCombatMirror combat;
@@ -2714,6 +2716,76 @@ static BreakRuntimeError remote_world_envelope(CoreAppRemoteClient *client,
     return remote_world_accept(client, envelope);
 }
 
+/* Peer voice relayed by the server: one jitter buffer per source session,
+ * with the server's receiver settings, mixed into one stream. Pops per step
+ * match the server's per-tick cap; the final flush plays what is buffered. */
+#define CORE_APP_REMOTE_VOICE_POPS_PER_STEP 16u
+#define CORE_APP_REMOTE_VOICE_FLUSH_POPS 128u
+#define CORE_APP_REMOTE_VOICE_IDLE_MS 1000u
+
+static void remote_voice_play(CoreAppRemoteClient *client, u64 now_ms, u32 max_pops) {
+    if (!client->voice_mixer) return;
+    for (u32 n = 0u; n < max_pops; ++n) {
+        BreakVoicePlayback playback;
+        bool ready = false;
+        if (break_voice_mixer_pop(client->voice_mixer, now_ms, &playback, &ready) !=
+                BREAK_RUNTIME_OK ||
+            !ready) {
+            return;
+        }
+        if (playback.concealed) {
+            client->stats.voice_mixed_concealed++;
+            continue;
+        }
+        client->stats.voice_mixed_frames++;
+        for (u32 i = 0u; i < playback.sample_count; ++i) {
+            i32 sample = playback.samples[i];
+            u64 magnitude = (u64)(sample < 0 ? -sample : sample);
+            if (magnitude > client->stats.voice_peak) client->stats.voice_peak = magnitude;
+        }
+    }
+}
+
+/* Voice is best effort: a relay that does not decode is counted and the
+ * session goes on. A malformed frame inside a valid relay is counted by
+ * the mixer's receiver as invalid. */
+static BreakRuntimeError remote_voice_envelope(CoreAppRemoteClient *client,
+                                               const BreakNetEnvelope *envelope) {
+    u64 source = 0u;
+    const u8 *frame = NULL;
+    size_t frame_size = 0u;
+    BreakRuntimeError result;
+    client->stats.voice_relays++;
+    if (envelope->protocol_version != 1u ||
+        core_app_voice_relay_decode((const u8 *)envelope->payload, envelope->payload_size,
+                                    &source, &frame, &frame_size) != CORE_APP_SNAPSHOT_OK) {
+        client->stats.voice_relay_invalid++;
+        return BREAK_RUNTIME_OK;
+    }
+    if (!client->voice_mixer) {
+        BreakVoiceMixerConfig config;
+        memset(&config, 0, sizeof(config));
+        config.stream.sample_rate = 48000u;
+        config.stream.channels = 1u;
+        config.stream.sample_count = BREAK_VOICE_MAX_SAMPLES;
+        config.stream.jitter_delay_ms = 40u;
+        config.stream.jitter_capacity = 64u;
+        config.stream.queue_capacity = 4u;
+        config.max_sources = BREAK_VOICE_MIXER_MAX_SOURCES;
+        config.idle_timeout_ms = CORE_APP_REMOTE_VOICE_IDLE_MS;
+        if (break_voice_mixer_create(&config, &client->voice_mixer) != BREAK_RUNTIME_OK) {
+            return BREAK_RUNTIME_FAILED;
+        }
+    }
+    result = break_voice_mixer_push(client->voice_mixer, source, frame, (u32)frame_size,
+                                    SnowNowMonotonicMs());
+    if (result == BREAK_RUNTIME_INVALID) {
+        client->stats.voice_relay_invalid++;
+        return BREAK_RUNTIME_OK;
+    }
+    return result == BREAK_RUNTIME_OVERLOAD ? BREAK_RUNTIME_OK : result;
+}
+
 static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
                                          const BreakNetEnvelope *envelope) {
     if (envelope->message_id == CORE_APP_SESSION_WELCOME_MESSAGE_ID) {
@@ -2753,6 +2825,9 @@ static BreakRuntimeError remote_dispatch(CoreAppRemoteClient *client,
     }
     if (envelope->message_id == BREAK_NET_MESSAGE_ID_WORLD_DELTA) {
         return remote_world_envelope(client, envelope);
+    }
+    if (envelope->message_id == CORE_APP_VOICE_RELAY_MESSAGE_ID) {
+        return remote_voice_envelope(client, envelope);
     }
     if (envelope->message_id == CORE_APP_CLOCK_PROBE_MESSAGE_ID) {
         CoreAppClockProbe probe;
@@ -2918,6 +2993,7 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
         BreakRuntimeError refresh_result = remote_projectile_refresh(client);
         if (refresh_result != BREAK_RUNTIME_OK) result = refresh_result;
     }
+    remote_voice_play(client, SnowNowMonotonicMs(), CORE_APP_REMOTE_VOICE_POPS_PER_STEP);
     if (result == BREAK_RUNTIME_OK) result = remote_pump_input(client);
     if (result == BREAK_RUNTIME_OK) result = remote_pump_move(client);
     remote_input_refresh_stats(client);
@@ -2970,6 +3046,10 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             client->failed = true;
         }
     }
+    remote_voice_play(client, UINT64_MAX, CORE_APP_REMOTE_VOICE_FLUSH_POPS);
+    BreakVoiceMixerStats voice;
+    memset(&voice, 0, sizeof(voice));
+    if (client->voice_mixer) (void)break_voice_mixer_stats(client->voice_mixer, &voice);
     core_app_remote_aspect_write_stats(client->aspect, &client->stats);
     client->stats.combat_health_sequence = client->aspect ? client->combat_health_sequence : 0u;
     remote_input_refresh_stats(client);
@@ -3003,7 +3083,10 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " predict_converged=%llu predict_failures=%llu predict_deferred=%llu"
             " predict_aligned=%llu predict_aligned_mispredicted=%llu"
             " predict_x=%.9g predict_idle_steps=%llu predict_timing_resyncs=%llu"
-            " view_sent=%llu view_yaw=%u view_pitch=%d\n",
+            " view_sent=%llu view_yaw=%u view_pitch=%d voice_relays=%llu"
+            " voice_relay_invalid=%llu voice_sources=%u voice_sources_refused=%llu"
+            " voice_accepted=%llu voice_invalid=%llu voice_mixed_frames=%llu"
+            " voice_mixed_concealed=%llu voice_clipped=%llu voice_peak=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -3082,7 +3165,15 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.predict_idle_steps,
             (unsigned long long)client->stats.predict_timing_resyncs,
             (unsigned long long)client->stats.view_sent,
-            (unsigned int)client->stats.view_yaw, (int)client->stats.view_pitch) < 0 &&
+            (unsigned int)client->stats.view_yaw, (int)client->stats.view_pitch,
+            (unsigned long long)client->stats.voice_relays,
+            (unsigned long long)client->stats.voice_relay_invalid,
+            (unsigned int)voice.sources, (unsigned long long)voice.sources_refused,
+            (unsigned long long)voice.accepted, (unsigned long long)voice.invalid,
+            (unsigned long long)client->stats.voice_mixed_frames,
+            (unsigned long long)client->stats.voice_mixed_concealed,
+            (unsigned long long)voice.clipped_samples,
+            (unsigned long long)client->stats.voice_peak) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
@@ -3157,6 +3248,8 @@ void core_app_remote_destroy(CoreAppRemoteClient *client) {
         client->failed = true;
     }
     client->projectile_receiver = NULL;
+    break_voice_mixer_destroy(client->voice_mixer);
+    client->voice_mixer = NULL;
     break_world_session_destroy(client->world_session);
     world_destroy(client->prediction_world);
     world_destroy(client->presentation_world);

@@ -146,6 +146,14 @@ typedef struct CoreAppRemoteStats {
     u64 predict_idle_steps;
     /* Authoritative resets for unprovable timing/history; initial creation is excluded. */
     u64 predict_timing_resyncs;
+    /* 0x4007 relays received, those whose envelope, header or frame was
+     * rejected, and the mixer output: frames with at least one real source,
+     * frames every source concealed, and the largest absolute mixed sample. */
+    u64 voice_relays;
+    u64 voice_relay_invalid;
+    u64 voice_mixed_frames;
+    u64 voice_mixed_concealed;
+    u64 voice_peak;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
