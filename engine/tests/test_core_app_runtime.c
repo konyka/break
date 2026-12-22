@@ -1869,10 +1869,12 @@ TEST(level_user_log_parses_header_and_entries) {
     ASSERT_EQ(parse_level_log("core-app-level-users 1\n"
                               "1 5 0 77 1 -8 8\n"
                               "1 5 3 78 0 0 0\n"
-                              "1 6 0 77 1 2 -3\n"
+                              "1 6 0 77 1 2 -3 1\n"
                               "2 9 0 79 1 0 1\n", &log),
               CORE_APP_SCENARIO_OK);
     ASSERT_EQ(log.entry_count, 4u);
+    ASSERT_EQ(log.entries[0].intent.buttons, 0u);
+    ASSERT_EQ(log.entries[2].intent.buttons, CORE_APP_LEVEL_USER_BUTTON_INTERACT);
     ASSERT_EQ(log.entries[0].generation, 1u);
     ASSERT_EQ(log.entries[0].tick, 5u);
     ASSERT_EQ(log.entries[0].intent.slot, 0u);
@@ -5154,7 +5156,7 @@ TEST(level_user_log_stream_validates_lines_and_latches_failures) {
     CoreAppLevelUserLogEntry entry;
     bool has = false;
     /* CRLF, then a final line without a trailing newline, then EOF twice. */
-    const char *text = "core-app-level-users 1\r\n1 5 0 77 1 -8 8\r\n1 6 0 77 0 0 0";
+    const char *text = "core-app-level-users 1\r\n1 5 0 77 1 -8 8 1\r\n1 6 0 77 0 0 0";
     ASSERT_NOT_NULL(level_stream_file("core_app_level_stream", text, strlen(text), path,
                                       sizeof(path)));
     ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
@@ -5163,9 +5165,11 @@ TEST(level_user_log_stream_validates_lines_and_latches_failures) {
     ASSERT_EQ(entry.generation, 1u);
     ASSERT_EQ(entry.tick, 5u);
     ASSERT_EQ(entry.intent.ax, -8);
+    ASSERT_EQ(entry.intent.buttons, CORE_APP_LEVEL_USER_BUTTON_INTERACT);
     ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);
     ASSERT_TRUE(has);
     ASSERT_EQ(entry.tick, 6u);
+    ASSERT_EQ(entry.intent.buttons, 0u);
     ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);
     ASSERT_FALSE(has);
     ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);

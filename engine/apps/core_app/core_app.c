@@ -190,8 +190,11 @@ typedef struct CoreLevel {
     Vehicle vehicle;
     bool vehicle_live;
     /* level-user slot + 1 of a remote driver; 0 when the vehicle is free or
-     * the local user drives it */
+     * the local user drives it. The driver's session is kept beside it: a
+     * slot can be left and rejoined in one tick, which only the session
+     * tells apart from the same driver. */
     u32 vehicle_remote_driver;
+    u64 vehicle_remote_session;
     bool interact_was_down;
     Skeleton chain;
     IKSystem ik;
@@ -1408,10 +1411,14 @@ static BreakRuntimeError app_level_users_vehicle(CoreApp *app, u32 tick,
                                                  const CoreAppLevelUserEvents *events) {
     CoreLevel *level = app->level;
     BreakRuntimeError result;
-    if (level->vehicle_remote_driver != 0u &&
-        !level->level_users.slots[level->vehicle_remote_driver - 1u].live) {
-        level->vehicle.occupied = false;
-        level->vehicle_remote_driver = 0u;
+    if (level->vehicle_remote_driver != 0u) {
+        const CoreAppLevelUserSlot *driver =
+            &level->level_users.slots[level->vehicle_remote_driver - 1u];
+        if (!driver->live || driver->session != level->vehicle_remote_session) {
+            level->vehicle.occupied = false;
+            level->vehicle_remote_driver = 0u;
+            level->vehicle_remote_session = 0u;
+        }
     }
     for (u32 n = 0u; n < events->interact_count; ++n) {
         const u32 slot_index = events->interact_slots[n];
@@ -1419,12 +1426,14 @@ static BreakRuntimeError app_level_users_vehicle(CoreApp *app, u32 tick,
         RigidBody *chassis = physics_body_resolve(level->physics, level->vehicle.chassis);
         bool ok = false;
         bool exit = level->vehicle_remote_driver == slot_index + 1u;
+        if (exit && level->vehicle_remote_session != slot->session) exit = false;
         if (!chassis) return BREAK_RUNTIME_STALE;
         if (exit) {
             Vec3 feet;
             ok = vehicle_exit(&level->vehicle, level->physics, &feet);
             if (ok) {
                 level->vehicle_remote_driver = 0u;
+                level->vehicle_remote_session = 0u;
                 slot->seated = false;
                 slot->character.position = feet;
                 slot->character.velocity = vec3(0.0f, 0.0f, 0.0f);
@@ -1438,6 +1447,7 @@ static BreakRuntimeError app_level_users_vehicle(CoreApp *app, u32 tick,
                  vehicle_enter(&level->vehicle);
             if (ok) {
                 level->vehicle_remote_driver = slot_index + 1u;
+                level->vehicle_remote_session = slot->session;
                 slot->seated = true;
             }
         }

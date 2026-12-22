@@ -17678,4 +17678,5 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **交付**：BRPI 第三轴承载按住的交互键（0/1，其它值拒收），关卡层按边沿报告按键，`app_level_users_vehicle` 以本地规则让远端用户上下车并驾驶；关卡用户记录行追加按键字段。详见 `docs/design/core_app_integration.md`「远端关卡用户进出载具」，设计 `docs/superpowers/specs/2026-12-23-remote-user-vehicle-interact-design.md`（含"As delivered"偏离说明）。提交：`8ec273a7` 设计，`bc55e306` 关卡层与服务端解码（其 RED 测试为前一提交），`812be54b` 客户端，`dbfecc45` 回放合同（RED），`c6f2833f` 上下车。
 - **TDD 与变异**：4 个单元测试与回放合同 `test_core_app_level_users_vehicle` 都先在旧代码上判红；去掉 `core_app.c` 改动时回放合同失败、恢复后通过。6 个变异全部判红。相关 34 项测试与 4 项仓库合同通过。
 - **台账**：交付表新增 `c6f2833f`（57 行）；开放行收窄为"远端用户与区域、物品、chaser 的交互，用户间碰撞、渲染与存档"。合同 57/15/31、0 findings，Git 半边 57 行 0 findings。
+- **复审**：独立复审（`agent-948`）Ready to merge: No，1 项 Critical、4 项 Important、5 项 Minor。Critical 属实并修复：同一 tick 内司机槽位换会话时载具未释放，新会话的按键会对车执行下车；现在记下司机会话并比较，回放合同新增该场景（第 270 帧换会话释放载具、第 275 帧新会话按键为上车且被拒），去掉修复时该合同判红。Important：联网时按键按每条被消费的输入取边沿、远端司机触发客户端预测重置、检查点只记录本地司机，三项属实，记为已知限制写入设计文档，不在本切片改协议；"丢包会丢边沿"一项与按输入取边沿同源。Minor：补上 8 列与 7 列记录的解析测试、远端司机油门到达载具的断言；`az` 的 0/1 限制只在 `--level-users` 下生效，已核实。
 - **门禁与远端**：在推送前追加，不预写。

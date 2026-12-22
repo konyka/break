@@ -1,8 +1,11 @@
 # A recorded level-user log drives slot 0: it walks left towards the level
 # vehicle (ticks 1..50), presses interact at tick 80 (enter) and at 140
 # (exit, placed at the exit point), walks right (ticks 160..190) and presses
-# at 200, now out of reach: refused. The
-# replay is offline, so the presses land on exact ticks.
+# at 200, now out of reach: refused. It walks back, enters at 250 and drives
+# forward (ay=8, ticks 256..269). At tick 270 the slot's session changes
+# while it drives: the vehicle is freed, and the new session's press at 275
+# is an enter (refused: the new character spawned out of reach), never an
+# exit. The replay is offline, so the presses land on exact ticks.
 foreach(var CORE_APP ASSET_DIR SCENARIO LOG WORK_DIR)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "${var} is required")
@@ -27,7 +30,9 @@ string(REGEX MATCHALL "event=level_user_vehicle_[a-z]+ tick=[0-9]+ generation=1 
 set(expected
     "event=level_user_vehicle_enter tick=80 generation=1 slot=0 ok=1"
     "event=level_user_vehicle_exit tick=140 generation=1 slot=0 ok=1"
-    "event=level_user_vehicle_enter tick=200 generation=1 slot=0 ok=0")
+    "event=level_user_vehicle_enter tick=200 generation=1 slot=0 ok=0"
+    "event=level_user_vehicle_enter tick=250 generation=1 slot=0 ok=1"
+    "event=level_user_vehicle_enter tick=275 generation=1 slot=0 ok=0")
 if(NOT "${events}" STREQUAL "${expected}")
     message(FATAL_ERROR "level users vehicle: events\nexpected=${expected}\nactual=${events}")
 endif()
@@ -51,4 +56,11 @@ endif()
 if(exit_x LESS_EQUAL chassis_x)
     message(FATAL_ERROR "level users vehicle: exit x ${exit_x} not right of chassis x ${chassis_x}")
 endif()
-message(STATUS "level users vehicle: enter 80, exit 140, refused 200")
+if(NOT trace MATCHES "event=vehicle tick=269 generation=1 occupied=1 throttle=1 ")
+    message(FATAL_ERROR "level users vehicle: the remote driver's throttle did not reach the vehicle")
+endif()
+if(NOT trace MATCHES "event=level_user_leave tick=270 generation=1 slot=0\n" OR
+   NOT trace MATCHES "event=vehicle tick=270 generation=1 occupied=0 ")
+    message(FATAL_ERROR "level users vehicle: a session swap did not free the vehicle")
+endif()
+message(STATUS "level users vehicle: enter 80, exit 140, refused 200, drive 250, freed 270")
