@@ -17654,3 +17654,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **推送与远端**：`git push origin master` 为 `d3e4931e..df6f13ca`，`ls-remote` = 本地 HEAD，左右计数 `0 0`。按 `gh run view` 实际输出：`windows-d3d12` run `51119291170` success，其触发的 `proton-d3d12` run `51123617969` success；主 `CI` run `51119291192` 结论 failure，20 个作业 success（含 `Linux + GCC (rule engine with native Redis provider)`）、3 个按条件 skipped、5 个 macOS/iOS 作业 cancelled；`QUIC Weak Network` run `51119291019` 唯一作业（macOS）cancelled。6 个 cancelled 作业的注释均为 `The job was not acquired by Runner of type hosted even after multiple attempts`（另有 macOS arm64 容量受限通知），没有运行任何步骤；`gh run rerun` 返回 `Resource not accessible by personal access token`，未能重跑。macOS 与 iOS 在本推送上未验证。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 生产客户端混音对端语音（2026-12-23）
+
+- **缺口**：服务端 `--voice-relay` 以 `0x4007` 把对端语音转发给其它连接，`break_online` 有混音器 `BreakVoiceMixer`，但生产客户端 `core_app --connect` 的 `remote_dispatch` 没有 `0x4007` 分支，转发语音被丢弃；台账开放行"对端语音混音器接入生产客户端"。
+- **交付**：`c578e208` 让客户端按转发头的来源会话号把帧推入混音器，每步最多 pop 16 帧，结束前冲刷；坏转发计 `voice_relay_invalid`，不影响会话。`network_client_stats` 行末尾追加 10 个语音字段。详见 `docs/design/core_app_integration.md`「生产客户端混音对端语音」。设计 `docs/superpowers/specs/2026-12-23-remote-client-voice-mix-design.md`，计划 `docs/superpowers/plans/2026-12-23-remote-client-voice-mix.md`。
+- **TDD**：`60d66a57` 先提交合同 `test_core_app_network_remote_voice_mix`，在旧客户端上判红（`voice_mix: missing voice_relays=42`）；实现后通过（mixed=21、peak=5972、relays=42、invalid=1、sources=2、accepted=40）。4 个变异全部判红。
+- **台账**：交付表新增一行（55 行）；开放行改为"对端语音经音频设备播放"；`missing_capabilities.md:208` 同位更正。`test_status_ledger.py` 55/15/30、0 findings，`verify_status_ledger.py` 55 行 0 findings。
+- **既有偶发失败**：并行运行 `test_core_app_network_remote_*` 时 `test_core_app_network_remote_projectile_production_reload` 曾失败一次（`fire_only_non_eof_is_never_expected_shutdown`）；该组在不含本切片的树上并行 30 次失败 3 次，其客户端不经过本切片改动的代码。本切片不归因、不修复。
+- **门禁与远端**：在推送前追加，不预写。

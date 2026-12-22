@@ -205,7 +205,7 @@
   - 扩展事件、音乐、HRTF、DSP 链没有生产调用者：`core_app` 仍用 `audio_play_3d_source`（`core_app_audio.c:419`），拾取声只发 PLAY_3D、不跟随用户移动。
   - 没有任何听测结论，没有真实麦克风/扬声器验证（`audio_extended.md:16`、`:386`）；arm64 只有 QEMU 证据（`:453`）。
   - 语音编码只有 IMA ADPCM（BRV2），没有 Opus；多声道 AEC 与立体声参考未做（`audio_extended.md:211`、`:223`）。
-  - 对端混音器未接入应用；`core_app` 自 `11393b37` 起有只读生产客户端 `--connect`，它不接收语音（`core_app_integration.md:1776`）。
+  - 对端混音器自 2026-12-23 起接入生产客户端 `--connect`（`0x4007` 转发按来源进 `BreakVoiceMixer`，此前缺口见 `core_app_integration.md:1776`）；混音结果尚不经音频设备播放。
   - 音频资产管线：未核实。
 
 ### 11. 资产 / 热重载

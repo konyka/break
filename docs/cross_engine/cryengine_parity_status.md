@@ -62,6 +62,7 @@
 | TLS 传输模式 | `576430fd` | `engine/src/network/break_net_adapter.h` | `break_net_reactor_set_tls` | `test_break_net_tls` |
 | AUTH-v2 会话握手 | `aa57893c` | `engine/src/network/break_session.h` | `break_session_set_auth` | `test_break_session` |
 | 生产服务端自动复活（`--combat-auto-revive`） | `d2b62b5f` | `engine/apps/core_app/main.c` | `"--combat-auto-revive"` | `test_core_app_network_remote_input_revive` |
+| 生产客户端混音对端语音（`0x4007` → `BreakVoiceMixer`） | `c578e208` | `engine/apps/core_app/core_app_remote.c` | `remote_voice_envelope` | `test_core_app_network_remote_voice_mix` |
 
 ## 仍开放
 
@@ -75,7 +76,7 @@
 | 跨机、公网与实体平台验收 | `docs/design/online_session_network.md:827` |
 | 多副本目录服务与跨实例状态交接 | `docs/cross_engine/missing_capabilities.md:1511`、`:1514` |
 | 按连接选择性公开 `key_id` | `docs/Implementation_Status.md:15653`、`docs/cross_engine/missing_capabilities.md:1467` |
-| 对端语音混音器接入生产客户端 | `docs/cross_engine/missing_capabilities.md:208`、`:538` |
+| 对端语音经音频设备播放 | `docs/cross_engine/missing_capabilities.md:208`、`:538` |
 | 视线按视角方向结算 | `docs/design/ecs_snapshot_replication_aoi.md:750` |
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
 | AOI scope 谓词未被生产调用 | `docs/cross_engine/missing_capabilities.md:82` |

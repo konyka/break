@@ -3468,3 +3468,13 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 ## 现状核对（2026-12-22）
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-23）：生产客户端混音对端语音
+
+- **接收**：`core_app --connect` 的 `remote_dispatch` 处理 `0x4007` 语音转发（`remote_voice_envelope`，`engine/apps/core_app/core_app_remote.c`）。信封版本必须为 1（信封编解码对 `0x4007` 已只接受 v1，此检查是防御）且 `core_app_voice_relay_decode` 成功，否则计 `voice_relay_invalid` 并继续；语音是尽力而为，坏转发不计 `protocol_errors`、不结束会话。转发头合法但帧本身畸形时由混音器的来源接收器计 `invalid`。
+- **混音**：第一条合法转发时创建 `BreakVoiceMixer`，参数与服务端接收器相同（48 kHz 单声道 480 样本、抖动延迟 40 ms、容量 64、队列 4），最多 16 个来源、空闲 1000 ms 淘汰。帧按转发头中的来源会话号推入，`now_ms` 取 `SnowNowMonotonicMs()`；来源表满（OVERLOAD）由混音器计 `sources_refused`。每个 `core_app_remote_step` 最多 pop 16 帧；`core_app_remote_run` 写统计行之前以 `now_ms = UINT64_MAX` 最多 pop 128 帧，把抖动缓冲中剩余的帧混完，与服务端连接关闭时的尾部冲刷相同。
+- **trace**：`network_client_stats` 行末尾追加 `voice_relays voice_relay_invalid voice_sources voice_sources_refused voice_accepted voice_invalid voice_mixed_frames voice_mixed_concealed voice_clipped voice_peak`；追加在末尾，已有匹配该行的合同不受影响。
+- **合同**：`test_core_app_network_remote_voice_mix`（`engine/tests/test_core_app_remote_voice.cmake`，测试对端模式 `voice_mix`）。对端发快照后，交替发来源 7 与来源 9 各 20 帧 1 kHz、幅度 3000 的 ADPCM 音调，再发 1 条 magic 错误的转发和 1 条帧被破坏的转发，最后用时钟探测作屏障。要求 `errors=0`、`voice_relays=42`、`voice_relay_invalid=1`、`voice_sources=2`、`voice_sources_refused=0`、`voice_accepted=40`、`voice_invalid=1`、`voice_clipped=0`、`voice_mixed_frames ≥ 20`、`voice_peak ≥ 5000`（单一来源约 3000，超过 5000 说明两路相加）。本机一次运行为 mixed=21、peak=5972。
+- **TDD**：测试先于实现提交（`60d66a57`），在未改动的客户端上因统计行缺 `voice_relays=42` 判红；实现 `c578e208` 后通过。四个变异（全部转发按同一来源推入、不 pop、跳过转发解码检查、不推入混音器）都使该测试判红。
+
+仍缺：混音结果不经音频设备播放（`--connect` 不打开音频系统）；每来源增益；Opus；真实声学验证。
