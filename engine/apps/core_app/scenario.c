@@ -383,6 +383,15 @@ void core_app_level_user_log_clear(CoreAppLevelUserLog *log) {
 
 static bool level_user_accel(const char *token, i32 *out);
 
+/* The optional eighth field: the held buttons, 0 or
+ * CORE_APP_LEVEL_USER_BUTTON_INTERACT. A seven-field line has buttons 0. */
+static bool level_user_buttons(const char *token, u32 *out) {
+    u64 value = 0u;
+    if (!decimal_u64(token, CORE_APP_LEVEL_USER_BUTTON_INTERACT, &value)) return false;
+    *out = (u32)value;
+    return true;
+}
+
 /* One line without its newline, bytes counted rather than strlen'd so an
  * embedded NUL is a hard error. False means malformed input (overlong line,
  * NUL) or a read error; *out_eof is set only when the file ended before any
@@ -446,7 +455,7 @@ static CoreAppScenarioStatus level_user_stream_next_inner(CoreAppLevelUserLogStr
     if (stream->eof) return CORE_APP_SCENARIO_OK;
     for (;;) {
         char buffer[CORE_APP_SCENARIO_MAX_LINE + 2u];
-        char *tokens[7];
+        char *tokens[8];
         char *token;
         u32 token_count = 0u;
         u64 generation = 0u;
@@ -478,20 +487,23 @@ static CoreAppScenarioStatus level_user_stream_next_inner(CoreAppLevelUserLogStr
         token = buffer;
         for (;;) {
             char *space = strchr(token, ' ');
-            if (token_count == 7u) return CORE_APP_SCENARIO_INVALID;
+            if (token_count == 8u) return CORE_APP_SCENARIO_INVALID;
             tokens[token_count++] = token;
             if (!space) break;
             *space = '\0';
             token = space + 1;
         }
         memset(&entry, 0, sizeof(entry));
-        if (token_count != 7u || !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
+        if ((token_count != 7u && token_count != 8u) ||
+            !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
             generation == 0u || !decimal_u64(tokens[1], UINT32_MAX, &tick) || tick == 0u ||
             !decimal_u64(tokens[2], CORE_APP_LEVEL_USERS_MAX - 1u, &slot) ||
             !decimal_u64(tokens[3], UINT64_MAX, &entry.intent.session) ||
             entry.intent.session == 0u || !decimal_u64(tokens[4], 1u, &has_input) ||
             !level_user_accel(tokens[5], &entry.intent.ax) ||
-            !level_user_accel(tokens[6], &entry.intent.ay)) {
+            !level_user_accel(tokens[6], &entry.intent.ay) ||
+            (token_count == 8u &&
+             !level_user_buttons(tokens[7], &entry.intent.buttons))) {
             return CORE_APP_SCENARIO_INVALID;
         }
         if (stream->entry_count > 0u &&
@@ -577,7 +589,7 @@ CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size
         const char *newline = memchr(cursor, '\n', (usize)(end - cursor));
         usize length;
         char buffer[CORE_APP_SCENARIO_MAX_LINE + 1u];
-        char *tokens[7];
+        char *tokens[8];
         char *token;
         u32 token_count = 0u;
         u64 generation = 0u;
@@ -604,20 +616,23 @@ CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size
         token = buffer;
         for (;;) {
             char *space = strchr(token, ' ');
-            if (token_count == 7u) goto invalid;
+            if (token_count == 8u) goto invalid;
             tokens[token_count++] = token;
             if (!space) break;
             *space = '\0';
             token = space + 1;
         }
         memset(&entry, 0, sizeof(entry));
-        if (token_count != 7u || !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
+        if ((token_count != 7u && token_count != 8u) ||
+            !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
             generation == 0u || !decimal_u64(tokens[1], UINT32_MAX, &tick) || tick == 0u ||
             !decimal_u64(tokens[2], CORE_APP_LEVEL_USERS_MAX - 1u, &slot) ||
             !decimal_u64(tokens[3], UINT64_MAX, &entry.intent.session) ||
             entry.intent.session == 0u || !decimal_u64(tokens[4], 1u, &has_input) ||
             !level_user_accel(tokens[5], &entry.intent.ax) ||
-            !level_user_accel(tokens[6], &entry.intent.ay)) {
+            !level_user_accel(tokens[6], &entry.intent.ay) ||
+            (token_count == 8u &&
+             !level_user_buttons(tokens[7], &entry.intent.buttons))) {
             goto invalid;
         }
         if (parsed.entry_count > 0u &&

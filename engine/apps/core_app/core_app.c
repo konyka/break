@@ -189,6 +189,9 @@ typedef struct CoreLevel {
     f32 face_skinned[3];
     Vehicle vehicle;
     bool vehicle_live;
+    /* level-user slot + 1 of a remote driver; 0 when the vehicle is free or
+     * the local user drives it */
+    u32 vehicle_remote_driver;
     bool interact_was_down;
     Skeleton chain;
     IKSystem ik;
@@ -1351,7 +1354,12 @@ static BreakRuntimeError app_tick_vehicle(CoreApp *app, u32 tick,
     level->interact_was_down = intent.interact;
     RigidBody *chassis = physics_body_resolve(level->physics, level->vehicle.chassis);
     if (!chassis) return BREAK_RUNTIME_STALE;
-    if (pressed && !level->vehicle.occupied) {
+    if (pressed && level->vehicle_remote_driver != 0u) {
+        result = app_trace(app,
+            "COREAPPTRACE version=1 event=vehicle_enter tick=%u generation=%" PRIu64
+            " ok=0\n", tick, level->generation);
+        if (result != BREAK_RUNTIME_OK) return result;
+    } else if (pressed && !level->vehicle.occupied) {
         Vec3 user_position;
         result = core_app_simulation_user_position(level->simulation, &user_position);
         if (result != BREAK_RUNTIME_OK) return result;
@@ -1376,11 +1384,69 @@ static BreakRuntimeError app_tick_vehicle(CoreApp *app, u32 tick,
         if (result != BREAK_RUNTIME_OK) return result;
     }
     VehicleInput input = {0.0f, 0.0f, 0.0f};
-    if (level->vehicle.occupied) {
+    if (level->vehicle.occupied && level->vehicle_remote_driver == 0u) {
         input.throttle = intent.forward;
         input.steer = intent.strafe;
+    } else if (level->vehicle_remote_driver != 0u) {
+        const CoreAppLevelUserSlot *driver =
+            &level->level_users.slots[level->vehicle_remote_driver - 1u];
+        input.throttle = (f32)driver->last_ay / 8.0f;
+        input.steer = (f32)driver->last_ax / 8.0f;
     }
     vehicle_step(&level->vehicle, level->physics, &input, CORE_APP_FIXED_DT);
+    return BREAK_RUNTIME_OK;
+}
+
+static bool app_local_drives(const CoreLevel *level) {
+    return level->vehicle.occupied && level->vehicle_remote_driver == 0u;
+}
+
+/* A remote level user's interact press, with the local rules: a free
+ * vehicle within reach takes the slot as its driver; the driver's press
+ * leaves it at the exit point. A slot that left while driving frees it. */
+static BreakRuntimeError app_level_users_vehicle(CoreApp *app, u32 tick,
+                                                 const CoreAppLevelUserEvents *events) {
+    CoreLevel *level = app->level;
+    BreakRuntimeError result;
+    if (level->vehicle_remote_driver != 0u &&
+        !level->level_users.slots[level->vehicle_remote_driver - 1u].live) {
+        level->vehicle.occupied = false;
+        level->vehicle_remote_driver = 0u;
+    }
+    for (u32 n = 0u; n < events->interact_count; ++n) {
+        const u32 slot_index = events->interact_slots[n];
+        CoreAppLevelUserSlot *slot = &level->level_users.slots[slot_index];
+        RigidBody *chassis = physics_body_resolve(level->physics, level->vehicle.chassis);
+        bool ok = false;
+        bool exit = level->vehicle_remote_driver == slot_index + 1u;
+        if (!chassis) return BREAK_RUNTIME_STALE;
+        if (exit) {
+            Vec3 feet;
+            ok = vehicle_exit(&level->vehicle, level->physics, &feet);
+            if (ok) {
+                level->vehicle_remote_driver = 0u;
+                slot->seated = false;
+                slot->character.position = feet;
+                slot->character.velocity = vec3(0.0f, 0.0f, 0.0f);
+                slot->character.grounded = false;
+                slot->character.ground_body = PHYSICS_BODY_HANDLE_INVALID;
+            }
+        } else if (!level->vehicle.occupied) {
+            const f32 dx = slot->character.position.e[0] - chassis->position.e[0];
+            const f32 dz = slot->character.position.e[2] - chassis->position.e[2];
+            ok = dx * dx + dz * dz <= CORE_APP_VEHICLE_REACH * CORE_APP_VEHICLE_REACH &&
+                 vehicle_enter(&level->vehicle);
+            if (ok) {
+                level->vehicle_remote_driver = slot_index + 1u;
+                slot->seated = true;
+            }
+        }
+        result = app_trace(app,
+            "COREAPPTRACE version=1 event=level_user_vehicle_%s tick=%u generation=%" PRIu64
+            " slot=%u ok=%u\n", exit ? "exit" : "enter", tick, level->generation, slot_index,
+            ok ? 1u : 0u);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
     return BREAK_RUNTIME_OK;
 }
 
@@ -1594,7 +1660,7 @@ static BreakRuntimeError app_chaser_occupancy_steer(CoreLevel *level, u32 tick,
     level->occupancy.physics = level->physics;
     level->occupancy.chassis = level->vehicle.chassis;
     return core_app_occupancy_steer(&level->occupancy, tick, user_position, user_velocity,
-                                    level->vehicle.occupied, level->chaser_position,
+                                    app_local_drives(level), level->chaser_position,
                                     path_end, *velocity, velocity);
 }
 
@@ -2737,7 +2803,8 @@ static BreakRuntimeError app_capture_state(const CoreLevel *level, CoreAppRuntim
     if (level->wall_removed) out->flags |= CORE_APP_RUNTIME_FLAG_WALL_REMOVED;
     if (level->target_in_sight) out->flags |= CORE_APP_RUNTIME_FLAG_TARGET_IN_SIGHT;
     if (level->board.seen) out->flags |= CORE_APP_RUNTIME_FLAG_SEEN;
-    if (level->vehicle.occupied) out->flags |= CORE_APP_RUNTIME_FLAG_VEHICLE_OCCUPIED;
+    /* level users are not part of this state, so neither is a remote driver */
+    if (app_local_drives(level)) out->flags |= CORE_APP_RUNTIME_FLAG_VEHICLE_OCCUPIED;
     if (level->interact_was_down) out->flags |= CORE_APP_RUNTIME_FLAG_INTERACT_DOWN;
     const RigidBody *chassis = physics_body_resolve(level->physics, level->vehicle.chassis);
     if (!chassis) return BREAK_RUNTIME_STALE;
@@ -3678,7 +3745,7 @@ static void app_network_publish(CoreApp *app, u32 tick, Vec3 user_position,
         CoreAppCombatBinding binding = {level->actor_runtime, level->physics, level->user,
                                         level->chaser, level->generation,
                                         user_position, level->chaser_position, user_in_air,
-                                        level->vehicle.occupied, level->vehicle.chassis, intent.stance};
+                                        app_local_drives(level), level->vehicle.chassis, intent.stance};
         (void)hooks->combat_bind(hooks->user, &binding);
     }
     CoreAppSnapshotEntity entities[2];
@@ -3929,14 +3996,16 @@ static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
     BreakRuntimeError result = core_app_level_users_apply(&level->level_users, level->physics,
                                                           intents, count, events);
     if (result != BREAK_RUNTIME_OK) return result;
+    result = app_level_users_vehicle(app, tick, events);
+    if (result != BREAK_RUNTIME_OK) return result;
     if (app->level_users_record) {
         bool written = true;
         for (u32 i = 0u; i < events->applied_count; ++i) {
             const CoreAppLevelUserIntent *intent = &events->applied[i];
-            if (fprintf(app->level_users_record, "%" PRIu64 " %u %u %" PRIu64 " %u %d %d\n",
+            if (fprintf(app->level_users_record, "%" PRIu64 " %u %u %" PRIu64 " %u %d %d %u\n",
                         level->generation, tick, intent->slot, intent->session,
                         (intent->flags & CORE_APP_LEVEL_USER_HAS_INPUT) != 0u ? 1u : 0u,
-                        (int)intent->ax, (int)intent->ay) < 0) {
+                        (int)intent->ax, (int)intent->ay, (unsigned)intent->buttons) < 0) {
                 written = false;
             }
         }
@@ -4048,7 +4117,7 @@ static BreakRuntimeError app_sync_view_shake(CoreApp *app) {
     views = core_app_movie_view_system(app->movie);
     memset(&host, 0, sizeof(host));
     host.has_client_actor = true;
-    host.in_vehicle = app->level->vehicle.occupied;
+    host.in_vehicle = app_local_drives(app->level);
     host.active_view = movie_view_system_active_view_id(views);
     return break_flow_runtime_set_view_shake_host(app->level->flow, views, app->level->user,
                                                   &host,
@@ -4110,7 +4179,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     }
     result = app_tick_vehicle(app, tick, frame);
     if (result != BREAK_RUNTIME_OK) return result;
-    if (!level->vehicle.occupied) {
+    if (!app_local_drives(level)) {
         result = core_app_simulation_tick(level->simulation, frame);
         if (result != BREAK_RUNTIME_OK) return result;
     }
@@ -4130,9 +4199,14 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
     {
         RigidBody *chassis = physics_body_resolve(level->physics, level->vehicle.chassis);
         if (!chassis) return BREAK_RUNTIME_STALE;
-        if (level->vehicle.occupied) {
+        if (app_local_drives(level)) {
             result = core_app_simulation_place_user(level->simulation, chassis->position);
             if (result != BREAK_RUNTIME_OK) return result;
+        } else if (level->vehicle_remote_driver != 0u) {
+            CoreAppLevelUserSlot *driver =
+                &level->level_users.slots[level->vehicle_remote_driver - 1u];
+            driver->character.position = chassis->position;
+            driver->character.velocity = vec3(0.0f, 0.0f, 0.0f);
         }
         u32 grounded = 0u;
         for (u32 wheel = 0u; wheel < 4u; ++wheel) {

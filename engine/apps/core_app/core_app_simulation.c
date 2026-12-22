@@ -277,6 +277,12 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
             slot->last_buttons = wanted[i]->buttons;
         }
         events->applied[events->applied_count++] = *wanted[i];
+        if (slot->seated) {
+            events->stepped_ax[events->state_count] = slot->last_ax;
+            events->stepped_ay[events->state_count] = slot->last_ay;
+            events->states[events->state_count++] = level_user_state(slot, i, flags);
+            continue;
+        }
         memset(&move_input, 0, sizeof(move_input));
         move_input.strafe = (f32)slot->last_ax / 8.0f;
         move_input.forward = (f32)slot->last_ay / 8.0f;

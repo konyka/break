@@ -1807,6 +1807,37 @@ TEST(level_users_report_interact_presses_as_edges) {
     sim_fixture_dispose(&fixture);
 }
 
+TEST(level_users_seated_slot_keeps_input_but_does_not_step) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intent;
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    intent = level_intent(2u, 5u, 0, 0);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    const u64 steps = users.slots[2].steps;
+    const Vec3 before = users.slots[2].character.position;
+    users.slots[2].seated = true;
+    intent = level_intent(2u, 5u, 8, -8);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(users.slots[2].steps, steps);
+    ASSERT_EQ(users.slots[2].last_ax, 8);
+    ASSERT_EQ(users.slots[2].last_ay, -8);
+    ASSERT_FLOAT_EQ(users.slots[2].character.position.e[0], before.e[0], 0.0f);
+    ASSERT_FLOAT_EQ(users.slots[2].character.position.e[2], before.e[2], 0.0f);
+    ASSERT_EQ(events.state_count, 1u);
+    ASSERT_EQ(events.states[0].slot, 2u);
+    ASSERT_EQ(events.stepped_ax[0], 8);
+    /* a leave clears the seat with the rest of the slot */
+    intent.session = 6u;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(users.slots[2].seated);
+    sim_fixture_dispose(&fixture);
+}
+
 TEST(level_users_step_in_ascending_slot_order) {
     SimFixture fixture;
     CoreAppLevelUsers users;
@@ -1879,7 +1910,8 @@ TEST(level_user_log_rejects_invalid_files_without_partial_entries) {
         "core-app-level-users 1\n1 0 0 1 1 0 0\n",
         "core-app-level-users 1\n1 1 0 1 2 0 0\n",
         "core-app-level-users 1\n1 1 0 1 1 0\n",
-        "core-app-level-users 1\n1 1 0 1 1 0 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 0 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 0 2\n",
         "core-app-level-users 1\n1  1 0 1 1 0 0\n",
         "core-app-level-users 1\n1 1 0 1 1 0 x\n"
     };
@@ -3269,7 +3301,7 @@ TEST(level_users_record_replays_to_the_same_trace) {
     ASSERT_NOT_NULL(fgets(line, (int)sizeof(line), record));
     ASSERT_STR_EQ(line, "core-app-level-users 1\n");
     ASSERT_NOT_NULL(fgets(line, (int)sizeof(line), record));
-    ASSERT_TRUE(strstr(line, " 1 2 5 1 3 8\n") != NULL);
+    ASSERT_TRUE(strstr(line, " 1 2 5 1 3 8 0\n") != NULL);
     fclose(record);
     memset(&probe, 0, sizeof(probe));
     memset(&run, 0, sizeof(run));
@@ -6945,6 +6977,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_session_change_is_a_leave_then_a_join);
     RUN_TEST(level_users_reject_invalid_intents);
     RUN_TEST(level_users_report_interact_presses_as_edges);
+    RUN_TEST(level_users_seated_slot_keeps_input_but_does_not_step);
     RUN_TEST(level_users_step_in_ascending_slot_order);
     RUN_TEST(level_user_log_parses_header_and_entries);
     RUN_TEST(level_user_log_rejects_invalid_files_without_partial_entries);

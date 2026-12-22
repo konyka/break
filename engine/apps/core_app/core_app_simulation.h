@@ -82,6 +82,9 @@ typedef struct CoreAppLevelUserSlot {
     i32 last_ax;  /* the last consumed input, reused by frames without one */
     i32 last_ay;
     u32 last_buttons; /* held buttons of the last consumed input */
+    /* drives the level vehicle: the input is kept but the character does
+     * not step (core_app places it on the chassis) */
+    bool seated;
 } CoreAppLevelUserSlot;
 
 typedef struct CoreAppLevelUsers CoreAppLevelUsers;
@@ -131,7 +134,8 @@ BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spaw
  * reuses its current input every frame. The buttons follow the same rule;
  * a slot whose interact button goes from released to held is listed in
  * interact_slots. Buttons other than CORE_APP_LEVEL_USER_BUTTON_INTERACT
- * reject the intent.
+ * reject the intent. A seated slot keeps its input and is listed in states,
+ * but its character does not step.
  * intents may be NULL only when count is 0. NULL users, physics or events
  * are INVALID and change nothing. */
 BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,
