@@ -1191,7 +1191,8 @@ TEST(move_input_latches_an_interact_press_between_inputs) {
                            "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
                            "3 key e 1\n4 key e 0\n"
                            "7 key e 1\n20 key e 0\n"
-                           "21 key e 1\n22 key e 0\n23 key e 1\n24 key e 0\n30 quit\n"));
+                           "21 key e 1\n22 key e 0\n23 key e 1\n24 key e 0\n"
+                           "28 key e 1\n29 key e 0\n30 quit\n"));
     CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
     ASSERT_NOT_NULL(input);
     CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
@@ -1228,6 +1229,19 @@ TEST(move_input_latches_an_interact_press_between_inputs) {
             ASSERT_EQ(axes[2], expected[i]);
         }
     }
+    /* a tap just before quit: the scenario is not done until the press and
+     * the released input after it have both been produced */
+    snapshot = snapshot_two_actors(1u, 31u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_FALSE(core_app_remote_input_done(input));
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT);
+    ASSERT_FALSE(core_app_remote_input_done(input));
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], 0);
+    ASSERT_TRUE(core_app_remote_input_done(input));
     core_app_remote_input_destroy(input);
     remove(path);
 }
