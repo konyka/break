@@ -278,6 +278,7 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         }
         events->applied[events->applied_count++] = *wanted[i];
         if (slot->seated) {
+            slot->steps++;
             events->stepped_ax[events->state_count] = slot->last_ax;
             events->stepped_ay[events->state_count] = slot->last_ay;
             events->states[events->state_count++] = level_user_state(slot, i, flags);
