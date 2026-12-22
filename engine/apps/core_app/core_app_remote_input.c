@@ -38,6 +38,7 @@ struct CoreAppRemoteInput {
      * drop a tap between two inputs and merge a long hold into one. */
     u32 interact_presses;
     bool interact_sent;
+    bool latch_interact;
 };
 
 /* The reference stance angle limits in radians (GetStanceAngleLimits): stand
@@ -241,7 +242,9 @@ static BreakRuntimeError apply_event(CoreAppRemoteInput *input,
                                                    &before_frame.state, &after_frame.state,
                                                    &pressed);
         if (result != BREAK_RUNTIME_OK) return result;
-        if (pressed && input->interact_presses < UINT32_MAX) input->interact_presses++;
+        if (pressed && input->latch_interact && input->interact_presses < UINT32_MAX) {
+            input->interact_presses++;
+        }
         result = core_app_actions_fire_pressed(input->actions, event,
                                                &before_frame.state, &after_frame.state,
                                                &pressed);
@@ -485,6 +488,17 @@ BreakRuntimeError core_app_remote_input_set_invert_mouse(CoreAppRemoteInput *inp
                                                          bool invert) {
     if (!input) return BREAK_RUNTIME_INVALID;
     input->invert_mouse = invert;
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_remote_input_set_latch_interact(CoreAppRemoteInput *input,
+                                                           bool latch) {
+    if (!input) return BREAK_RUNTIME_INVALID;
+    input->latch_interact = latch;
+    if (!latch) {
+        input->interact_presses = 0u;
+        input->interact_sent = false;
+    }
     return BREAK_RUNTIME_OK;
 }
 

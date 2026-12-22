@@ -30,15 +30,15 @@ BreakRuntimeError core_app_remote_input_mark_sent(
 void core_app_remote_input_acknowledge(
     CoreAppRemoteInput *input, const BreakCombatEvent *event);
 /* True once quit has been applied, every scenario event consumed, every fire
- * request acknowledged and every interact press sent with its released
- * input after it. */
+ * request acknowledged and, when interact presses are latched, every press
+ * sent with its released input after it. */
 bool core_app_remote_input_done(const CoreAppRemoteInput *input);
 /* The level-user movement input for the scenario state the snapshots have
  * applied so far, in the prediction wire layout: little-endian i32 ax, ay,
  * az, where the server moves with strafe = ax / 8 and forward = ay / 8.
  * The held actions and the first active touch stick give the same
  * forward/strafe intent as core_app_simulation_intent, clamped to [-1, 1]
- * and rounded to the nearest eighth. az is
+ * and rounded to the nearest eighth. With the interact latch on, az is
  * CORE_APP_LEVEL_USER_BUTTON_INTERACT for one input per interact press seen
  * since the previous input, and 0 on the input after it, so the server sees
  * every press as one released-to-held edge. INVALID (and zeroed output) on
@@ -61,5 +61,11 @@ BreakRuntimeError core_app_remote_input_view_pitch(const CoreAppRemoteInput *inp
  * integrates into the view pitch; the yaw is unchanged. INVALID on NULL. */
 BreakRuntimeError core_app_remote_input_set_invert_mouse(CoreAppRemoteInput *input,
                                                          bool invert);
+/* Latch interact presses for core_app_remote_input_move. Only a client that
+ * produces movement inputs (a level user) should enable it: nothing else
+ * drains the latch, and a pending press keeps the scenario from being done.
+ * Off by default. INVALID on NULL. */
+BreakRuntimeError core_app_remote_input_set_latch_interact(CoreAppRemoteInput *input,
+                                                           bool latch);
 void core_app_remote_input_stats(
     const CoreAppRemoteInput *input, CoreAppRemoteInputStats *out);

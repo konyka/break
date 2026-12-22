@@ -2912,7 +2912,10 @@ BreakRuntimeError core_app_remote_open(const CoreAppRemoteConfig *config,
             return result;
         }
         if (core_app_remote_input_set_invert_mouse(client->input,
-                                                   client->config.invert_mouse) != BREAK_RUNTIME_OK) {
+                                                   client->config.invert_mouse) != BREAK_RUNTIME_OK ||
+            core_app_remote_input_set_latch_interact(client->input,
+                                                     client->config.level_users) !=
+                BREAK_RUNTIME_OK) {
             core_app_remote_destroy(client);
             return BREAK_RUNTIME_FAILED;
         }
