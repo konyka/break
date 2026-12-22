@@ -6790,6 +6790,17 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_combat.cmake)
         set_tests_properties(test_core_app_network_remote_combat PROPERTIES
             LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_voice_mix
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_voice_mix
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_voice.cmake)
+        set_tests_properties(test_core_app_network_remote_voice_mix PROPERTIES
+            LABELS "network;snowflake;core_app;voice" TIMEOUT 180)
         add_test(NAME test_core_app_network_remote_combat_aspect
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>

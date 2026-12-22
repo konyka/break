@@ -9,6 +9,7 @@
 #include <network/break_net_adapter.h>
 #include <network/break_net_envelope.h>
 #include <network/break_online_aspect.h>
+#include <network/break_online_voice.h>
 #include <network/break_projectile_replica.h>
 #include <network/break_replication_fragment.h>
 #include <network/break_replication_wire.h>
@@ -19,6 +20,7 @@
 #include <snow/openssl.h>
 #include <snow/socket.h>
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -642,6 +644,59 @@ static bool peer_reset_after_ready(RemoteTestPeer *peer, const char *port_path) 
            SnowSocketClose(peer->socket) == SNOW_OK;
 }
 
+/* One relayed 1 kHz tone frame of amplitude 3000. Every frame carries the
+ * same samples, so two sources mixed in the same pop add in phase. */
+static bool peer_send_voice_relay(RemoteTestPeer *peer, u64 source, u32 sequence,
+                                  bool bad_magic, bool bad_frame) {
+    BreakVoiceFrame frame;
+    u8 voice[BREAK_VOICE_MAX_DATAGRAM_SIZE];
+    u32 voice_size = 0u;
+    u8 wire[CORE_APP_VOICE_RELAY_MAX_BYTES];
+    usize wire_size = 0u;
+    memset(&frame, 0, sizeof(frame));
+    frame.sequence = sequence;
+    frame.sample_rate = 48000u;
+    frame.channels = 1u;
+    frame.sample_count = BREAK_VOICE_MAX_SAMPLES;
+    for (u32 i = 0u; i < frame.sample_count; ++i) {
+        frame.samples[i] = (i16)lrint(3000.0 * sin(2.0 * 3.14159265358979323846 * 1000.0 *
+                                                   (double)i / 48000.0));
+    }
+    if (break_voice_encode_adpcm(&frame, voice, sizeof(voice), &voice_size) !=
+        BREAK_RUNTIME_OK) {
+        return false;
+    }
+    if (bad_frame) voice[0] ^= 0xffu;
+    if (core_app_voice_relay_encode(source, voice, voice_size, wire, sizeof(wire),
+                                    &wire_size) != CORE_APP_SNAPSHOT_OK) {
+        return false;
+    }
+    if (bad_magic) wire[0] ^= 0xffu;
+    return peer_send(peer, CORE_APP_VOICE_RELAY_MESSAGE_ID, 1u, wire, wire_size);
+}
+
+/* The client answers a clock probe only after it has handled every message
+ * sent before it on the ordered stream. */
+static bool peer_clock_barrier(RemoteTestPeer *peer) {
+    CoreAppClockProbe request;
+    CoreAppClockProbe reply;
+    BreakNetEnvelope envelope;
+    u8 payload[CORE_APP_CLOCK_PROBE_BYTES];
+    usize payload_size = 0u;
+    memset(&request, 0, sizeof(request));
+    request.kind = CORE_APP_CLOCK_PROBE_REQUEST;
+    request.t0 = SnowNowMonotonicUs();
+    return core_app_clock_probe_encode(&request, payload, sizeof(payload), &payload_size) ==
+               CORE_APP_SNAPSHOT_OK &&
+           peer_send(peer, CORE_APP_CLOCK_PROBE_MESSAGE_ID, 1u, payload, payload_size) &&
+           peer_next(peer, &envelope) &&
+           envelope.message_id == CORE_APP_CLOCK_PROBE_MESSAGE_ID &&
+           envelope.protocol_version == 1u &&
+           core_app_clock_probe_decode((const u8 *)envelope.payload, envelope.payload_size,
+                                       &reply) == CORE_APP_SNAPSHOT_OK &&
+           reply.kind == CORE_APP_CLOCK_PROBE_REPLY && reply.t0 == request.t0;
+}
+
 static int peer_run(const char *port_path, const char *cert_file,
                     const char *key_file, const char *mode) {
     RemoteTestPeer peer;
@@ -677,6 +732,7 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool combat_truncated = strcmp(mode, "combat_truncated") == 0;
     bool combat_trailing_zero = strcmp(mode, "combat_trailing_zero") == 0;
     bool combat_illegal_field = strcmp(mode, "combat_illegal_field") == 0;
+    bool voice_mix = strcmp(mode, "voice_mix") == 0;
     bool combat_invalid = combat_wrong_outer_version || combat_truncated ||
                           combat_trailing_zero || combat_illegal_field;
     if (!coalesce && !partial && !welcome_rejected && !welcome_invalid && !trace_failure &&
@@ -684,7 +740,7 @@ static int peer_run(const char *port_path, const char *cert_file,
         !fire_timeout && !fire_eof && !fire_rejected && !projectile &&
         !projectile_before_snapshot && !combat && !combat_before_snapshot &&
         !combat_conflicting_replay && !combat_trace_failure && !aspect_mode &&
-        !combat_invalid) return 2;
+        !combat_invalid && !voice_mix) return 2;
     if (!peer_accept(&peer, port_path, cert_file, key_file)) {
         peer_free(&peer);
         return 1;
@@ -779,6 +835,20 @@ static int peer_run(const char *port_path, const char *cert_file,
         ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_DIRTY,
                                            6u, 6u, 93, 0u, false, false, false);
         ok = ok && peer_aspect_clock_barrier(&peer);
+    } else if (voice_mix) {
+        ok = peer_send_snapshot(&peer, 1u, 1u) && peer_send_full(&peer, 1u, 1u);
+        BreakNetEnvelope ack;
+        if (ok) {
+            ok = peer_next(&peer, &ack) &&
+                 ack.message_id == BREAK_NET_MESSAGE_ID_WORLD_CONTROL;
+        }
+        for (u32 i = 0u; ok && i < 20u; ++i) {
+            ok = peer_send_voice_relay(&peer, 7u, i, false, false) &&
+                 peer_send_voice_relay(&peer, 9u, i, false, false);
+        }
+        ok = ok && peer_send_voice_relay(&peer, 7u, 20u, true, false);
+        ok = ok && peer_send_voice_relay(&peer, 9u, 20u, false, true);
+        ok = ok && peer_clock_barrier(&peer);
     } else if (combat_invalid) {
         ok = peer_send_snapshot(&peer, 1u, 1u) && peer_send_combat_invalid(&peer, mode);
     } else if (combat_before_snapshot) {
@@ -927,7 +997,7 @@ int main(int argc, char **argv) {
                 "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure|"
                 "combat_aspect|combat_aspect_before_snapshot|combat_aspect_schema_mismatch|"
                 "combat_aspect_trace_failure|combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
-                "combat_illegal_field\n");
+                "combat_illegal_field|voice_mix\n");
         return 2;
     }
     return peer_run(argv[1], argv[2], argv[3], argv[4]);

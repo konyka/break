@@ -19,7 +19,8 @@ Handle `0x4007` in the client and feed a `BreakVoiceMixer` keyed by the relay's 
 
 1. `remote_dispatch` gains a branch for `CORE_APP_VOICE_RELAY_MESSAGE_ID`. The envelope must carry
    protocol version 1 and decode with `core_app_voice_relay_decode`; otherwise the client counts
-   `voice_relay_invalid` and continues. Voice is best effort: a bad relay does not end the session,
+   `voice_relay_invalid` and continues. (The envelope codec already rejects any other version for
+   `0x4007`, so the version check is defensive.) Voice is best effort: a bad relay does not end the session,
    which differs from the combat and World handlers on purpose.
 2. On the first valid relay the client creates the mixer: 48 kHz mono, 480 samples, jitter delay
    40 ms, jitter capacity 64, queue 4 (the server's receiver settings), 16 sources, idle timeout
@@ -53,9 +54,9 @@ Playback through a device stays open and replaces the old ledger row with a narr
 A new peer mode `voice_mix` in `engine/tests/test_core_app_remote_peer.c`: after the snapshot it
 sends 20 ADPCM frames from source 7 and 20 from source 9, each a 1 kHz tone of amplitude 3000 (every
 frame identical, so any pairing is in phase), one relay with a bad magic, one relay with a valid
-header and a malformed frame, and one relay with protocol version 2; then it waits for the close.
+header and a malformed frame, then a clock-probe barrier.
 `engine/tests/test_core_app_remote_voice.cmake` runs it against `core_app --connect` and requires on
-the stats line `errors=0`, `voice_relays=41`, `voice_relay_invalid=2`, `voice_sources=2`,
+the stats line `errors=0`, `voice_relays=42`, `voice_relay_invalid=1`, `voice_sources=2`,
 `voice_sources_refused=0`, `voice_accepted=40`, `voice_invalid=1`, `voice_mixed_frames>=20`,
 `voice_peak>=5000` (one source alone stays near 3000, so 5000 proves summation) and `voice_clipped=0`.
 Registered as `test_core_app_network_remote_voice_mix` under the same condition as the other
@@ -63,7 +64,7 @@ Registered as `test_core_app_network_remote_voice_mix` under the same condition 
 absent and the test fails.
 
 Mutations that must turn the test red: not pushing to the mixer, keying every relay by one source,
-skipping the final flush, counting a bad relay as accepted.
+skipping the final flush, skipping the relay decode check.
 
 ## Documentation
 
