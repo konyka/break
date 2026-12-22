@@ -17659,7 +17659,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **缺口**：服务端 `--voice-relay` 以 `0x4007` 把对端语音转发给其它连接，`break_online` 有混音器 `BreakVoiceMixer`，但生产客户端 `core_app --connect` 的 `remote_dispatch` 没有 `0x4007` 分支，转发语音被丢弃；台账开放行"对端语音混音器接入生产客户端"。
 - **交付**：`c578e208` 让客户端按转发头的来源会话号把帧推入混音器，每步最多 pop 16 帧，结束前冲刷；坏转发计 `voice_relay_invalid`，不影响会话。`network_client_stats` 行末尾追加 10 个语音字段。详见 `docs/design/core_app_integration.md`「生产客户端混音对端语音」。设计 `docs/superpowers/specs/2026-12-23-remote-client-voice-mix-design.md`，计划 `docs/superpowers/plans/2026-12-23-remote-client-voice-mix.md`。
-- **TDD**：`60d66a57` 先提交合同 `test_core_app_network_remote_voice_mix`，在旧客户端上判红（`voice_mix: missing voice_relays=42`）；实现后通过（mixed=21、peak=5972、relays=42、invalid=1、sources=2、accepted=40）。4 个变异全部判红。
+- **TDD**：`60d66a57` 先提交合同 `test_core_app_network_remote_voice_mix`，在旧客户端上判红（`voice_mix: missing voice_relays=42`）；实现后通过（mixed=21、peak=5972、relays=42、invalid=1、sources=2、accepted=40）。
 - **台账**：交付表新增一行（55 行）；开放行改为"对端语音经音频设备播放"；`missing_capabilities.md:208` 同位更正。`test_status_ledger.py` 55/15/30、0 findings，`verify_status_ledger.py` 55 行 0 findings。
 - **既有偶发失败**：并行运行 `test_core_app_network_remote_*` 时 `test_core_app_network_remote_projectile_production_reload` 曾失败一次（`fire_only_non_eof_is_never_expected_shutdown`）；该组在不含本切片的树上并行 30 次失败 3 次，其客户端不经过本切片改动的代码。本切片不归因、不修复。
+- **复审**：独立复审（`agent-947`）Ready to merge: Yes，无 Critical/Important，5 项 Minor 全部处理：pop 改为每 10 ms 帧周期一次（混音器头文件的要求；原先循环 pop 会让两路错开一帧），每步最多补 16 个周期；`voice_relay_invalid` 注释改正（帧畸形计入 `voice_invalid`）；`voice_peak` 匹配不再依赖它是行末字段；补上只去掉冲刷的变异；冲刷在每次 `run` 结束都执行一事记为已知限制。改后 5 个变异（同一来源、pop 不出帧、只去掉冲刷、跳过解码检查、不推入）全部判红，连续 5 次运行均为 mixed=21、peak=5972。
 - **门禁与远端**：在推送前追加，不预写。

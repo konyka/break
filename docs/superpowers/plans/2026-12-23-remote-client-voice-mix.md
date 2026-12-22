@@ -15,6 +15,8 @@ Design: `docs/superpowers/specs/2026-12-23-remote-client-voice-mix-design.md`.
 - Naming contract: `engine/tests/test_repo_naming_contract.cmake` stage 4 must stay green; use the neutral role words of `core_app` (user, peer, source) in code, tests and docs.
 - Mixer settings: 48000 Hz, 1 channel, 480 samples, jitter delay 40 ms, jitter capacity 64, queue 4, 16 sources, idle timeout 1000 ms.
 - Per-step pop cap 16; final flush cap 128 with `now_ms = UINT64_MAX`.
+
+> After review (`agent-947`) the per-step loop became a 10 ms frame clock (`remote_voice_tick`, at most 16 periods per step) and the flush `remote_voice_flush`; the code blocks in Task 2 show the first version.
 - A bad relay is counted in `voice_relay_invalid`, never in `protocol_errors`, and does not fail the client.
 - Stats line: the ten new fields are appended after `view_pitch=%d`, in this order: `voice_relays voice_relay_invalid voice_sources voice_sources_refused voice_accepted voice_invalid voice_mixed_frames voice_mixed_concealed voice_clipped voice_peak`.
 

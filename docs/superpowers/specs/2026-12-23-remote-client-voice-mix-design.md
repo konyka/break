@@ -26,7 +26,9 @@ Handle `0x4007` in the client and feed a `BreakVoiceMixer` keyed by the relay's 
    40 ms, jitter capacity 64, queue 4 (the server's receiver settings), 16 sources, idle timeout
    1000 ms. The frame goes to `break_voice_mixer_push(mixer, source, frame, size, now_ms)` with
    `now_ms = SnowNowMonotonicMs()`. A refused source (`OVERLOAD`) is counted by the mixer.
-3. Each `core_app_remote_step` pops at most 16 mixed frames (the server's per-tick cap). A played
+3. The mixer takes one due frame from every source per pop, so the client pops once per 10 ms frame
+   period on its own frame clock; a step that falls behind catches up by at most 16 periods (the
+   server's per-tick cap). A played
    frame raises `voice_mixed_frames` and updates `voice_peak` (largest absolute sample); an
    all-concealed frame raises `voice_mixed_concealed`.
 4. Before the final stats line, `core_app_remote_run` flushes up to 128 pops with
