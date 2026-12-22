@@ -1762,6 +1762,51 @@ TEST(level_users_reject_invalid_intents) {
     sim_fixture_dispose(&fixture);
 }
 
+TEST(level_users_report_interact_presses_as_edges) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intent;
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    intent = level_intent(1u, 9u, 0, 0);
+    intent.buttons = CORE_APP_LEVEL_USER_BUTTON_INTERACT;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.interact_count, 1u);
+    ASSERT_EQ(events.interact_slots[0], 1u);
+    /* held: no second press; an intent without new input keeps the buttons */
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.interact_count, 0u);
+    intent.flags = CORE_APP_LEVEL_USER_PRESENT;
+    intent.buttons = 0u;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.interact_count, 0u);
+    /* released, then pressed again */
+    intent = level_intent(1u, 9u, 0, 0);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.interact_count, 0u);
+    intent.buttons = CORE_APP_LEVEL_USER_BUTTON_INTERACT;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.interact_count, 1u);
+    /* a new session in the slot starts released, so a held button presses */
+    intent.session = 10u;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.leave_count, 1u);
+    ASSERT_EQ(events.join_count, 1u);
+    ASSERT_EQ(events.interact_count, 1u);
+    /* unknown button bits are rejected like an out-of-range axis */
+    intent.buttons = 2u;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.rejected, 1u);
+    sim_fixture_dispose(&fixture);
+}
+
 TEST(level_users_step_in_ascending_slot_order) {
     SimFixture fixture;
     CoreAppLevelUsers users;
@@ -6899,6 +6944,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_leave_clears_the_slot);
     RUN_TEST(level_users_session_change_is_a_leave_then_a_join);
     RUN_TEST(level_users_reject_invalid_intents);
+    RUN_TEST(level_users_report_interact_presses_as_edges);
     RUN_TEST(level_users_step_in_ascending_slot_order);
     RUN_TEST(level_user_log_parses_header_and_entries);
     RUN_TEST(level_user_log_rejects_invalid_files_without_partial_entries);
