@@ -1152,6 +1152,33 @@ TEST(move_input_quantises_the_held_movement_intent) {
     remove(path);
 }
 
+/* The third axis carries the held buttons: 1 while interact is held. */
+TEST(move_input_sends_the_held_interact_button) {
+    char path[512];
+    u8 bytes[CORE_APP_PREDICTION_INPUT_BYTES];
+    i32 axes[3];
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_move_interact.scenario"), path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "2 key e 1\n4 key e 0\n9 quit\n"));
+    CoreAppRemoteInput *input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT);
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_move(input, bytes), BREAK_RUNTIME_OK);
+    decode_move(bytes, axes);
+    ASSERT_EQ(axes[2], 0);
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
 /* With a view yaw the movement goes out in world axes, as the reference
  * client multiplies its local movement by its base rotation before sending
  * (its input GetState): forward at yaw y is (sin y, cos y) in
@@ -1265,6 +1292,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(fire_pressed_maps_exact_key_mouse_pad_and_ignores_other_kinds);
     RUN_TEST(production_fixture_and_explicit_binding_complete_one_fire);
     RUN_TEST(move_input_quantises_the_held_movement_intent);
+    RUN_TEST(move_input_sends_the_held_interact_button);
     RUN_TEST(move_input_turns_with_the_view_yaw);
     RUN_TEST(move_input_clamps_a_touch_stick_before_turning_it);
     RUN_TEST(move_input_rounds_a_pad_axis_to_eighths);

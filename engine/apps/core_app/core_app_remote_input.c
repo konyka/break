@@ -545,5 +545,10 @@ BreakRuntimeError core_app_remote_input_move(
     }
     put_i32(out, move_eighths(strafe));
     put_i32(out + 4u, move_eighths(forward));
+    /* The third axis carries the held buttons; the server's level user
+     * reads its interact press from it (core_app_level_users_apply). */
+    put_i32(out + 8u, values[CORE_APP_ACTION_INTERACT].down
+                          ? (i32)CORE_APP_LEVEL_USER_BUTTON_INTERACT
+                          : 0);
     return BREAK_RUNTIME_OK;
 }
