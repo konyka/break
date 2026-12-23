@@ -508,8 +508,8 @@ struct CoreAppNetTransport {
     bool level_users;
     bool prediction_anonymous;
     bool world_client_view;
-    /* Client view merge: the authoritative World's persistent ids (one per
-     * prediction slot), each inbound World's ids, and the grants. */
+    /* Persistent prediction-slot ids shared by entity scope and the optional
+     * client view merge; inbound World ids and grants belong to client view. */
     BreakNetEntityMap *client_view_ids;
     BreakNetEntityMap *client_view_inbound_ids[CORE_APP_NET_MAX_CONNECTIONS];
     BreakNetEntityId client_view_slot_ids[CORE_APP_NET_MAX_CONNECTIONS];

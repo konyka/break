@@ -4770,7 +4770,7 @@ TEST(prediction_ids_exist_without_client_view) {
 
 static void prediction_scope_unbound_slot_culls(bool reliable) {
     AspectTransportFixture fixture;
-    CoreAppNetWorldTestView view;
+    CoreAppNetWorldTestView view = {0};
     const BreakConnectionKey keys[3] = {0x7e01u, 0x7e02u, 0x7e03u};
     const i32 positions[3] = {0, 5, 100};
     int slots[3] = {-1, -1, -1};
