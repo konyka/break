@@ -36,6 +36,7 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-server-voice-playback-design.md`
 - `engine/tests/test_core_app_remote_voice.cmake` and existing playback contracts: native fields remain zero for old peers.
 - `engine/CMakeLists.txt`: register three network tests and a unit self-test only if a new one is needed.
 - `.github/workflows/ci.yml`: add all three to the Snowflake selection, 65 → 68.
+- `engine/tests/test_ci_execution_semantics.cmake`: require all three in the executed selection and update registration/execution counts to 68.
 - Documentation/status files listed in Task 3.
 
 ### Task 1: Native server receiver and statistics-only behavior

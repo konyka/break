@@ -1522,7 +1522,7 @@ jobs:
           ctest --test-dir build-snowflake --output-on-failure --no-tests=error \
             -R "$tests" \
             | tee snowflake-replication.log
-          grep -Fqx '100% tests passed, 0 tests failed out of 65' snowflake-replication.log
+          grep -Fqx '100% tests passed, 0 tests failed out of 68' snowflake-replication.log
 
       - name: Test remote identity directory real processes
         if: steps.snow_access.outputs.available == 'true'
