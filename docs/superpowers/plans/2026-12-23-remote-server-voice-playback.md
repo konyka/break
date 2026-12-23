@@ -367,7 +367,7 @@ Expected: 7/7 PASS, 62 Git rows and zero findings. Record exact RED/GREEN, mutat
 
 Require a clean isolated worktree; rerun the default/fuzz builds, full CTest and seven contracts on the exact documentation HEAD. Fast-forward `master` to that SHA, repeat the same fresh build/full CTest/contracts in the main worktree, then remove only this slice's worktree/branch. Do not force-push or make a merge commit. Resolve any product failure before claiming completion; infrastructure-only cancellations remain separately reported.
 
-- [ ] **Step 6: Push and inspect actual remote jobs**
+- [x] **Step 6: Push and inspect actual remote jobs**
 
 ```bash
 git fetch origin
