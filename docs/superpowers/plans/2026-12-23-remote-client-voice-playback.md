@@ -298,7 +298,7 @@ git commit -m "core_app: play relayed voice through audio streams"
 - Consumes: Task 2 lazy stream and error propagation.
 - Produces: production `--connect --voice-relay --audio=null|device [--audio-device NAME]`, with AudioSystem owned by `run_remote_client`.
 
-- [ ] **Step 1: Add production null/options tests and observe CLI RED**
+- [x] **Step 1: Add production null/options tests and observe CLI RED**
 
 Add optional forwarding to `test_core_app_remote_launch.cmake`:
 
@@ -344,6 +344,7 @@ execute_process(COMMAND "${CORE_APP}" ${common_args}
 
 - `--voice-relay --audio=record`: require exit 2 and the exact error `--voice-relay requires --audio=null|device for remote playback`.
 - `--voice-relay --audio=device --audio-device=break-no-such-output`: require exit 2 and an error containing `remote voice playback device`, proving failure occurs before connection rather than silently becoming statistics-only.
+- `--voice-relay --audio=device "--audio-device=NULL Playback Device"`: require exit 2 and `remote voice playback device unavailable`, explicitly proving a successfully created miniaudio Null backend is not accepted as a real output device.
 
 Register both tests and run:
 
@@ -355,7 +356,7 @@ ctest --test-dir build-voice-playback --output-on-failure --no-tests=error \
 
 Expected: null fails with `--connect conflicts with server-only options`; record is also rejected, but only by the old server-only conflict, not by the required new validation. Unknown device must not be accepted as a successful playback run.
 
-- [ ] **Step 2: Own AudioSystem in run_remote_client**
+- [x] **Step 2: Own AudioSystem in run_remote_client**
 
 Extend `run_remote_client` parameters with `CoreAppAudioMode audio_mode`, `const char *audio_device_name`, and `bool voice_playback`.
 
@@ -399,7 +400,7 @@ if (net_config.voice_relay && config.audio_mode == CORE_APP_AUDIO_RECORD) {
 
 Server-only behavior must remain unchanged.
 
-- [ ] **Step 3: Run production GREEN and CI selection**
+- [x] **Step 3: Run production GREEN and CI selection**
 
 Run:
 
@@ -413,7 +414,7 @@ Expected: all pass. Null playback counters match the ordinary+concealment output
 
 Add `test_core_app_network_remote_voice_playback` and `test_core_app_network_remote_voice_playback_null` to the existing Snowflake test regex in `.github/workflows/ci.yml`, and change only its exact registration assertion from `Total Tests: 63` to `Total Tests: 65`. Do not count queued/cancelled/token-skipped jobs as executed.
 
-- [ ] **Step 4: Run CLI mutations and commit**
+- [x] **Step 4: Run CLI mutations and commit**
 
 Mutate and restore:
 
@@ -432,6 +433,8 @@ git add engine/apps/core_app/main.c \
   engine/CMakeLists.txt .github/workflows/ci.yml
 git commit -m "core_app: enable remote voice playback"
 ```
+
+实施记录：旧 CLI 的 server-only 冲突使 options 与 null 均 RED；null 初版夹具把冲突放大为 120 秒 peer 等待，改为 10 秒并检查结果数后明确看到同一冲突。生产 AudioSystem 所有权和 CLI 接线后，unit/FAKE/null/options/legacy/auth/world **7/7 PASS**。options 另以 `NULL Playback Device` 显式证明 Null 后端不能冒充真实设备。恢复 server-only 冲突、允许 record、接受 Null 后端三项变异均 RED 并恢复；提前销毁 AudioSystem 的变异在 ASan 下精确报告 `heap-use-after-free`，恢复后普通 focused 再次 **7/7 PASS（7.82 秒）**。Snowflake 选择已加入 fake/null 两项，注册与执行摘要均 **63→65**，CI 语义合同先 RED 后 GREEN。
 
 ### Task 4: Documentation, sanitizer, full gate and delivery
 

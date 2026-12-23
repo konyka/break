@@ -327,26 +327,58 @@ static bool parse_remote_key_id(const char *text, u8 out[8]) {
 
 static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
                                            const char *psk_env, u32 target_packets,
-                                           const char *trace_path, int *out_exit_code) {
+                                           const char *trace_path,
+                                           CoreAppAudioMode audio_mode,
+                                           const char *audio_device_name,
+                                           bool voice_playback, int *out_exit_code) {
     CoreAppRemoteClient *client = NULL;
+    AudioSystem *playback = NULL;
     FILE *trace = NULL;
-    BreakRuntimeError result;
+    BreakRuntimeError result = BREAK_RUNTIME_OK;
     *out_exit_code = 2;
     if (!core_app_net_take_secret_env(psk_env, config->psk, sizeof(config->psk))) {
         fprintf(stderr, "core_app: could not read --psk-env\n");
         return BREAK_RUNTIME_INVALID;
     }
-    result = core_app_remote_open(config, &client);
-    if (result != BREAK_RUNTIME_OK) return result;
-    trace = fopen(trace_path, "wb");
-    if (!trace) {
-        fprintf(stderr, "core_app: could not open remote trace %s\n", trace_path);
-        core_app_remote_destroy(client);
-        return BREAK_RUNTIME_FAILED;
+    if (voice_playback) {
+        if (audio_mode == CORE_APP_AUDIO_NULL) {
+            playback = audio_system_create_ex(AUDIO_BACKEND_NULL);
+        } else if (audio_mode == CORE_APP_AUDIO_DEVICE) {
+            const AudioResult created = audio_system_create_named(
+                AUDIO_BACKEND_DEFAULT, audio_device_name, &playback);
+            if (created != AUDIO_OK) {
+                fprintf(stderr, "core_app: remote voice playback device rejected\n");
+                return BREAK_RUNTIME_REJECTED;
+            }
+            if (strcmp(audio_system_backend_name(playback), "Null") == 0) {
+                audio_system_destroy(playback);
+                fprintf(stderr, "core_app: remote voice playback device unavailable\n");
+                return BREAK_RUNTIME_UNAVAILABLE;
+            }
+        } else {
+            return BREAK_RUNTIME_INVALID;
+        }
+        if (!playback) {
+            fprintf(stderr, "core_app: remote voice playback device unavailable\n");
+            return BREAK_RUNTIME_UNAVAILABLE;
+        }
+        config->voice_playback = playback;
     }
-    result = core_app_remote_run(client, target_packets, trace);
-    if (fclose(trace) != 0 && result == BREAK_RUNTIME_OK) result = BREAK_RUNTIME_FAILED;
+    result = core_app_remote_open(config, &client);
+    if (result == BREAK_RUNTIME_OK) {
+        trace = fopen(trace_path, "wb");
+        if (!trace) {
+            fprintf(stderr, "core_app: could not open remote trace %s\n", trace_path);
+            result = BREAK_RUNTIME_FAILED;
+        }
+    }
+    if (trace) {
+        result = core_app_remote_run(client, target_packets, trace);
+        if (fclose(trace) != 0 && result == BREAK_RUNTIME_OK) result = BREAK_RUNTIME_FAILED;
+        trace = NULL;
+    }
     core_app_remote_destroy(client);
+    if (playback) audio_system_destroy(playback);
     *out_exit_code = result == BREAK_RUNTIME_OK ? 0 : 2;
     return result;
 }
@@ -989,10 +1021,13 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         remote_config.host = remote_host;
         remote_config.level_users = net_config.level_users;
         remote_config.world_client_view = net_config.world_client_view;
+        if (net_config.voice_relay && config.audio_mode == CORE_APP_AUDIO_RECORD) {
+            return cli_error("--voice-relay requires --audio=null|device for remote playback");
+        }
         if (net_poll_option_seen || net_config.poll_ms != 0u ||
             net_config.bind || net_config.tls_cert || net_config.tls_key ||
             net_config.keyring_file || net_config.enroll_codes_file ||
-            net_config.port_file || net_config.voice_relay ||
+            net_config.port_file ||
             net_config.aspect_replication || net_config.combat ||
             net_config.world_reliable_publish || net_config.prediction ||
             net_config.prediction_anonymous ||
@@ -1127,7 +1162,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         remote_config.scenario_path = config.scenario_path;
         remote_config.input_bindings_path = config.input_bindings_path;
         result = run_remote_client(&remote_config, net_config.psk_env,
-                                   config.max_frames, config.trace_path, &exit_code);
+                                   config.max_frames, config.trace_path, config.audio_mode,
+                                   config.audio_device_name, net_config.voice_relay, &exit_code);
 #else
         result = BREAK_RUNTIME_UNAVAILABLE;
         exit_code = 2;

@@ -33,6 +33,15 @@ endif()
 if(CLIENT_WORLD_CLIENT_VIEW)
     list(APPEND client_input_args --world-client-view)
 endif()
+if(CLIENT_VOICE_RELAY)
+    list(APPEND client_input_args --voice-relay)
+endif()
+if(DEFINED CLIENT_AUDIO AND NOT "${CLIENT_AUDIO}" STREQUAL "")
+    list(APPEND client_input_args --audio "${CLIENT_AUDIO}")
+endif()
+if(DEFINED CLIENT_AUDIO_DEVICE AND NOT "${CLIENT_AUDIO_DEVICE}" STREQUAL "")
+    list(APPEND client_input_args --audio-device "${CLIENT_AUDIO_DEVICE}")
+endif()
 execute_process(
     COMMAND ${CORE_APP_RUNNER} "${CORE_APP}"
         --network --connect "127.0.0.1:${port}"
