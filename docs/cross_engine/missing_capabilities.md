@@ -1938,3 +1938,10 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 `b96c8aa7` 与 `de78776e` 让远端关卡用户按槽号/session 拥有 World Entity、`Position` 和 kernel Actor，并复用现有 Area tick/despawn 的 enter/leave 与滞后语义。trigger/sight 均输出 `event=level_user_area`；session swap 和关卡重载有真实 replay 覆盖。远端 enter 不执行本地用户的 Flow post、区域音效或 haptic，网络 schema 与 Snowflake 未改。
 
 因此，上文 2026-11-30 的“远端用户与关卡玩法对象（区域、物品、载具、chaser）的交互”中，**区域的 kernel Actor 接入与事件观察**已交付；通用远端 trigger Flow 映射、物品、chaser 目标选择、用户间碰撞、渲染与存档仍未交付。直接测试、完整普通 CTest、ASan+UBSan 和固定 Snowflake 三条真实回路的实测边界见 `docs/design/core_app_integration.md` 同日补充。旧条目保留原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准。本提交自身的远端工作流结果不在此预写。
+
+
+## 补充（2026-12-23）：只关闭远端 Area/Flow 背包归属
+
+`55d49a12` 复用现有 trigger Area → Flow 1001 → DELAY → AddItem，让物品 1 进入对应远端 Actor 的权威 kernel 背包。targeted post 不改变普通固定节点目标；离开或 session swap 按旧 Entity generation 取消未执行事件，避免重试和跨代继承。确定性 replay 覆盖两个独立入库、一个到期前换 session 和 NO_TRIGGERS；真实 Snowflake 生产客户端也取得一条服务端远端物品记录，本地物品为 0。
+
+因此，旧缺口中的**内置关卡 Area/Flow 背包归属**已关闭；远端 trigger 的通用 Flow 目标映射、完整物品实体拾取/附件/respawn、拾取音效与 RMI、客户端背包复制/渲染/存档、chaser 目标选择、用户间碰撞仍未交付。八项 focused 和四项 CI/命名/配置/编码合同通过；sanitizer、完整 CTest 与远端工作流不预写。当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准，旧条目保留原文。

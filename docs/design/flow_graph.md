@@ -149,3 +149,12 @@ Update 与输入、Camera 宿主和 regular 状态共用 tick 快照。预算超
 每 tick 先把活动系统相机同步给 runtime，再执行 flow，随后应用宿主结果。只有实际 SetViewCamera（`apply_count > 0`）才锁存 `camera_flow_active` 并启用持久覆盖；未激活或非本地节点不会冻结 follow camera。覆盖在链接实体每次更新视图后重新应用，图不再含 Camera 时清除。`event=camera_flow` 输出位置、方向、YPR 和 active，便于核对真实轨迹。
 
 测试 runtime 129/129：有/无 `--movie` 的 YPR 三端口激活、roll 激活保持当前位置、非本地继续跟随且 active=0。初版每 tick 无条件覆盖导致跟随冻结，由真实 GPU 对照发现后补回归修复。Vulkan/OpenGL 的同 FOV 本地/非本地截图差异分别为 33774/31357 个通道字节。
+
+
+## 16. targeted post 与按 Entity 取消（2026-12-23）
+
+`break_flow_runtime_post_targeted(runtime, event_key, entity, value)` 复用普通 scalar post 的 owner、graph revision、事件查找、有限数值、容量与 sequence 规则，并要求有效非零 Entity。事件上下文新增目标覆盖标志，delay-resume 与后续执行保留该标志；当前只有 `ENTITY_ADD_ITEM` 在标志为真时使用事件 Entity，否则仍用节点 `desc.entity`。普通 `post`/`post_vector`、`ENTITY_SET_POSITION`、相机与震屏行为不变，未把目标覆盖扩展成通用节点语义。
+
+`break_flow_runtime_discard_entity(runtime, entity, out_discarded)` 按 `(index, generation)` 删除该实体的全部待执行事件，稳定保留其它事件。返回 `OK` 时给出精确删除数，0 也是成功；不改变 `now_tick`、`next_sequence`、graph revision、输入、相机或震屏状态。非 owner、非法 Entity 和空输出指针明确失败，非空调用先把删除数置 0。取消只检查 owner 和参数，即使 graph revision 已变化也允许清理，避免旧 generation 的动作失败后永久回滚重试。
+
+TDD 先分别因两个 API 缺失编译失败。最终实现 direct runtime **40/40**、Flow/serial/core_app 本地 Flow **3/3**；覆盖普通 post 默认目标、两个 targeted 实体、delay 到期、一次取消同实体两项、同 index 不同 generation、revision 后取消和非 owner 拒绝。忽略目标覆盖、普通 post 也覆盖、只取消一项、只比较 index、重置 sequence 的变异均判红，恢复后通过。生产 core_app 接线与边界见 `core_app_integration.md` 同日补充。

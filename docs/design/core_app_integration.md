@@ -3494,7 +3494,7 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
   - 远端司机在车上时服务端不推进其人物步数，客户端的人物预测仍按 ax/ay 步进，每个确认了新输入、而步数未推进的快照都会重置预测（计入 `predict_timing_resyncs`）；同一输入 tick 的快照正常对账。同日后续修复：在车上的槽仍计步数（人物不移动），客户端的步数对齐检查因此成立，快照把预测校正到底盘位置而不是重置（`level_users_seated_slot_keeps_input_and_counts_but_does_not_move`）。客户端仍按 ax/ay 预测人物走动，每个快照都会产生一次校正；没有两进程测试证明 `predict_timing_resyncs` 保持为 0。
   - 关卡检查点只记录本地司机；远端司机与关卡用户一样不进入检查点：保存时若是远端用户在驾驶，恢复后载具为空。
 
-仍缺：远端用户的区域事件到 Flow 的通用映射、物品、chaser 的交互；远端司机的客户端预测；用户间碰撞；远端用户的渲染与存档。
+仍缺：远端 trigger 的通用 Flow 目标映射、完整物品实体拾取与表现、chaser 的交互；远端司机的客户端预测；用户间碰撞；远端用户的渲染与存档。
 
 ## 补充（2026-12-23）：客户端锁存两条移动输入之间的交互按下
 
@@ -3519,3 +3519,14 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 `core_app_simulation_intent` 现按 **crouch > prone > stand** 计算 `CoreAppMoveIntent.stance`，实现提交 `029f58c3`。参考 `FigureOutStance` 先测 `ACTION_CROUCH` 再测 `ACTION_PRONE`，且 `OnActionProne` 不清 `ACTION_CROUCH`，因此二者同时按住必须返回 CROUCH；先松开 crouch 才返回 PRONE，二者都松开返回 STAND。共享 ActionMap、武器散布输入、远端视角 crouch-first 夹取及全部网络协议保持不变。
 
 测试先改合同并在未改生产代码时得到 **153/154**，唯一失败是同时按下未返回 CROUCH；最小修改后 runtime、weapons、projectile、core_app combat **4/4 PASS**，ASan+UBSan **4/4**，完整普通 CTest **619 项 0 FAIL（615 PASS + 4 个既有 SKIP）**。上文 2026-12-16 的 prone-first 和 2026-12-20 的切片外 open item 是历史记录；姿态胶囊、动画、移动速度、梯子/持物限制和完整姿态状态机不在本切片。
+
+
+## 补充（2026-12-23）：远端关卡用户经 Area/Flow 获得物品
+
+- **行为**：`55d49a12` 让 trigger Area enter 经 `break_flow_runtime_post_targeted` 复用现有事件 `1001`、30 tick DELAY 和 AddItem，把物品 1 加入对应远端 Actor 的权威 kernel 背包。普通本地 post 与固定节点目标不变；这不是交互键直接加物品，也不是新的客户端背包请求。`NO_TRIGGERS` 抑制 Flow/物品效果，既有 `level_user_area` 诊断仍保留。
+- **生命周期**：待处理 Area 事件保存精确 Entity。`app_sync_level_user_actors` 包装原有两个 Actor 同步点，在移除或 session swap 后按旧 `(index,generation)` 调用 `break_flow_runtime_discard_entity`，避免旧事件 `STALE` 回滚重试或进入新会话。新 Actor 的物品观察从 0 开始。共享 Flow tick 先于远端 intent/session 变更；同 tick 到期事件可先提交给旧 Actor 再销毁，但绝不能转给新 session。
+- **trace 与本地隔离**：远端 `event=level_user_flow kind=post|post_failed|discarded` 与 `event=level_user_item` 记录服务端结果，不是新复制协议。远程 enter 不产生本地 `event=item`、本地 Flow post、拾取/chaser 音效、haptic 或 `target_in_sight`。本地 `user_items`、checkpoint、BRPI/BRWD/BRCE、消息 ID 和 Snowflake 源码未改。
+- **TDD**：三个 slot 的 replay 先确认都进入 trigger，再以 0 个远端 post 判红；真实 Snowflake 以 0 个远端物品判红；CI 选择以缺新场景判红。实现后 replay 为 slot 0 post 34 → item 65、slot 1 post 47 → item 78、slot 2 post 60 → tick 80 换 session 时 `pending=1` 取消且后两代均无物品。一次真实生产 server/client 观测为 post 357 → item 388，该 tick 只是观测，不作固定网络时序合同。
+- **回归与变异**：focused **8/8**（replay、Area、载具、runtime、本地 Flow、真实 item/move 网络和 CI 语义）；CI 语义、命名、CTest 配置、编码 **4/4**。普通 post、忽略 NO_TRIGGERS、跳过旧事件取消、误入本地 pending-enter 均被判红；Task 2 已用永久同 index/不同 generation 测试覆盖身份变异。恢复后 focused 再次 8/8。
+
+仍缺：远端 trigger 的通用 Flow 目标映射、完整物品实体 `PickUp`（武器/附件选择、拾取物移除/respawn）、拾取音效与 RMI 表现、客户端背包复制/预测/渲染/存档、chaser 目标选择、用户间碰撞。完整普通 CTest、sanitizer 和远端工作流结果以 `Implementation_Status.md` 的实际交付记录为准，本段不预写。长期完整 CryENGINE parity 继续 active。

@@ -114,13 +114,14 @@ DELIVERED = (
     ('c6f2833f', '远端关卡用户进出载具（交互键经 BRPI 第三轴）'),
     ('c578e208', '生产客户端混音对端语音（`0x4007` → `BreakVoiceMixer`）'),
     ('de78776e', '远端关卡用户 kernel Actor 与 Area enter/leave'),
+    ('55d49a12', '远端关卡用户 Area/Flow 自身背包（targeted post 与旧代取消）'),
 )
 OPEN = (
     'editor 的 aspect 接线',
     '权威 simulation 合并',
     '完整资产链',
     '`break_aoi` 网格接入 `core_app`（有意不接）',
-    '远端用户与物品、chaser 的交互，用户间碰撞、渲染与存档',
+    '远端 trigger 的通用 Flow 目标映射、完整物品实体拾取与表现、chaser 的交互，用户间碰撞、渲染与存档',
     '跨机、公网与实体平台验收',
     '多副本目录服务与跨实例状态交接',
     '按连接选择性公开 `key_id`',

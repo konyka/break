@@ -149,7 +149,7 @@ TEST(targeted_post_preserves_default_and_targets_each_event_entity) {
 Run:
 
 ```bash
-cmake --build build-predict --target test_break_flow_runtime -j16
+cmake --build build-remote-item --target test_break_flow_runtime -j16
 ```
 
 Expected: compilation fails only because `break_flow_runtime_post_targeted` is undeclared. Do not add a stub merely to bypass this evidence.
@@ -182,9 +182,9 @@ Do not apply the flag to `ENTITY_SET_POSITION`, vector post, camera, or shake.
 Run:
 
 ```bash
-cmake --build build-predict --target test_break_flow_runtime -j16
-./build-predict/test_break_flow_runtime
-ctest --test-dir build-predict --output-on-failure --no-tests=error \
+cmake --build build-remote-item --target test_break_flow_runtime -j16
+./build-remote-item/test_break_flow_runtime
+ctest --test-dir build-remote-item --output-on-failure --no-tests=error \
   -R '^(test_break_flow_runtime|test_break_flow_serial|test_core_app_lifecycle_script_flow)$'
 ```
 
@@ -357,7 +357,7 @@ probe->discard = break_flow_runtime_discard_entity(probe->runtime, probe->actor,
 Run:
 
 ```bash
-cmake --build build-predict --target test_break_flow_runtime -j16
+cmake --build build-remote-item --target test_break_flow_runtime -j16
 ```
 
 Expected: compilation fails only because `break_flow_runtime_discard_entity` is undeclared.
@@ -396,9 +396,9 @@ Do not change `now_tick`, `next_sequence`, graph revision, actions, inputs, came
 Run:
 
 ```bash
-cmake --build build-predict --target test_break_flow_runtime -j16
-./build-predict/test_break_flow_runtime
-ctest --test-dir build-predict --output-on-failure --no-tests=error \
+cmake --build build-remote-item --target test_break_flow_runtime -j16
+./build-remote-item/test_break_flow_runtime
+ctest --test-dir build-remote-item --output-on-failure --no-tests=error \
   -R '^(test_break_flow_runtime|test_break_flow_serial|test_core_app_lifecycle_script_flow)$'
 ```
 
@@ -543,8 +543,8 @@ Register `test_core_app_network_remote_level_user_item` beside the movement test
 Run:
 
 ```bash
-cmake --build build-predict --target core_app test_core_app_remote_driver -j16
-ctest --test-dir build-predict --output-on-failure --no-tests=error \
+cmake --build build-remote-item --target core_app test_core_app_remote_driver -j16
+ctest --test-dir build-remote-item --output-on-failure --no-tests=error \
   -R '^(test_core_app_level_users_item|test_core_app_network_remote_level_user_item)$'
 ```
 
@@ -562,7 +562,7 @@ if(snowflake_remote_level_user_item EQUAL -1)
 endif()
 ```
 
-Run `ctest --test-dir build-predict --output-on-failure -R '^test_ci_execution_semantics$'`. Expected: RED because the workflow has no such selection. Then add the test to the Snowflake regex in `.github/workflows/ci.yml` and change both exact counts from 62 to 63. Do not weaken the token gate or claim the remote lane ran without credentials.
+Run `ctest --test-dir build-remote-item --output-on-failure -R '^test_ci_execution_semantics$'`. Expected: RED because the workflow has no such selection. Then add the test to the Snowflake regex in `.github/workflows/ci.yml` and change both exact counts from 62 to 63. Do not weaken the token gate or claim the remote lane ran without credentials.
 
 - [x] **Step 5: Preserve each remote Area event’s exact Entity**
 
@@ -628,8 +628,8 @@ Commit the saved count only after a successful trace. A newly valid Actor starts
 Run:
 
 ```bash
-cmake --build build-predict --target core_app test_core_app_remote_driver -j16
-ctest --test-dir build-predict --output-on-failure --no-tests=error \
+cmake --build build-remote-item --target core_app test_core_app_remote_driver -j16
+ctest --test-dir build-remote-item --output-on-failure --no-tests=error \
   -R '^(test_core_app_level_users_item|test_core_app_level_users_area|test_core_app_level_users_vehicle|test_core_app_runtime|test_core_app_lifecycle_script_flow|test_core_app_network_remote_level_user_item|test_core_app_network_remote_level_user_move|test_ci_execution_semantics)$'
 ```
 
@@ -666,7 +666,7 @@ git commit -m "core_app: give remote area users flow items"
 - Modify: `docs/Implementation_Status.md`
 - Modify: `engine/tests/test_status_ledger.py` only if its exact delivered/open-row tuple counts require the established update
 
-- [ ] **Step 1: Record the implemented behavior without widening the claim**
+- [x] **Step 1: Record the implemented behavior without widening the claim**
 
 Document both new APIs, the fact that only AddItem consumes target override, exact-generation cancellation, remote post/item/discard traces, `NO_TRIGGERS`, and Flow-before-session-change ordering. State that full item `PickUp`, item presentation/RMI, generic trigger mapping, client inventory replication/rendering/saves, and complete CryENGINE parity remain open.
 
@@ -679,27 +679,27 @@ python3 engine/tests/verify_status_ledger.py .
 
 Expected: the delivered count increases by one and both reports have zero findings.
 
-- [ ] **Step 2: Run focused ASan+UBSan verification**
+- [x] **Step 2: Run focused ASan+UBSan verification**
 
 Run:
 
 ```bash
-cmake --build build-aoi-asan --target \
+cmake --build build-remote-item-asan --target \
   test_break_flow_runtime core_app test_core_app_remote_driver -j6
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
-ctest --test-dir build-aoi-asan --output-on-failure --no-tests=error \
+ctest --test-dir build-remote-item-asan --output-on-failure --no-tests=error \
   -R '^(test_break_flow_runtime|test_core_app_level_users_item|test_core_app_level_users_area|test_core_app_network_remote_level_user_item)$'
 ```
 
 Expected: 4/4 PASS with no AddressSanitizer, LeakSanitizer, UBSan, or runtime-error diagnostic.
 
-- [ ] **Step 3: Build all default and registered fuzz targets, then run full CTest**
+- [x] **Step 3: Build all default and registered fuzz targets, then run full CTest**
 
 Run:
 
 ```bash
-cmake --build build-predict -j16
-cmake --build build-predict -j16 --target \
+cmake --build build-remote-item -j16
+cmake --build build-remote-item -j16 --target \
   fuzz_scene_serial fuzz_net_packet fuzz_decode_image fuzz_vfs_pak \
   fuzz_asset_gltf fuzz_mycompose_tree fuzz_mycompose_intent \
   fuzz_core_app_checkpoint fuzz_core_app_scenario fuzz_core_app_network \
@@ -709,18 +709,19 @@ cmake --build build-predict -j16 --target \
   fuzz_projectile_replica fuzz_physics_replay_context \
   fuzz_core_app_character_prediction fuzz_break_online_voice \
   fuzz_crash_symbols fuzz_crash_record fuzz_crash_cluster fuzz_break_xml \
-  fuzz_update_manifest fuzz_http_head
-ctest --test-dir build-predict --output-on-failure --no-tests=error -j3
+  fuzz_update_manifest fuzz_http_head fuzz_break_identity_directory_wire \
+  fuzz_break_identity_directory_cache fuzz_editor_remote
+ctest --test-dir build-remote-item --output-on-failure --no-tests=error -j3
 ```
 
 Expected: zero FAIL. Record the actual registered/pass/SKIP counts; the registration count must be baseline + the two new tests, and only documented conditional SKIP entries are allowed.
 
-- [ ] **Step 4: Run all repository and CI contracts**
+- [x] **Step 4: Run all repository and CI contracts**
 
 Run:
 
 ```bash
-ctest --test-dir build-predict --output-on-failure --no-tests=error \
+ctest --test-dir build-remote-item --output-on-failure --no-tests=error \
   -R '^(test_status_ledger|test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_core_app_contract_compat|test_core_app_ctest_config_contract)$'
 python3 engine/tests/verify_status_ledger.py .
 git diff --check origin/master...HEAD

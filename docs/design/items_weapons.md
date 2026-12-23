@@ -575,3 +575,12 @@ Task 1 的执行证据：注册测试顺序运行 **60/60** 通过；三个并�
 残余风险：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；Task 1 的 36 次与任务前的 60 次候选测量中都没有出现。这样的运行会在检查器里显式失败，不会被静默接受。
 
 本切片只改一个测试夹具。切片级独立评审已完成：whole-slice 评审返回 Ready to merge: Yes，无 Critical/Important，六项 Minor，其中三项文档问题已修复，修复波经 scoped 复审逐项核验。完整门禁在包含本切片的 `6864fd19` 上通过：未过滤 CTest 为 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（503.94 秒，`-j3`）**，四项 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，随后三项仓库合同 **3/3 PASS（56.04 秒）**。本段改变了文档 HEAD；推送前在该 HEAD 上再运行一次完整门禁，其结果不在仓库内回写。远端交付尚未执行。
+
+
+## 补充（2026-12-23）：远端 Actor 的 Area/Flow 背包归属
+
+CryENGINE v3.1.2 `CItem::PickUp` 以 `pickerId` 找 Actor 并调用其背包 `AddItem`（`Game/GameDll/Item.cpp:1403-1407,1555`）。Break 内置关卡的对应小切片现由 `55d49a12` 交付：远端 trigger enter 经 targeted Flow post 复用同一事件图与 delay，物品 1 只进入该远端 Actor 的 kernel 背包；旧 generation 的未执行事件在离开/换 session 时取消。没有客户端物品数量字段或客户端裁决入口。
+
+确定性 replay 要求 slot 0 `34→65`、slot 1 `47→78`，slot 2 在 60 发起事件、80 换 session 时取消一项且两代都不获得物品；真实 Snowflake 生产客户端最终让服务端产生一条 `level_user_item count=1`，本地 `event=item` 为 0。八项 focused 与四项 CI/命名/配置/编码合同通过，普通 post、禁用触发、跳过取消和本地效果串线的变异均判红。
+
+本段只证明背包归属、延迟、取消与真实网络服务端结果。完整 `CItem::PickUp`、武器/附件选择、物品实体移除/respawn、拾取音效/RMI、客户端背包复制/渲染/存档未交付；sanitizer、完整 CTest 和远端工作流结果不在本段预写。
