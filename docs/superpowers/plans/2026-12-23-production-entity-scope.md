@@ -39,7 +39,7 @@ Spec: `docs/superpowers/specs/2026-12-23-production-entity-scope-design.md`.
 - Consumes: existing `client_view_ids`, `client_view_slot_ids`, `world_prediction_slots`, and `world_prediction_slots_created`.
 - Produces: `CoreAppNetWorldTestView.prediction_ids`, a borrowed `BreakNetEntityMap *` valid for every created prediction world, with or without `--world-client-view`.
 
-- [ ] **Step 1: Add the failing map-existence test**
+- [x] **Step 1: Add the failing map-existence test**
 
 Add this test near the other world-prediction tests and register it in `TEST_MAIN_BEGIN`:
 
@@ -75,7 +75,7 @@ TEST(prediction_ids_exist_without_client_view) {
 
 The fixture does not enable `world_client_view`, so the test proves the map exists independently of merge support.
 
-- [ ] **Step 2: Run RED for the missing test view field**
+- [x] **Step 2: Run RED for the missing test view field**
 
 Run:
 
@@ -90,18 +90,18 @@ cmake --build build-entity-scope --target test_core_app_net_transport -j16
 
 Expected: compilation fails because `CoreAppNetWorldTestView` has no member `prediction_ids`. Do not proceed on an unrelated fixture error.
 
-- [ ] **Step 3: Move map creation into prediction-slot setup**
+- [x] **Step 3: Move map creation into prediction-slot setup**
 
 Add `#include <ecs/net_entity_map.h>` to `core_app_net_transport.h`. Add the borrowed field to `CoreAppNetWorldTestView` and assign `out->prediction_ids = transport->client_view_ids` in `core_app_net_transport_world_for_test`.
 
 Move `BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u}` plus `break_net_entity_map_create` and the slot-bind loop out of `net_client_view_create` and into the end of `net_world_create_prediction_slots`, immediately before `world_prediction_slots_created = true`. Bind every `world_prediction_slots[i]` into `client_view_slot_ids[i]` with `world_key=1`. `net_client_view_create` must only require that the map already exists and construct the merge; `net_client_view_destroy` retains the single destroy/reset path.
 
-- [ ] **Step 4: Run map and merge regression**
+- [x] **Step 4: Run map and merge regression**
 
 Run:
 
 ```bash
-cmake --build build-entity-scope --target test_core_app_net_transport core_app test_core_app_remote_driver -j16
+cmake --build build-entity-scope --target test_core_app_net_transport core_app test_core_app_remote_driver test_core_app_net_client -j16
 ./build-entity-scope/test_core_app_net_transport
 ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
   -R '^(test_core_app_net_transport|test_core_app_network_remote_client_view|test_core_app_network_world_level_users)$'
@@ -109,7 +109,9 @@ ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
 
 Expected: the new map test and all existing client-view/level-user tests pass, including merge and rebaseline.
 
-- [ ] **Step 5: Commit Task 1**
+实施记录：基线为 176/176；新 map-existence 测试先因 `CoreAppNetWorldTestView` 缺少 `prediction_ids` 编译 RED。映射创建前移后，直接测试为 177/177。首次网络回归另因未构建 `test_core_app_net_client` 而缺少客户端可执行文件，不是产品失败；补建后 client-view、world-level-users 与 net transport 为 3/3。计划中的相关构建目标已包含该客户端。
+
+- [x] **Step 5: Commit Task 1**
 
 ```bash
 git add engine/apps/core_app/core_app_net_transport.h \
@@ -216,7 +218,7 @@ Do not pass fixed objects through this scope, change the other early returns, or
 Run:
 
 ```bash
-cmake --build build-entity-scope --target test_core_app_net_transport core_app test_core_app_remote_driver -j16
+cmake --build build-entity-scope --target test_core_app_net_transport core_app test_core_app_remote_driver test_core_app_net_client -j16
 ./build-entity-scope/test_core_app_net_transport
 ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
   -R '^(test_core_app_net_transport|test_core_app_network_world_prediction_interest|test_core_app_network_world_reliable_prediction_interest|test_core_app_network_world_level_users|test_core_app_network_remote_client_view)$'
@@ -275,7 +277,7 @@ cmake -S engine -B build-entity-scope-asan -DCMAKE_BUILD_TYPE=Debug \
   -DBREAK_ENABLE_SNOWFLAKE=ON -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake
 cmake --build build-entity-scope-asan --target \
-  test_core_app_net_transport core_app test_core_app_remote_driver -j16
+  test_core_app_net_transport core_app test_core_app_remote_driver test_core_app_net_client -j16
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ctest --test-dir build-entity-scope-asan --output-on-failure --no-tests=error \
   -R '^(test_core_app_net_transport|test_core_app_network_world_prediction_interest|test_core_app_network_world_reliable_prediction_interest|test_core_app_network_remote_client_view)$'

@@ -13,6 +13,7 @@
 
 #include "core_app.h"
 
+#include <ecs/net_entity_map.h>
 #include <runtime/runtime_world_session.h>
 
 typedef struct CoreAppNetTransport CoreAppNetTransport;
@@ -270,6 +271,7 @@ typedef struct CoreAppNetWorldTestView {
     Entity objects[2];
     /* Combined --world-replication --prediction only; zero otherwise. */
     Entity prediction_slots[CORE_APP_NET_MAX_CONNECTIONS];
+    BreakNetEntityMap *prediction_ids;
     u32 prediction_slot_count;
     u64 level_generation;
     u32 open_count;

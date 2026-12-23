@@ -4740,6 +4740,34 @@ TEST(world_prediction_interest_accepts_the_reliable_publish) {
     ASSERT_TRUE(reliable_legacy == NULL);
 }
 
+TEST(prediction_ids_exist_without_client_view) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey keys[3] = {0x7e01u, 0x7e02u, 0x7e03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    ASSERT_TRUE(world_interest_three_bodies(&fixture, "core_app_prediction_ids.port", false,
+                                            10u, keys, positions, slots));
+    CoreAppNetWorldTestView view;
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_NOT_NULL(view.prediction_ids);
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        BreakNetEntityId id = 0u;
+        u32 world_key = 0u;
+        Entity entity = ENTITY_NULL;
+        ASSERT_EQ(break_net_entity_map_id(view.prediction_ids, 1u,
+                                          view.prediction_slots[i], &id),
+                  BREAK_NET_ENTITY_OK);
+        ASSERT_TRUE(id != 0u);
+        ASSERT_EQ(break_net_entity_map_entity(view.prediction_ids, id, &world_key, &entity),
+                  BREAK_NET_ENTITY_OK);
+        ASSERT_EQ(world_key, 1u);
+        ASSERT_EQ(entity.index, view.prediction_slots[i].index);
+        ASSERT_EQ(entity.generation, view.prediction_slots[i].generation);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 static bool world_interest_fixed_objects_only(const BreakWorldSnapshot *view_snapshot,
                                               const CoreAppNetWorldTestView *view) {
     if (!view_snapshot || break_world_snapshot_entity_count(view_snapshot) != 2u) return false;
@@ -11974,6 +12002,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_prediction_interest_refuses_the_legacy_publish);
     RUN_TEST(interest_culls_refuse_the_legacy_publish);
     RUN_TEST(world_prediction_interest_accepts_the_reliable_publish);
+    RUN_TEST(prediction_ids_exist_without_client_view);
     RUN_TEST(world_prediction_interest_unslotted_key_sees_only_the_fixed_objects);
     RUN_TEST(world_prediction_interest_reads_the_viewer_from_the_snapshot);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);

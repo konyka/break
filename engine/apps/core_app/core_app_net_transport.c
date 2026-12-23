@@ -1373,6 +1373,14 @@ static bool net_world_create_prediction_slots(CoreAppNetTransport *t) {
         }
         t->world_prediction_slots[i] = slot;
     }
+    BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u};
+    if (!break_net_entity_map_create(&map_config, &t->client_view_ids)) return false;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (break_net_entity_map_bind_new(t->client_view_ids, 1u, t->world_prediction_slots[i],
+                                          &t->client_view_slot_ids[i]) != BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+    }
     t->world_prediction_slots_created = true;
     return true;
 }
@@ -1406,19 +1414,9 @@ static BreakWorldMergeVerdict net_client_view_validate(void *user,
 /* One persistent id per prediction slot entity, and the merge that grants a
  * connection its own slot (components 19 and 20 only). */
 static bool net_client_view_create(CoreAppNetTransport *t) {
-    BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u};
     BreakAuthorityMergeComponent components[2];
     BreakAuthorityMergeConfig config;
-    if (!t->world_prediction_slots_created ||
-        !break_net_entity_map_create(&map_config, &t->client_view_ids)) {
-        return false;
-    }
-    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
-        if (break_net_entity_map_bind_new(t->client_view_ids, 1u, t->world_prediction_slots[i],
-                                          &t->client_view_slot_ids[i]) != BREAK_NET_ENTITY_OK) {
-            return false;
-        }
-    }
+    if (!t->world_prediction_slots_created || !t->client_view_ids) return false;
     memset(components, 0, sizeof(components));
     components[0].component = 19u;
     components[0].validate = net_client_view_validate;
@@ -5054,6 +5052,7 @@ bool core_app_net_transport_world_for_test(CoreAppNetTransport *transport,
     out->session = transport->world_session;
     out->created = out->schemas && out->authoritative && out->session;
     memcpy(out->objects, transport->world_objects, sizeof(out->objects));
+    out->prediction_ids = transport->client_view_ids;
     if (transport->world_prediction_slots_created) {
         memcpy(out->prediction_slots, transport->world_prediction_slots,
                sizeof(out->prediction_slots));
