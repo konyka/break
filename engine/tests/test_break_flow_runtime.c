@@ -7,6 +7,7 @@ typedef struct {
     World *world;
     BreakKernel *kernel;
     BreakFlowGraph *graph;
+    u32 class_id;
     Entity actor;
 } Fixture;
 
@@ -20,11 +21,10 @@ static bool fixture_make(Fixture *f) {
     if (!f->kernel) return false;
     ComponentType comps[1] = {BREAK_KERNEL_POSITION_COMPONENT};
     BreakKernelClassDesc cls = {"pawn", comps, 1u, NULL};
-    u32 class_id = 0u;
     BreakKernelSpawn spawn;
     spawn.position = vec3(1.0f, 2.0f, 3.0f);
-    if (break_kernel_register_class(f->kernel, &cls, &class_id) != BREAK_KERNEL_OK) return false;
-    spawn.class_id = class_id;
+    if (break_kernel_register_class(f->kernel, &cls, &f->class_id) != BREAK_KERNEL_OK) return false;
+    spawn.class_id = f->class_id;
     if (break_kernel_spawn(f->kernel, &spawn, &f->actor) != BREAK_KERNEL_OK) return false;
     BreakKernelItemDesc item = {3u, 10u};
     if (break_kernel_item_define(f->kernel, &item) != BREAK_KERNEL_OK) return false;
@@ -36,6 +36,25 @@ static void fixture_destroy(Fixture *f) {
     break_flow_graph_destroy(f->graph);
     break_kernel_destroy(f->kernel);
     world_destroy(f->world);
+}
+
+static Entity fixture_spawn(Fixture *f) {
+    BreakKernelSpawn spawn;
+    spawn.class_id = f->class_id;
+    spawn.position = vec3(1.0f, 2.0f, 3.0f);
+    Entity entity = ENTITY_NULL;
+    if (break_kernel_spawn(f->kernel, &spawn, &entity) != BREAK_KERNEL_OK) {
+        return ENTITY_NULL;
+    }
+    return entity;
+}
+
+static u32 fixture_item_count(Fixture *f, Entity entity) {
+    u32 count = UINT32_MAX;
+    if (break_kernel_inventory_count(f->kernel, entity, 3u, &count) != BREAK_KERNEL_OK) {
+        return UINT32_MAX;
+    }
+    return count;
 }
 
 static BreakFlowNodeDesc node(BreakFlowNodeType type) {
@@ -119,6 +138,56 @@ TEST(event_math_and_sequence_drive_real_entity_actions) {
     ASSERT_EQ(count, 10u);
     ASSERT_EQ(break_flow_runtime_pending_count(runtime), 0u);
     ASSERT_EQ(break_flow_runtime_now_tick(runtime), 1u);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(targeted_post_preserves_default_and_targets_each_event_entity) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    Entity other = fixture_spawn(&f);
+    ASSERT_TRUE(entity_valid(other));
+
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_EVENT);
+    u32 event = add(&f, d);
+    u32 delay = add(&f, node(BREAK_FLOW_NODE_DELAY));
+    d = node(BREAK_FLOW_NODE_ENTITY_ADD_ITEM);
+    d.entity = f.actor;
+    d.item_id = 3u;
+    d.a = 1.0f;
+    u32 add_item = add(&f, d);
+    ASSERT_TRUE(event && delay && add_item);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     delay, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, delay, BREAK_FLOW_DELAY_EXEC_OUT,
+                     add_item, BREAK_FLOW_EXEC_IN));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+
+    ASSERT_EQ(break_flow_runtime_post(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 1u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
+
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 1u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 2u);
+    ASSERT_EQ(fixture_item_count(&f, other), 1u);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 0u);
+
+    u64 sequence = break_flow_runtime_next_sequence(runtime);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, ENTITY_NULL, 1.0f),
+              BREAK_FLOW_INVALID);
+    ASSERT_EQ(break_flow_runtime_next_sequence(runtime), sequence);
     break_flow_runtime_destroy(runtime);
     fixture_destroy(&f);
 }
@@ -1412,6 +1481,7 @@ TEST(non_local_camera_active_activation_does_not_change_regular_state) {
 
 TEST_MAIN_BEGIN()
     RUN_TEST(event_math_and_sequence_drive_real_entity_actions);
+    RUN_TEST(targeted_post_preserves_default_and_targets_each_event_entity);
     RUN_TEST(all_arithmetic_nodes_produce_hand_computed_results);
     RUN_TEST(comparison_and_branch_select_true_then_false);
     RUN_TEST(equal_and_greater_comparisons_cover_true_and_false_branches);

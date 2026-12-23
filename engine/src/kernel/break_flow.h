@@ -174,6 +174,8 @@ bool break_flow_runtime_has_camera(const BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime);
 BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
                                        Entity entity, f32 value);
+BreakFlowError break_flow_runtime_post_targeted(BreakFlowRuntime *runtime, u32 event_key,
+                                                Entity entity, f32 value);
 BreakFlowError break_flow_runtime_post_vector(BreakFlowRuntime *runtime, u32 event_key,
                                               Entity entity, MovieVec3 value);
 BreakFlowError break_flow_runtime_tick(BreakFlowRuntime *runtime);

@@ -13,6 +13,7 @@ typedef struct BreakFlowEvent {
     u64 due_tick;
     u64 sequence;
     Entity entity;
+    bool entity_targeted;
     f32 value;
     MovieVec3 vector;
     bool vector_valid;
@@ -147,6 +148,7 @@ static BreakFlowError enqueue(BreakFlowRuntime *runtime, u32 target, u32 target_
     event->due_tick = due_tick;
     event->sequence = runtime->next_sequence++;
     event->entity = context ? context->entity : ENTITY_NULL;
+    event->entity_targeted = context ? context->entity_targeted : false;
     event->value = context ? context->value : 0.0f;
     event->vector = context ? context->vector : (MovieVec3){0.0f, 0.0f, 0.0f};
     event->vector_valid = context ? context->vector_valid : false;
@@ -519,7 +521,7 @@ static BreakFlowError execute_node(BreakFlowRuntime *runtime, u32 id, bool resum
         BreakKernelEntityAction action;
         memset(&action, 0, sizeof(action));
         action.type = BREAK_KERNEL_ENTITY_INVENTORY_ADD;
-        action.entity = node->entity;
+        action.entity = context && context->entity_targeted ? context->entity : node->entity;
         action.item_id = node->item_id;
         action.count = (u32)count;
         err = stage_action(runtime, &action);
@@ -667,11 +669,14 @@ BreakFlowError break_flow_runtime_reset(BreakFlowRuntime *runtime) {
     return BREAK_FLOW_OK;
 }
 
-BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
-                                       Entity entity, f32 value) {
+static BreakFlowError post_scalar(BreakFlowRuntime *runtime, u32 event_key,
+                                  Entity entity, f32 value, bool targeted) {
     BreakFlowError owner = break_flow_runtime_check_owner(runtime);
     if (owner != BREAK_FLOW_OK) return owner;
-    if (event_key == 0u || !isfinite(value)) return BREAK_FLOW_INVALID;
+    if (event_key == 0u || !isfinite(value) ||
+        (targeted && (!entity_valid(entity) || entity.index == 0u))) {
+        return BREAK_FLOW_INVALID;
+    }
     if (runtime->graph_revision != break_flow_graph_revision(runtime->graph)) {
         return BREAK_FLOW_REJECTED;
     }
@@ -683,11 +688,22 @@ BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
             memset(&context, 0, sizeof(context));
             context.event_node = i;
             context.entity = entity;
+            context.entity_targeted = targeted;
             context.value = value;
             return enqueue(runtime, i, BREAK_FLOW_EXEC_IN, false, runtime->now_tick, &context);
         }
     }
     return BREAK_FLOW_STALE;
+}
+
+BreakFlowError break_flow_runtime_post(BreakFlowRuntime *runtime, u32 event_key,
+                                       Entity entity, f32 value) {
+    return post_scalar(runtime, event_key, entity, value, false);
+}
+
+BreakFlowError break_flow_runtime_post_targeted(BreakFlowRuntime *runtime, u32 event_key,
+                                                Entity entity, f32 value) {
+    return post_scalar(runtime, event_key, entity, value, true);
 }
 
 BreakFlowError break_flow_runtime_post_vector(BreakFlowRuntime *runtime, u32 event_key,

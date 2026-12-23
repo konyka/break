@@ -53,7 +53,7 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-user-area-item-flow-design.md`.
   ```
   Only `ENTITY_ADD_ITEM` consumes the new target-override flag.
 
-- [ ] **Step 1: Extend the fixture and write the failing targeted-post test**
+- [x] **Step 1: Extend the fixture and write the failing targeted-post test**
 
 Store the registered class in `Fixture` so the new test can spawn two more actors:
 
@@ -97,8 +97,7 @@ TEST(targeted_post_preserves_default_and_targets_each_event_entity) {
     Fixture f;
     ASSERT_TRUE(fixture_make(&f));
     Entity other = fixture_spawn(&f);
-    Entity third = fixture_spawn(&f);
-    ASSERT_TRUE(entity_valid(other) && entity_valid(third));
+    ASSERT_TRUE(entity_valid(other));
 
     BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_EVENT);
     u32 event = add(&f, d);
@@ -119,17 +118,21 @@ TEST(targeted_post_preserves_default_and_targets_each_event_entity) {
     ASSERT_EQ(break_flow_runtime_post(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(fixture_item_count(&f, f.actor), 1u);
     ASSERT_EQ(fixture_item_count(&f, other), 0u);
-    ASSERT_EQ(fixture_item_count(&f, third), 0u);
 
     ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
-    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, third, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(fixture_item_count(&f, f.actor), 1u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 2u);
     ASSERT_EQ(fixture_item_count(&f, other), 1u);
-    ASSERT_EQ(fixture_item_count(&f, third), 1u);
     ASSERT_EQ(break_flow_runtime_pending_count(runtime), 0u);
 
     u64 sequence = break_flow_runtime_next_sequence(runtime);
@@ -141,7 +144,7 @@ TEST(targeted_post_preserves_default_and_targets_each_event_entity) {
 }
 ```
 
-- [ ] **Step 2: Run RED before adding the API**
+- [x] **Step 2: Run RED before adding the API**
 
 Run:
 
@@ -151,7 +154,7 @@ cmake --build build-predict --target test_break_flow_runtime -j16
 
 Expected: compilation fails only because `break_flow_runtime_post_targeted` is undeclared. Do not add a stub merely to bypass this evidence.
 
-- [ ] **Step 3: Implement the minimal targeted-post path**
+- [x] **Step 3: Implement the minimal targeted-post path**
 
 Declare the API in `break_flow.h`. Add `bool entity_targeted` to `BreakFlowEvent` and copy it in `enqueue`:
 
@@ -174,7 +177,7 @@ action.entity = context && context->entity_targeted ? context->entity : node->en
 
 Do not apply the flag to `ENTITY_SET_POSITION`, vector post, camera, or shake.
 
-- [ ] **Step 4: Run GREEN and existing Flow regression**
+- [x] **Step 4: Run GREEN and existing Flow regression**
 
 Run:
 
@@ -187,11 +190,13 @@ ctest --test-dir build-predict --output-on-failure --no-tests=error \
 
 Expected: direct suite and all three CTest entries pass; local post 30 → item 61 remains in the lifecycle contract.
 
-- [ ] **Step 5: Prove the test catches the two target mutations**
+- [x] **Step 5: Prove the test catches the two target mutations**
 
-Temporarily make AddItem ignore `entity_targeted`; the new test must fail because `other`/`third` stay at zero. Restore exactly. Temporarily make ordinary post set `entity_targeted=true`; the first half must fail because the fixed actor stays at zero. Restore exactly and rerun Step 4.
+Temporarily make AddItem ignore `entity_targeted`; the new test must fail because `other` stays at zero and the fixed actor receives both targeted items. Restore exactly. Temporarily make ordinary post set `entity_targeted=true`; the first half must fail because the fixed actor does not receive the ordinary event. Restore exactly and rerun Step 4.
 
-- [ ] **Step 6: Commit Task 1**
+实施记录：基线为 36/36。原计划的第三个 Actor 超出既有 fixture 的 `max_actors=2`，实际永久测试改用固定 Actor 与 `other` 作为两个 targeted 目标，未提高容量。2 tick DELAY 在第三次 runtime tick 才执行，因此测试同时断言前两次 tick 不入库、第三次入库。最终直接测试为 37/37，相关 CTest 为 3/3；两个目标选择变异均为 36 个通过、1 个预期失败，恢复后再次通过。
+
+- [x] **Step 6: Commit Task 1**
 
 ```bash
 git add engine/src/kernel/break_flow.h engine/src/kernel/break_flow_runtime.c \
