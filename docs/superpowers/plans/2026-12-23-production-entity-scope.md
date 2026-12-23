@@ -131,47 +131,67 @@ git commit -m "core_app: create prediction entity ids for all modes"
 - Consumes: Task 1 map and `core_app_net_transport_world_prediction_view_for_test`.
 - Produces: `CoreAppNetPredictionInterest.scope`, used as the final `break_net_entity_scope_keep` check after all existing rules.
 
-- [ ] **Step 1: Add failing legacy and reliable unbind tests**
+- [x] **Step 1: Add failing legacy and reliable unbind tests**
 
 Add this helper and both test registrations. `slots[1]` is within the viewer's radius before and after unbinding, so only the missing persistent identity can explain its removal:
 
 ```c
 static void prediction_scope_unbound_slot_culls(bool reliable) {
     AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
     const BreakConnectionKey keys[3] = {0x7e01u, 0x7e02u, 0x7e03u};
     const i32 positions[3] = {0, 5, 100};
     int slots[3] = {-1, -1, -1};
-    ASSERT_TRUE(world_interest_three_bodies(&fixture,
+    bool ready = world_interest_three_bodies(&fixture,
         reliable ? "core_app_scope_unbound_reliable.port" : "core_app_scope_unbound_legacy.port",
-        reliable, 10u, keys, positions, slots));
-    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
-    CoreAppNetWorldTestView view;
-    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
-    ASSERT_NOT_NULL(view.prediction_ids);
-    BreakWorldSnapshot *snapshot =
-        break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
-    ASSERT_NOT_NULL(snapshot);
-    BreakWorldSnapshot *before =
-        core_app_net_transport_world_prediction_view_for_test(fixture.transport, keys[1], snapshot);
-    ASSERT_NOT_NULL(before);
-    ASSERT_TRUE(break_world_snapshot_has_entity(before, view.prediction_slots[slots[1]]));
-
+        reliable, 10u, keys, positions, slots);
+    bool before_has = false, after_own = false, after_released = false, after_far = false;
+    bool mapped = false, released_ok = false, destroyed;
+    BreakWorldSnapshot *snapshot = NULL;
+    BreakWorldSnapshot *before = NULL;
+    BreakWorldSnapshot *after = NULL;
     BreakNetEntityId released = 0u;
-    ASSERT_EQ(break_net_entity_map_id(view.prediction_ids, 1u,
-                                      view.prediction_slots[slots[1]], &released),
-              BREAK_NET_ENTITY_OK);
-    ASSERT_EQ(break_net_entity_map_release(view.prediction_ids, released), BREAK_NET_ENTITY_OK);
-    BreakWorldSnapshot *after =
-        core_app_net_transport_world_prediction_view_for_test(fixture.transport, keys[1], snapshot);
-    ASSERT_NOT_NULL(after);
-    ASSERT_TRUE(break_world_snapshot_has_entity(after, view.prediction_slots[slots[0]]));
-    ASSERT_FALSE(break_world_snapshot_has_entity(after, view.prediction_slots[slots[1]]));
-    ASSERT_FALSE(break_world_snapshot_has_entity(after, view.prediction_slots[slots[2]]));
+    if (ready) {
+        core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+        if (core_app_net_transport_world_for_test(fixture.transport, &view)) {
+            snapshot = break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+        }
+        if (snapshot) {
+            before = core_app_net_transport_world_prediction_view_for_test(
+                fixture.transport, keys[1], snapshot);
+            before_has = before && break_world_snapshot_has_entity(before,
+                view.prediction_slots[slots[1]]);
+            mapped = break_net_entity_map_id(view.prediction_ids, 1u,
+                view.prediction_slots[slots[1]], &released) == BREAK_NET_ENTITY_OK;
+            released_ok = mapped &&
+                break_net_entity_map_release(view.prediction_ids, released) == BREAK_NET_ENTITY_OK;
+            after = core_app_net_transport_world_prediction_view_for_test(
+                fixture.transport, keys[1], snapshot);
+            if (after) {
+                after_own = break_world_snapshot_has_entity(after, view.prediction_slots[slots[0]]);
+                after_released = break_world_snapshot_has_entity(after,
+                    view.prediction_slots[slots[1]]);
+                after_far = break_world_snapshot_has_entity(after, view.prediction_slots[slots[2]]);
+            }
+        }
+    }
     break_world_snapshot_release(before);
     break_world_snapshot_release(after);
     break_world_snapshot_release(snapshot);
-    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    destroyed = transport_fixture_destroy(&fixture);
     aspect_fixture_dispose(&fixture);
+    ASSERT_TRUE(ready);
+    ASSERT_NOT_NULL(view.prediction_ids);
+    ASSERT_NOT_NULL(snapshot);
+    ASSERT_NOT_NULL(before);
+    ASSERT_TRUE(before_has);
+    ASSERT_TRUE(mapped);
+    ASSERT_TRUE(released_ok);
+    ASSERT_NOT_NULL(after);
+    ASSERT_TRUE(after_own);
+    ASSERT_FALSE(after_released);
+    ASSERT_FALSE(after_far);
+    ASSERT_TRUE(destroyed);
 }
 
 TEST(prediction_scope_unbound_slot_is_culled) {
@@ -183,7 +203,7 @@ TEST(prediction_scope_unbound_slot_is_culled_reliable) {
 }
 ```
 
-- [ ] **Step 2: Run both tests and verify behavioral RED**
+- [x] **Step 2: Run both tests and verify behavioral RED**
 
 Run:
 
@@ -194,7 +214,7 @@ cmake --build build-entity-scope --target test_core_app_net_transport -j16
 
 Expected: both new tests fail because the just-released slot remains in `after`. This proves the missing production scope check, not a fixture problem.
 
-- [ ] **Step 3: Add the borrowed scope and final predicate**
+- [x] **Step 3: Add the borrowed scope and final predicate**
 
 Add `BreakNetEntityScope scope` to `CoreAppNetPredictionInterest`. In `net_world_prediction_keep_user`, after setting the other fields, set:
 
@@ -213,7 +233,7 @@ return break_net_entity_scope_keep(&interest->scope, snapshot, entity);
 
 Do not pass fixed objects through this scope, change the other early returns, or add a fallback `return true` for missing bindings.
 
-- [ ] **Step 4: Run both GREEN tests and existing interest regressions**
+- [x] **Step 4: Run both GREEN tests and existing interest regressions**
 
 Run:
 
@@ -226,7 +246,9 @@ ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
 
 Expected: both new tests and all existing legacy/reliable/client-view regressions pass with no change in normal visibility or wire output.
 
-- [ ] **Step 5: Verify the scope-specific mutation and commit**
+实施记录：初版助手在清理前断言，legacy RED 后影响后续启动；改为先释放 snapshot、销毁 fixture，再统一断言。最终 RED 精确为 2 个新用例失败、其余 177 项通过。接入 scope 后直接测试 179/179，legacy/reliable/client-view 等网络回归 5/5。临时把最后一步改回 `return true` 再次得到 177 个通过、2 个预期失败，恢复后重新得到 179/179 与网络 5/5。
+
+- [x] **Step 5: Verify the scope-specific mutation and commit**
 
 Temporarily replace the final scope call with `return true`; both unbind tests must fail because the released slot reappears. Restore the exact scope call and rerun Step 4. Then commit:
 

@@ -4768,6 +4768,72 @@ TEST(prediction_ids_exist_without_client_view) {
     aspect_fixture_dispose(&fixture);
 }
 
+static void prediction_scope_unbound_slot_culls(bool reliable) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    const BreakConnectionKey keys[3] = {0x7e01u, 0x7e02u, 0x7e03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    bool ready = world_interest_three_bodies(&fixture,
+        reliable ? "core_app_scope_unbound_reliable.port" : "core_app_scope_unbound_legacy.port",
+        reliable, 10u, keys, positions, slots);
+    bool before_has = false, after_own = false, after_released = false, after_far = false;
+    bool mapped = false, released_ok = false, destroyed;
+    BreakWorldSnapshot *snapshot = NULL;
+    BreakWorldSnapshot *before = NULL;
+    BreakWorldSnapshot *after = NULL;
+    BreakNetEntityId released = 0u;
+    if (ready) {
+        core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+        if (core_app_net_transport_world_for_test(fixture.transport, &view)) {
+            snapshot = break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+        }
+        if (snapshot) {
+            before = core_app_net_transport_world_prediction_view_for_test(
+                fixture.transport, keys[1], snapshot);
+            before_has = before && break_world_snapshot_has_entity(before,
+                view.prediction_slots[slots[1]]);
+            mapped = break_net_entity_map_id(view.prediction_ids, 1u,
+                view.prediction_slots[slots[1]], &released) == BREAK_NET_ENTITY_OK;
+            released_ok = mapped &&
+                break_net_entity_map_release(view.prediction_ids, released) == BREAK_NET_ENTITY_OK;
+            after = core_app_net_transport_world_prediction_view_for_test(
+                fixture.transport, keys[1], snapshot);
+            if (after) {
+                after_own = break_world_snapshot_has_entity(after, view.prediction_slots[slots[0]]);
+                after_released = break_world_snapshot_has_entity(after,
+                    view.prediction_slots[slots[1]]);
+                after_far = break_world_snapshot_has_entity(after, view.prediction_slots[slots[2]]);
+            }
+        }
+    }
+    break_world_snapshot_release(before);
+    break_world_snapshot_release(after);
+    break_world_snapshot_release(snapshot);
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+    ASSERT_TRUE(ready);
+    ASSERT_NOT_NULL(view.prediction_ids);
+    ASSERT_NOT_NULL(snapshot);
+    ASSERT_NOT_NULL(before);
+    ASSERT_TRUE(before_has);
+    ASSERT_TRUE(mapped);
+    ASSERT_TRUE(released_ok);
+    ASSERT_NOT_NULL(after);
+    ASSERT_TRUE(after_own);
+    ASSERT_FALSE(after_released);
+    ASSERT_FALSE(after_far);
+    ASSERT_TRUE(destroyed);
+}
+
+TEST(prediction_scope_unbound_slot_is_culled) {
+    prediction_scope_unbound_slot_culls(false);
+}
+
+TEST(prediction_scope_unbound_slot_is_culled_reliable) {
+    prediction_scope_unbound_slot_culls(true);
+}
+
 static bool world_interest_fixed_objects_only(const BreakWorldSnapshot *view_snapshot,
                                               const CoreAppNetWorldTestView *view) {
     if (!view_snapshot || break_world_snapshot_entity_count(view_snapshot) != 2u) return false;
@@ -12003,6 +12069,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(interest_culls_refuse_the_legacy_publish);
     RUN_TEST(world_prediction_interest_accepts_the_reliable_publish);
     RUN_TEST(prediction_ids_exist_without_client_view);
+    RUN_TEST(prediction_scope_unbound_slot_is_culled);
+    RUN_TEST(prediction_scope_unbound_slot_is_culled_reliable);
     RUN_TEST(world_prediction_interest_unslotted_key_sees_only_the_fixed_objects);
     RUN_TEST(world_prediction_interest_reads_the_viewer_from_the_snapshot);
     RUN_TEST(world_reliable_publish_sends_every_tick_in_order);

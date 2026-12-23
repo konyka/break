@@ -269,6 +269,7 @@ typedef struct CoreAppNetPredictionInterest {
     bool cull_fixed;
     bool same_group;
     u64 identity;
+    BreakNetEntityScope scope;
 } CoreAppNetPredictionInterest;
 
 typedef struct CoreAppNetWorldStats {
@@ -1708,7 +1709,7 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
         dz = (f64)other_z - (f64)interest->level_z;
         return dx * dx + dz * dz <= (f64)interest->level_radius * (f64)interest->level_radius;
     }
-    return true;
+    return break_net_entity_scope_keep(&interest->scope, snapshot, entity);
 }
 
 /* publish_keep_user_for: the fixed per-slot context of `connection_key`, or
@@ -1725,6 +1726,10 @@ static void *net_world_prediction_keep_user(void *ctx, u64 connection_key) {
     interest->same_group = t->prediction_interest_same_group;
     interest->has_slot = slot >= 0;
     interest->slot = slot >= 0 ? (u32)slot : 0u;
+    interest->scope.map = t->client_view_ids;
+    interest->scope.world_key = 1u;
+    interest->scope.ids = t->client_view_slot_ids;
+    interest->scope.count = CORE_APP_NET_MAX_CONNECTIONS;
     return interest;
 }
 
