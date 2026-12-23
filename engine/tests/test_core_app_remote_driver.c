@@ -1330,6 +1330,57 @@ static int run_poller_failure(const char *port_path, const char *report_path,
     return ok ? 0 : 1;
 }
 
+static int run_voice_server_stats(const char *port_path, const char *report_path,
+                                  const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "voice_server error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fprintf(report, "voice_server error=missing_psk\n");
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    if (result == BREAK_RUNTIME_OK) result = core_app_remote_run(client, 0u, report);
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    const bool ok = result == BREAK_RUNTIME_OK && stats.protocol_errors == 0u &&
+                    stats.voice_relays == 42u && stats.voice_relay_invalid == 1u &&
+                    stats.voice_server_accepted == 20u && stats.voice_server_invalid == 2u &&
+                    stats.voice_server_frames == 20u && stats.voice_server_concealed >= 1u &&
+                    stats.voice_server_peak > 5000u && stats.voice_playback_frames == 0u &&
+                    stats.voice_playback_samples == 0u &&
+                    stats.voice_playback_write_failures == 0u;
+    fprintf(report,
+            "voice_server result=%d errors=%llu relays=%llu relay_invalid=%llu"
+            " accepted=%llu invalid=%llu frames=%llu concealed=%llu peak=%llu"
+            " playback_frames=%llu playback_samples=%llu write_failures=%llu\n",
+            (int)result, (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.voice_relays,
+            (unsigned long long)stats.voice_relay_invalid,
+            (unsigned long long)stats.voice_server_accepted,
+            (unsigned long long)stats.voice_server_invalid,
+            (unsigned long long)stats.voice_server_frames,
+            (unsigned long long)stats.voice_server_concealed,
+            (unsigned long long)stats.voice_server_peak,
+            (unsigned long long)stats.voice_playback_frames,
+            (unsigned long long)stats.voice_playback_samples,
+            (unsigned long long)stats.voice_playback_write_failures);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    return ok ? 0 : 1;
+}
+
 static int run_voice_playback(const char *port_path, const char *report_path,
                               const char *ca_file) {
     FILE *report = fopen(report_path, "wb");
@@ -1385,13 +1436,20 @@ static int run_voice_playback(const char *port_path, const char *report_path,
     fprintf(report,
             "voice_playback result=%d errors=%llu relays=%llu relay_invalid=%llu"
             " playback_frames=%llu"
-            " playback_samples=%llu write_failures=%llu render_peak=%.9g\n",
+            " playback_samples=%llu write_failures=%llu render_peak=%.9g"
+            " server_accepted=%llu server_invalid=%llu server_frames=%llu"
+            " server_concealed=%llu server_peak=%llu\n",
             (int)result, (unsigned long long)stats.protocol_errors,
             (unsigned long long)stats.voice_relays,
             (unsigned long long)stats.voice_relay_invalid,
             (unsigned long long)stats.voice_playback_frames,
             (unsigned long long)stats.voice_playback_samples,
-            (unsigned long long)stats.voice_playback_write_failures, render_peak);
+            (unsigned long long)stats.voice_playback_write_failures, render_peak,
+            (unsigned long long)stats.voice_server_accepted,
+            (unsigned long long)stats.voice_server_invalid,
+            (unsigned long long)stats.voice_server_frames,
+            (unsigned long long)stats.voice_server_concealed,
+            (unsigned long long)stats.voice_server_peak);
     fprintf(report, "client failures=%d\n", ok ? 0 : 1);
     fclose(report);
     core_app_remote_destroy(client);
@@ -1510,6 +1568,9 @@ int main(int argc, char **argv) {
     if (argc == 6 && strcmp(argv[3], "stats_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_stats_failure(argv[1], argv[2], argv[5]);
     }
+    if (argc == 6 && strcmp(argv[3], "voice_server") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_voice_server_stats(argv[1], argv[2], argv[5]);
+    }
     if (argc == 6 && strcmp(argv[3], "voice_playback") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_voice_playback(argv[1], argv[2], argv[5]);
     }
@@ -1557,7 +1618,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_open_oom|aspect_open_failed --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT voice_playback --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT voice_server|voice_playback --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;
 }

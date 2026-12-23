@@ -42,7 +42,7 @@
 - `AudioPcmStreamHandle voice_server_stream`：配置播放系统时随 receiver 懒建，参数与 relay stream 相同；无播放配置保持 0。
 - 独立下次 pop 时刻。每个 10 ms 周期最多按现有限额追赶，最终 flush 仍最多 128 帧。
 
-`remote_dispatch` 增加 `0x4006` 分支。版本必须为 1；receiver 负责严格 BRV1/BRV2 校验、排序、重复/迟到拒绝、抖动和 concealment。语音仍是 best effort：畸形帧计数但不升级为 session protocol error，网络接收继续运行。
+`remote_dispatch` 增加 `0x4006` 分支。版本必须为 1；registry 不允许的 outer envelope 版本在 dispatch 前保持既有 protocol error/断开语义，不把它降格为语音错误。receiver 负责严格 BRV1/BRV2 校验、排序、重复/迟到拒绝、抖动和 concealment。合法 envelope 中的畸形语音仍是 best effort：计数但不升级为 session protocol error，网络接收继续运行。
 
 `remote_voice_write` 改为对调用方指定 stream 写入，保留 1 ms 等待、单帧 2000 ms 上限、部分写入循环、失败计数及整帧成功计数。relay 与 server 的普通和 concealed 帧均写入各自 stream；只有 AudioSystem 负责两条流的最终叠加，不把两段 PCM 串接后称为混音。
 
@@ -53,7 +53,7 @@
 `network_client_stats` 行末追加：
 
 - `voice_server_accepted`：receiver 已接受的帧数；
-- `voice_server_invalid`：错误 envelope 版本和 receiver 报告的无效帧数；
+- `voice_server_invalid`：receiver 报告的无效帧数及被立即拒绝的非法语音载荷；
 - `voice_server_frames`、`voice_server_concealed`：原生通道普通/补偿输出帧；
 - `voice_server_peak`：原生普通帧的最大绝对样本。
 
@@ -68,7 +68,7 @@
 1. canonical peer 新增 `voice_server_mix`：发送有界确定性原生 `0x4006` 和已有两路 relay。remote driver 新增 `voice_server_playback`，使用生产 `CoreAppRemoteClient` 和 FAKE AudioSystem。旧实现原生统计为零、渲染只有两路；实现后要求原生 accepted/frames/peak 非零、旧 relay 计数不变，FAKE 渲染峰值证明第三路已进入真实混音。
 2. 新生产回路同时启动真实 `core_app --network --world-replication --voice=fake --voice-relay` 和生产 `--connect --voice-relay --audio=null`。服务端 trace 必须证明 `voice_frames_sent >= 20`；客户端要求 `errors=0`、`voice_server_accepted >= 20`、普通输出非零且非静音、`voice_playback_samples = 480 × voice_playback_frames`、`voice_playback_frames = voice_server_frames + voice_server_concealed`（该回路无 relay）、write_failures=0。
 3. 既有 `voice_mix`、两路 playback、统计-only 和 voice receiver/mixer 测试全部保留，旧无原生输入的新统计必须为零。
-4. 错误版本与畸形 BRV2 只增加原生 invalid，不增加 protocol_errors，也不阻止后续合法原生帧。
+4. 两个畸形 BRV2 只增加原生 invalid，不增加 protocol_errors，也不阻止后续 relay。registry 拒绝的 outer 版本不属于这条 best-effort 路径。
 
 ### 6.2 定向变异
 

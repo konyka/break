@@ -164,6 +164,11 @@ typedef struct CoreAppRemoteStats {
     u64 voice_playback_frames;
     u64 voice_playback_samples;
     u64 voice_playback_write_failures;
+    u64 voice_server_accepted;
+    u64 voice_server_invalid;
+    u64 voice_server_frames;
+    u64 voice_server_concealed;
+    u64 voice_server_peak;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {

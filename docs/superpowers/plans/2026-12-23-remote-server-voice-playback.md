@@ -28,7 +28,7 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-server-voice-playback-design.md`
 
 - `engine/apps/core_app/core_app_remote.h`: append native receiver/output statistics.
 - `engine/apps/core_app/core_app_remote.c`: native receiver lifecycle, tick/flush, second stream, common write helper and stats.
-- `engine/tests/test_core_app_remote_peer.c`: deterministic native `0x4006`, one missing sequence, two invalid inputs and existing two-source relay.
+- `engine/tests/test_core_app_remote_peer.c`: deterministic native `0x4006`, one missing sequence, two invalid BRV2 inputs and existing two-source relay.
 - `engine/tests/test_core_app_remote_driver.c`: native stats-only and FAKE playback clients.
 - `engine/tests/test_core_app_remote_voice_server.cmake`: native stats-only real-peer contract.
 - `engine/tests/test_core_app_remote_voice_server_playback.cmake`: native + two relay source FAKE-render contract.
@@ -86,8 +86,7 @@ Append those five zero-valued fields to `network_client_stats`. Add zero asserti
 In `test_core_app_remote_peer.c`, add:
 
 ```c
-static bool peer_send_voice_server(RemoteTestPeer *peer, u32 sequence,
-                                   bool bad_frame, bool bad_version) {
+static bool peer_send_voice_server(RemoteTestPeer *peer, u32 sequence, bool bad_frame) {
     BreakVoiceFrame frame;
     u8 voice[BREAK_VOICE_MAX_DATAGRAM_SIZE];
     u32 size = 0u;
@@ -103,12 +102,11 @@ static bool peer_send_voice_server(RemoteTestPeer *peer, u32 sequence,
     if (break_voice_encode_adpcm(&frame, voice, sizeof(voice), &size) != BREAK_RUNTIME_OK)
         return false;
     if (bad_frame) voice[0] ^= 0xffu;
-    return peer_send(peer, BREAK_NET_MESSAGE_ID_CORE_VOICE, bad_version ? 2u : 1u,
-                     voice, size);
+    return peer_send(peer, BREAK_NET_MESSAGE_ID_CORE_VOICE, 1u, voice, size);
 }
 ```
 
-Add `voice_server_mix` as an accepted peer mode. Reuse the existing snapshot/full/ACK prelude and the 20-frame two-source relay. Before the relays, send native sequences `0..20` except `10`, then one bad BRV2 frame and one wrong-envelope-version frame. This yields 20 accepted native frames, one missing sequence for concealment and two invalid frames. Finish with the existing clock barrier and close. Do not wrap native packets in `0x4007`.
+Add `voice_server_mix` as an accepted peer mode. Reuse the existing snapshot/full/ACK prelude and the 20-frame two-source relay. Before the relays, send native sequences `0..20` except `10`, then two bad BRV2 frames. This yields 20 accepted native frames, one missing sequence for concealment and two invalid frames. Finish with the existing clock barrier and close. Do not wrap native packets in `0x4007`. Keep unsupported outer versions on the existing registry protocol-error path, outside this voice-best-effort test.
 
 Add driver mode `voice_server` with a NULL `voice_playback` config and a real client. Require `protocol_errors=0`, `voice_relays=42`, `voice_relay_invalid=1`, `voice_server_accepted=20`, `voice_server_invalid=2`, `voice_server_frames=20`, `voice_server_concealed >= 1`, `voice_server_peak > 5000`, all three playback counters zero and `voice_sources=2` in the trace. Print all these values to its report. Register `test_core_app_network_remote_voice_server` with `network;snowflake;core_app;voice` and timeout 180; include it in the Snowflake selection and change registration 65 → 66.
 
@@ -130,7 +128,6 @@ Add these client fields:
 ```c
 BreakVoiceReceiver *voice_server_receiver;
 u64 voice_server_next_pop_ms;
-u64 voice_server_protocol_invalid;
 ```
 
 Factor the existing relay stream settings into a shared value-returning helper:
@@ -149,11 +146,11 @@ static BreakVoiceStreamConfig remote_voice_stream_config(void) {
 }
 ```
 
-On the first version-1 `0x4006`, create `voice_server_receiver` with that config and set its next pop time from `SnowNowMonotonicMs()`. Wrong versions increment only `voice_server_protocol_invalid`. Push the exact payload, count an immediate INVALID as native invalid, pump 64 frames, and preserve best-effort voice behavior. `remote_dispatch` must route `BREAK_NET_MESSAGE_ID_CORE_VOICE` here without changing the relay branch.
+On the first version-1 `0x4006`, create `voice_server_receiver` with that config and set its next pop time from `SnowNowMonotonicMs()`. If a wrong version ever reaches dispatch, preserve the other handlers' protocol-error/INVALID behavior; the registry normally rejects it first. Push the exact payload, count an immediate INVALID as native invalid, pump 64 frames, and preserve best-effort voice behavior for malformed BRV1/BRV2 in a valid envelope. `remote_dispatch` must route `BREAK_NET_MESSAGE_ID_CORE_VOICE` here without changing the relay branch.
 
 Implement `remote_server_voice_pop(client, now_ms, &ready)`: pop one due `BreakVoicePlayback`, increment native concealed or ordinary frames and ordinary peak. Implement independent 10 ms tick/catch-up and final flush loops. Call native tick before `remote_voice_tick`'s existing `if (!voice_mixer) return OK`; call native flush before the same early return in `remote_voice_flush`. Do not add PCM writes in this task.
 
-Expose accepted and `receiver.invalid + voice_server_protocol_invalid` in both stats APIs. Destroy the native receiver in `core_app_remote_destroy`. Old relay receiver creation and destruction stay unchanged.
+Expose accepted and receiver-invalid plus any immediate payload rejection in both stats APIs, without double-counting receiver-reported malformed frames. Destroy the native receiver in `core_app_remote_destroy`. Old relay receiver creation and destruction stay unchanged.
 
 - [ ] **Step 5: Run native GREEN and old regressions**
 

@@ -644,6 +644,26 @@ static bool peer_reset_after_ready(RemoteTestPeer *peer, const char *port_path) 
            SnowSocketClose(peer->socket) == SNOW_OK;
 }
 
+static bool peer_send_voice_server(RemoteTestPeer *peer, u32 sequence, bool bad_frame) {
+    BreakVoiceFrame frame;
+    u8 voice[BREAK_VOICE_MAX_DATAGRAM_SIZE];
+    u32 size = 0u;
+    memset(&frame, 0, sizeof(frame));
+    frame.sequence = sequence;
+    frame.sample_rate = 48000u;
+    frame.channels = 1u;
+    frame.sample_count = BREAK_VOICE_MAX_SAMPLES;
+    for (u32 i = 0u; i < frame.sample_count; ++i) {
+        frame.samples[i] = (i16)lrint(6000.0 * sin(2.0 * 3.14159265358979323846 *
+                                                   1000.0 * (double)i / 48000.0));
+    }
+    if (break_voice_encode_adpcm(&frame, voice, sizeof(voice), &size) != BREAK_RUNTIME_OK) {
+        return false;
+    }
+    if (bad_frame) voice[0] ^= 0xffu;
+    return peer_send(peer, BREAK_NET_MESSAGE_ID_CORE_VOICE, 1u, voice, size);
+}
+
 /* One relayed 1 kHz tone frame of amplitude 3000. Every frame carries the
  * same samples, so two sources mixed in the same pop add in phase. */
 static bool peer_send_voice_relay(RemoteTestPeer *peer, u64 source, u32 sequence,
@@ -732,7 +752,8 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool combat_truncated = strcmp(mode, "combat_truncated") == 0;
     bool combat_trailing_zero = strcmp(mode, "combat_trailing_zero") == 0;
     bool combat_illegal_field = strcmp(mode, "combat_illegal_field") == 0;
-    bool voice_mix = strcmp(mode, "voice_mix") == 0;
+    bool voice_server_mix = strcmp(mode, "voice_server_mix") == 0;
+    bool voice_mix = strcmp(mode, "voice_mix") == 0 || voice_server_mix;
     bool combat_invalid = combat_wrong_outer_version || combat_truncated ||
                           combat_trailing_zero || combat_illegal_field;
     if (!coalesce && !partial && !welcome_rejected && !welcome_invalid && !trace_failure &&
@@ -841,6 +862,13 @@ static int peer_run(const char *port_path, const char *cert_file,
         if (ok) {
             ok = peer_next(&peer, &ack) &&
                  ack.message_id == BREAK_NET_MESSAGE_ID_WORLD_CONTROL;
+        }
+        if (voice_server_mix) {
+            for (u32 i = 0u; ok && i <= 20u; ++i) {
+                if (i != 10u) ok = peer_send_voice_server(&peer, i, false);
+            }
+            ok = ok && peer_send_voice_server(&peer, 21u, true) &&
+                 peer_send_voice_server(&peer, 22u, true);
         }
         for (u32 i = 0u; ok && i < 20u; ++i) {
             ok = peer_send_voice_relay(&peer, 7u, i, false, false) &&
@@ -997,7 +1025,7 @@ int main(int argc, char **argv) {
                 "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure|"
                 "combat_aspect|combat_aspect_before_snapshot|combat_aspect_schema_mismatch|"
                 "combat_aspect_trace_failure|combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
-                "combat_illegal_field|voice_mix\n");
+                "combat_illegal_field|voice_mix|voice_server_mix\n");
         return 2;
     }
     return peer_run(argv[1], argv[2], argv[3], argv[4]);
