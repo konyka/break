@@ -6741,6 +6741,7 @@ static void scenario_world_client_view(void) {
             if (client_view_other_slot(&peer_a, slot_a, &other) && other == slot_b) break;
             ok = world_send_control(&a, &peer_a, BREAK_WORLD_SESSION_CONTROL_ACK, &last_a) &&
                  world_receive_attempt(&a, &peer_a, &attempt);
+            if (!ok) break;
             last_a = attempt;
         }
         check(ok, "client_view_a_sees_both_slots");
