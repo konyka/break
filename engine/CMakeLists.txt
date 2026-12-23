@@ -6843,6 +6843,28 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_voice_server.cmake)
         set_tests_properties(test_core_app_network_remote_voice_server PROPERTIES
             LABELS "network;snowflake;core_app;voice" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_voice_server_playback
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_voice_server_playback
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_voice_server_playback.cmake)
+        set_tests_properties(test_core_app_network_remote_voice_server_playback PROPERTIES
+            LABELS "network;snowflake;core_app;voice" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_voice_server_null
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_voice_server_null
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app/deterministic.scenario
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_voice_server_null.cmake)
+        set_tests_properties(test_core_app_network_remote_voice_server_null PROPERTIES
+            LABELS "network;snowflake;core_app;voice" TIMEOUT 180)
         add_test(NAME test_core_app_remote_voice_playback_unit
                  COMMAND test_core_app_remote_driver --voice-playback-self-test)
         set_tests_properties(test_core_app_remote_voice_playback_unit PROPERTIES

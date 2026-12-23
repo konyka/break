@@ -1,0 +1,34 @@
+foreach(var CORE_APP REMOTE_PEER REMOTE_CLIENT WORK_DIR TLS_CERT TLS_KEY)
+    if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
+        message(FATAL_ERROR "${var} is required")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(good_psk "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+execute_process(
+    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/voice_server_playback.port"
+            "${TLS_CERT}" "${TLS_KEY}" voice_server_mix
+    COMMAND "${REMOTE_CLIENT}" "${WORK_DIR}/voice_server_playback.port"
+            "${WORK_DIR}/voice-server-playback.report" voice_server_playback --ca "${TLS_CERT}"
+    RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+unset(ENV{CORE_APP_TEST_PSK})
+list(GET results 0 peer_rc)
+list(GET results 1 client_rc)
+set(report "")
+if(EXISTS "${WORK_DIR}/voice-server-playback.report")
+    file(READ "${WORK_DIR}/voice-server-playback.report" report)
+endif()
+if(NOT peer_rc EQUAL 0 OR NOT client_rc EQUAL 0)
+    message(FATAL_ERROR
+        "voice_server_playback: peer=${peer_rc} client=${client_rc}\n${out}\n${err}\n${report}")
+endif()
+if(EXISTS "${WORK_DIR}/voice_server_playback.port")
+    message(FATAL_ERROR "voice_server_playback: peer left its port file")
+endif()
+string(FIND "${report}" "client failures=0" success_at)
+if(success_at LESS 0)
+    message(FATAL_ERROR "voice_server_playback: three-source render/stats failed\n${report}")
+endif()
+message(STATUS "production remote client mixed native server and two relay sources in FAKE audio")

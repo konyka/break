@@ -1382,7 +1382,7 @@ static int run_voice_server_stats(const char *port_path, const char *report_path
 }
 
 static int run_voice_playback(const char *port_path, const char *report_path,
-                              const char *ca_file) {
+                              const char *ca_file, bool expect_server) {
     FILE *report = fopen(report_path, "wb");
     if (!report) return 2;
     u16 port = 0u;
@@ -1426,13 +1426,19 @@ static int run_voice_playback(const char *port_path, const char *report_path,
             if (magnitude > render_peak) render_peak = magnitude;
         }
     }
-    const bool ok = result == BREAK_RUNTIME_OK && render_ok &&
+    const bool server_ok = !expect_server ||
+                           (stats.voice_server_accepted == 20u &&
+                            stats.voice_server_invalid == 2u &&
+                            stats.voice_server_frames == 20u &&
+                            stats.voice_server_concealed >= 1u &&
+                            stats.voice_server_peak > 5000u);
+    const bool ok = result == BREAK_RUNTIME_OK && render_ok && server_ok &&
                     stats.protocol_errors == 0u && stats.voice_relays == 42u &&
                     stats.voice_relay_invalid == 1u &&
-                    stats.voice_playback_frames >= 20u &&
+                    stats.voice_playback_frames >= (expect_server ? 41u : 20u) &&
                     stats.voice_playback_samples == stats.voice_playback_frames * 480u &&
                     stats.voice_playback_write_failures == 0u &&
-                    render_peak > 5000.0f / 32768.0f;
+                    render_peak > (expect_server ? 11000.0f : 5000.0f) / 32768.0f;
     fprintf(report,
             "voice_playback result=%d errors=%llu relays=%llu relay_invalid=%llu"
             " playback_frames=%llu"
@@ -1571,8 +1577,11 @@ int main(int argc, char **argv) {
     if (argc == 6 && strcmp(argv[3], "voice_server") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_voice_server_stats(argv[1], argv[2], argv[5]);
     }
-    if (argc == 6 && strcmp(argv[3], "voice_playback") == 0 && strcmp(argv[4], "--ca") == 0) {
-        return run_voice_playback(argv[1], argv[2], argv[5]);
+    if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
+        (strcmp(argv[3], "voice_playback") == 0 ||
+         strcmp(argv[3], "voice_server_playback") == 0)) {
+        return run_voice_playback(argv[1], argv[2], argv[5],
+                                  strcmp(argv[3], "voice_server_playback") == 0);
     }
     if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
         (strcmp(argv[3], "welcome_rejected") == 0 ||
@@ -1618,7 +1627,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_open_oom|aspect_open_failed --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT voice_server|voice_playback --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT voice_server|voice_playback|voice_server_playback --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;
 }

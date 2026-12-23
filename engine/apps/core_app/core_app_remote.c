@@ -61,6 +61,7 @@ struct CoreAppRemoteClient {
     BreakWorldSession *world_session;
     BreakVoiceMixer *voice_mixer;
     BreakVoiceReceiver *voice_server_receiver;
+    AudioPcmStreamHandle voice_server_stream;
     AudioPcmStreamHandle voice_stream;
     u64 voice_next_pop_ms;
     u64 voice_server_next_pop_ms;
@@ -2750,14 +2751,15 @@ static BreakVoiceStreamConfig remote_voice_stream_config(void) {
 }
 
 static BreakRuntimeError remote_voice_write(CoreAppRemoteClient *client,
+                                            AudioPcmStreamHandle stream,
                                             const i16 *samples, u32 sample_count) {
-    if (!client->voice_stream) return BREAK_RUNTIME_FAILED;
+    if (!stream) return BREAK_RUNTIME_FAILED;
     const u64 start_ms = SnowNowMonotonicMs();
     u32 offset = 0u;
     while (offset < sample_count) {
         u32 written = 0u;
         const AudioResult result = audio_pcm_stream_write_i16(
-            client->config.voice_playback, client->voice_stream,
+            client->config.voice_playback, stream,
             samples + offset, sample_count - offset, &written);
         if (result != AUDIO_OK) {
             client->stats.voice_playback_write_failures++;
@@ -2778,10 +2780,11 @@ static BreakRuntimeError remote_voice_write(CoreAppRemoteClient *client,
     return BREAK_RUNTIME_OK;
 }
 
-static BreakRuntimeError remote_voice_stream_open(CoreAppRemoteClient *client) {
-    if (!client->config.voice_playback || client->voice_stream) return BREAK_RUNTIME_OK;
+static BreakRuntimeError remote_voice_stream_open(CoreAppRemoteClient *client,
+                                                  AudioPcmStreamHandle *stream) {
+    if (!client->config.voice_playback || *stream) return BREAK_RUNTIME_OK;
     return audio_pcm_stream_open(client->config.voice_playback, 1u, AUDIO_BUS_MASTER, 1.0f,
-                                 &client->voice_stream) == AUDIO_OK
+                                 stream) == AUDIO_OK
                ? BREAK_RUNTIME_OK
                : BREAK_RUNTIME_FAILED;
 }
@@ -2805,7 +2808,8 @@ static BreakRuntimeError remote_voice_pop(CoreAppRemoteClient *client, u64 now_m
         }
     }
     if (client->voice_stream) {
-        result = remote_voice_write(client, playback.samples, playback.sample_count);
+        result = remote_voice_write(client, client->voice_stream,
+                                    playback.samples, playback.sample_count);
         if (result != BREAK_RUNTIME_OK) return result;
     }
     *out_ready = true;
@@ -2904,7 +2908,7 @@ bool core_app_remote_voice_playback_self_test(void) {
              queued == AUDIO_PCM_STREAM_FRAMES && ok;
         const u64 started = SnowNowMonotonicMs();
         const i16 one = 1;
-        ok = remote_voice_write(client, &one, 1u) == BREAK_RUNTIME_FAILED &&
+        ok = remote_voice_write(client, client->voice_stream, &one, 1u) == BREAK_RUNTIME_FAILED &&
              client->stats.voice_playback_write_failures == 1u &&
              client->stats.voice_playback_frames == 4u &&
              client->stats.voice_playback_samples == 1920u && ok;
@@ -2943,6 +2947,11 @@ static BreakRuntimeError remote_server_voice_pop(CoreAppRemoteClient *client, u6
                 client->stats.voice_server_peak = magnitude;
             }
         }
+    }
+    if (client->voice_server_stream) {
+        result = remote_voice_write(client, client->voice_server_stream,
+                                    playback.samples, playback.sample_count);
+        if (result != BREAK_RUNTIME_OK) return result;
     }
     *out_ready = true;
     return BREAK_RUNTIME_OK;
@@ -2987,6 +2996,9 @@ static BreakRuntimeError remote_server_voice_envelope(CoreAppRemoteClient *clien
             NULL, &config, &client->voice_server_receiver);
         if (created != BREAK_RUNTIME_OK) return created;
         client->voice_server_next_pop_ms = SnowNowMonotonicMs();
+        if (remote_voice_stream_open(client, &client->voice_server_stream) != BREAK_RUNTIME_OK) {
+            return BREAK_RUNTIME_FAILED;
+        }
     }
     const BreakRuntimeError pushed = break_voice_receiver_push(
         client->voice_server_receiver, envelope->payload, (u32)envelope->payload_size);
@@ -3067,7 +3079,9 @@ static BreakRuntimeError remote_voice_envelope(CoreAppRemoteClient *client,
         }
         client->voice_next_pop_ms = SnowNowMonotonicMs();
     }
-    if (remote_voice_stream_open(client) != BREAK_RUNTIME_OK) return BREAK_RUNTIME_FAILED;
+    if (remote_voice_stream_open(client, &client->voice_stream) != BREAK_RUNTIME_OK) {
+        return BREAK_RUNTIME_FAILED;
+    }
     result = break_voice_mixer_push(client->voice_mixer, source, frame, (u32)frame_size,
                                     SnowNowMonotonicMs());
     if (result == BREAK_RUNTIME_INVALID) {
@@ -3568,6 +3582,10 @@ void core_app_remote_destroy(CoreAppRemoteClient *client) {
         client->failed = true;
     }
     client->projectile_receiver = NULL;
+    if (client->voice_server_stream) {
+        (void)audio_pcm_stream_close(client->config.voice_playback, client->voice_server_stream);
+        client->voice_server_stream = 0u;
+    }
     if (client->voice_stream) {
         (void)audio_pcm_stream_close(client->config.voice_playback, client->voice_stream);
         client->voice_stream = 0u;

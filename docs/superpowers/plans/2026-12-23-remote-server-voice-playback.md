@@ -206,7 +206,7 @@ Create `test_core_app_remote_voice_server_null.cmake` with concurrent commands:
 ```cmake
 execute_process(
   COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
-          --scenario "${SCENARIO}" --max-frames 180
+          --assets "${ASSET_DIR}" --scenario "${SCENARIO}" --frames 180
           --network --bind 127.0.0.1:0 --world-replication --voice=fake --voice-relay
           --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
           --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
@@ -219,7 +219,7 @@ execute_process(
   RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
 ```
 
-Pass `SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app/deterministic.scenario`. Require both exit codes zero, port-file cleanup, server `voice_frames_sent >= 20`, client `errors=0`, `voice_relays=0`, native accepted/ordinary output at least 20, native peak above 1000, write failures zero, samples `480 * playback_frames`, and `playback_frames = native_frames + native_concealed` because this circuit has no relay input.
+Pass `SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app/deterministic.scenario` and `ASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app`. Require both exit codes zero, port-file cleanup, server `voice_frames_sent >= 20`, client `errors=0`, `voice_relays=0`, native accepted/ordinary output at least 20, native peak above 1000, write failures zero, samples `480 * playback_frames`, and `playback_frames = native_frames + native_concealed` because this circuit has no relay input.
 
 Register both tests, include them in the Snowflake selection and change registration 66 → 68.
 
