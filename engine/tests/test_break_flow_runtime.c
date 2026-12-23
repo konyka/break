@@ -192,6 +192,116 @@ TEST(targeted_post_preserves_default_and_targets_each_event_entity) {
     fixture_destroy(&f);
 }
 
+TEST(discard_entity_cancels_delay_without_touching_other_events) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    Entity other = fixture_spawn(&f);
+    ASSERT_TRUE(entity_valid(other));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_EVENT);
+    u32 event = add(&f, d);
+    u32 delay = add(&f, node(BREAK_FLOW_NODE_DELAY));
+    d = node(BREAK_FLOW_NODE_ENTITY_ADD_ITEM);
+    d.entity = f.actor;
+    d.item_id = 3u;
+    d.a = 1.0f;
+    u32 add_item = add(&f, d);
+    ASSERT_TRUE(event && delay && add_item);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     delay, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, delay, BREAK_FLOW_DELAY_EXEC_OUT,
+                     add_item, BREAK_FLOW_EXEC_IN));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 3u);
+
+    u64 now = break_flow_runtime_now_tick(runtime);
+    u64 sequence = break_flow_runtime_next_sequence(runtime);
+    u32 discarded = 0u;
+    ASSERT_EQ(break_flow_runtime_discard_entity(runtime, other, &discarded), BREAK_FLOW_OK);
+    ASSERT_EQ(discarded, 2u);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 1u);
+    ASSERT_EQ(break_flow_runtime_now_tick(runtime), now);
+    ASSERT_EQ(break_flow_runtime_next_sequence(runtime), sequence);
+    ASSERT_EQ(break_flow_runtime_discard_entity(runtime, other, &discarded), BREAK_FLOW_OK);
+    ASSERT_EQ(discarded, 0u);
+
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 1u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(discard_entity_is_allowed_after_graph_revision_changes) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    ASSERT_TRUE(event != 0u);
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
+    ASSERT_TRUE(add(&f, node(BREAK_FLOW_NODE_MATH_ADD)) != 0u);
+    u32 discarded = 99u;
+    ASSERT_EQ(break_flow_runtime_discard_entity(runtime, f.actor, &discarded), BREAK_FLOW_OK);
+    ASSERT_EQ(discarded, 1u);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 0u);
+    ASSERT_EQ(break_flow_runtime_next_sequence(runtime), 2u);
+    ASSERT_EQ(break_flow_runtime_discard_entity(runtime, ENTITY_NULL, &discarded),
+              BREAK_FLOW_INVALID);
+    ASSERT_EQ(discarded, 0u);
+    ASSERT_EQ(break_flow_runtime_discard_entity(runtime, f.actor, NULL), BREAK_FLOW_INVALID);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
+TEST(discard_entity_does_not_match_a_new_generation) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    Entity current = fixture_spawn(&f);
+    ASSERT_TRUE(entity_valid(current));
+    Entity old_generation = current;
+    old_generation.generation++;
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_EVENT);
+    u32 event = add(&f, d);
+    u32 delay = add(&f, node(BREAK_FLOW_NODE_DELAY));
+    d = node(BREAK_FLOW_NODE_ENTITY_ADD_ITEM);
+    d.entity = f.actor;
+    d.item_id = 3u;
+    d.a = 1.0f;
+    u32 add_item = add(&f, d);
+    ASSERT_TRUE(event && delay && add_item);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, event, BREAK_FLOW_EVENT_EXEC_OUT,
+                     delay, BREAK_FLOW_EXEC_IN));
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_EXEC, delay, BREAK_FLOW_DELAY_EXEC_OUT,
+                     add_item, BREAK_FLOW_EXEC_IN));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, old_generation, 1.0f),
+              BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, current, 1.0f), BREAK_FLOW_OK);
+    u32 discarded = 0u;
+    ASSERT_EQ(break_flow_runtime_discard_entity(runtime, old_generation, &discarded),
+              BREAK_FLOW_OK);
+    ASSERT_EQ(discarded, 1u);
+    ASSERT_EQ(break_flow_runtime_pending_count(runtime), 1u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
+    ASSERT_EQ(fixture_item_count(&f, current), 0u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
+    ASSERT_EQ(fixture_item_count(&f, current), 1u);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
 TEST(all_arithmetic_nodes_produce_hand_computed_results) {
     const f32 expected[4] = {6.5f, -1.5f, 10.0f, 0.625f};
     for (u32 i = 0u; i < 4u; i++) {
@@ -605,6 +715,9 @@ typedef struct {
     BreakFlowRuntime *runtime;
     Entity actor;
     BreakFlowError post;
+    BreakFlowError targeted;
+    BreakFlowError discard;
+    u32 discarded;
     BreakFlowError tick;
     BreakFlowError reset;
 } ThreadProbe;
@@ -612,6 +725,9 @@ typedef struct {
 static PLATFORM_THREAD_RET call_off_thread(PLATFORM_THREAD_ARG arg) {
     ThreadProbe *probe = (ThreadProbe *)arg;
     probe->post = break_flow_runtime_post(probe->runtime, 5u, probe->actor, 1.0f);
+    probe->targeted = break_flow_runtime_post_targeted(probe->runtime, 5u, probe->actor, 1.0f);
+    probe->discard = break_flow_runtime_discard_entity(probe->runtime, probe->actor,
+                                                       &probe->discarded);
     probe->tick = break_flow_runtime_tick(probe->runtime);
     probe->reset = break_flow_runtime_reset(probe->runtime);
     return PLATFORM_THREAD_RETURN;
@@ -631,6 +747,8 @@ TEST(non_owner_thread_cannot_mutate_runtime) {
     ASSERT_TRUE(platform_thread_create(&thread, call_off_thread, &probe));
     platform_thread_join(thread);
     ASSERT_EQ(probe.post, BREAK_FLOW_REJECTED);
+    ASSERT_EQ(probe.targeted, BREAK_FLOW_REJECTED);
+    ASSERT_EQ(probe.discard, BREAK_FLOW_REJECTED);
     ASSERT_EQ(probe.tick, BREAK_FLOW_REJECTED);
     ASSERT_EQ(probe.reset, BREAK_FLOW_REJECTED);
     ASSERT_EQ(break_flow_runtime_pending_count(runtime), 0u);
@@ -1482,6 +1600,9 @@ TEST(non_local_camera_active_activation_does_not_change_regular_state) {
 TEST_MAIN_BEGIN()
     RUN_TEST(event_math_and_sequence_drive_real_entity_actions);
     RUN_TEST(targeted_post_preserves_default_and_targets_each_event_entity);
+    RUN_TEST(discard_entity_cancels_delay_without_touching_other_events);
+    RUN_TEST(discard_entity_is_allowed_after_graph_revision_changes);
+    RUN_TEST(discard_entity_does_not_match_a_new_generation);
     RUN_TEST(all_arithmetic_nodes_produce_hand_computed_results);
     RUN_TEST(comparison_and_branch_select_true_then_false);
     RUN_TEST(equal_and_greater_comparisons_cover_true_and_false_branches);

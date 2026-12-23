@@ -706,6 +706,27 @@ BreakFlowError break_flow_runtime_post_targeted(BreakFlowRuntime *runtime, u32 e
     return post_scalar(runtime, event_key, entity, value, true);
 }
 
+BreakFlowError break_flow_runtime_discard_entity(BreakFlowRuntime *runtime, Entity entity,
+                                                 u32 *out_discarded) {
+    if (!out_discarded) return BREAK_FLOW_INVALID;
+    *out_discarded = 0u;
+    BreakFlowError owner = break_flow_runtime_check_owner(runtime);
+    if (owner != BREAK_FLOW_OK) return owner;
+    if (!entity_valid(entity) || entity.index == 0u) return BREAK_FLOW_INVALID;
+    u32 kept = 0u;
+    for (u32 i = 0u; i < runtime->event_count; ++i) {
+        const BreakFlowEvent event = runtime->events[i];
+        if (event.entity.index == entity.index &&
+            event.entity.generation == entity.generation) {
+            (*out_discarded)++;
+            continue;
+        }
+        runtime->events[kept++] = event;
+    }
+    runtime->event_count = kept;
+    return BREAK_FLOW_OK;
+}
+
 BreakFlowError break_flow_runtime_post_vector(BreakFlowRuntime *runtime, u32 event_key,
                                               Entity entity, MovieVec3 value) {
     BreakFlowError owner = break_flow_runtime_check_owner(runtime);

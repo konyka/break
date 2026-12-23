@@ -220,7 +220,7 @@ git commit -m "flow: add targeted scalar event posts"
       BreakFlowRuntime *runtime, Entity entity, u32 *out_discarded);
   ```
 
-- [ ] **Step 1: Write failing cancellation tests**
+- [x] **Step 1: Write failing cancellation tests**
 
 Build the same event → two-tick delay → AddItem graph as Task 1. Add:
 
@@ -229,7 +229,7 @@ TEST(discard_entity_cancels_delay_without_touching_other_events) {
     Fixture f;
     ASSERT_TRUE(fixture_make(&f));
     Entity other = fixture_spawn(&f);
-    Entity third = fixture_spawn(&f);
+    ASSERT_TRUE(entity_valid(other));
     BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_EVENT);
     u32 event = add(&f, d);
     u32 delay = add(&f, node(BREAK_FLOW_NODE_DELAY));
@@ -247,7 +247,7 @@ TEST(discard_entity_cancels_delay_without_touching_other_events) {
     ASSERT_NOT_NULL(runtime);
     ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, other, 1.0f), BREAK_FLOW_OK);
-    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, third, 1.0f), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_post_targeted(runtime, 5u, f.actor, 1.0f), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_pending_count(runtime), 3u);
 
@@ -265,7 +265,9 @@ TEST(discard_entity_cancels_delay_without_touching_other_events) {
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
     ASSERT_EQ(fixture_item_count(&f, other), 0u);
-    ASSERT_EQ(fixture_item_count(&f, third), 1u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 1u);
+    ASSERT_EQ(fixture_item_count(&f, other), 0u);
     break_flow_runtime_destroy(runtime);
     fixture_destroy(&f);
 }
@@ -304,6 +306,7 @@ TEST(discard_entity_does_not_match_a_new_generation) {
     Fixture f;
     ASSERT_TRUE(fixture_make(&f));
     Entity current = fixture_spawn(&f);
+    ASSERT_TRUE(entity_valid(current));
     Entity old_generation = current;
     old_generation.generation++;
     BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_EVENT);
@@ -332,6 +335,9 @@ TEST(discard_entity_does_not_match_a_new_generation) {
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
     ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
+    ASSERT_EQ(fixture_item_count(&f, current), 0u);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(fixture_item_count(&f, f.actor), 0u);
     ASSERT_EQ(fixture_item_count(&f, current), 1u);
     break_flow_runtime_destroy(runtime);
     fixture_destroy(&f);
@@ -346,7 +352,7 @@ probe->discard = break_flow_runtime_discard_entity(probe->runtime, probe->actor,
                                                    &probe->discarded);
 ```
 
-- [ ] **Step 2: Run RED before adding cancellation**
+- [x] **Step 2: Run RED before adding cancellation**
 
 Run:
 
@@ -356,7 +362,7 @@ cmake --build build-predict --target test_break_flow_runtime -j16
 
 Expected: compilation fails only because `break_flow_runtime_discard_entity` is undeclared.
 
-- [ ] **Step 3: Implement stable exact-generation cancellation**
+- [x] **Step 3: Implement stable exact-generation cancellation**
 
 Declare the API and implement this complete behavior without a graph-revision check:
 
@@ -385,7 +391,7 @@ BreakFlowError break_flow_runtime_discard_entity(
 
 Do not change `now_tick`, `next_sequence`, graph revision, actions, inputs, camera, or shake state.
 
-- [ ] **Step 4: Run GREEN and direct regression**
+- [x] **Step 4: Run GREEN and direct regression**
 
 Run:
 
@@ -398,9 +404,11 @@ ctest --test-dir build-predict --output-on-failure --no-tests=error \
 
 Expected: all pass, including non-owner rejection and revision-independent cleanup.
 
-- [ ] **Step 5: Verify cancellation mutations and commit**
+- [x] **Step 5: Verify cancellation mutations and commit**
 
 Temporarily stop after the first matching event; the permanent two-events-for-A test must fail with `discarded == 2` and A must retain a pending event. Restore. Temporarily match only `index`; the permanent same-index/new-generation test must fail because the current generation is discarded too. Restore. Temporarily reset `next_sequence=1`; the sequence assertion must fail. Restore and rerun Step 4.
+
+实施记录：取消测试沿用两 Actor 容量，A 使用 `other`、B 使用固定 Actor，未引入第三个 Actor；delay 同样在第三次 tick 到期。最终直接测试为 40/40，相关 CTest 为 3/3。只取消一项得到 38 个通过、2 个预期失败；只比较 index 得到 39 个通过、1 个预期失败；重置 sequence 得到 38 个通过、2 个预期失败。恢复后再次全部通过。
 
 ```bash
 git add engine/src/kernel/break_flow.h engine/src/kernel/break_flow_runtime.c \
