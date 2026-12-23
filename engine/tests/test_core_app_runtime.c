@@ -16,6 +16,7 @@
 #include <script/break_lua_internal.h>
 #include <script/break_lua_test_hooks.h>
 #include <kernel/break_flow.h>
+#include <kernel/break_kernel_combat.h>
 #include <platform/platform_fs.h>
 #include <physics/vehicle.h>
 
@@ -1720,6 +1721,128 @@ TEST(level_users_session_change_is_a_leave_then_a_join) {
     ASSERT_EQ(events.state_count, 1u);
     ASSERT_EQ(events.states[0].session, 101u);
     ASSERT_FLOAT_EQ(events.states[0].z, 0.0f, 1e-6);
+    sim_fixture_dispose(&fixture);
+}
+
+static u32 level_user_actor_class(SimFixture *fixture) {
+    BreakKernelClassDesc desc;
+    u32 class_id = 0u;
+    memset(&desc, 0, sizeof(desc));
+    desc.name = "RemoteUser";
+    if (break_kernel_register_class(fixture->actor_runtime, &desc, &class_id) != BREAK_KERNEL_OK) {
+        return 0u;
+    }
+    return class_id;
+}
+
+TEST(level_user_actors_follow_character_position) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserActors actors;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intent = level_intent(0u, 7u, 0, 0);
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    u32 class_id = level_user_actor_class(&fixture);
+    ASSERT_NEQ(class_id, 0u);
+    memset(&actors, 0, sizeof(actors));
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_user_actors_sync(&actors, fixture.world, fixture.actor_runtime,
+                                              class_id, &users),
+              BREAK_RUNTIME_OK);
+    Entity entity = actors.entities[0];
+    ASSERT_TRUE(world_entity_exists(fixture.world, entity));
+    i32 health = 0;
+    ASSERT_EQ(break_kernel_combat_health(fixture.actor_runtime, entity, &health), BREAK_KERNEL_OK);
+    ASSERT_EQ(health, BREAK_KERNEL_DEFAULT_HEALTH);
+    Vec3 *position = (Vec3 *)world_get_component(fixture.world, entity,
+                                                 BREAK_KERNEL_POSITION_COMPONENT);
+    ASSERT_NOT_NULL(position);
+    ASSERT_FLOAT_EQ(position->e[0], 0.9f, 1e-6);
+    ASSERT_FLOAT_EQ(position->e[1], 0.5f, 1e-6);
+    ASSERT_FLOAT_EQ(position->e[2], 0.0f, 1e-6);
+    users.slots[0].character.position = vec3(1.25f, 0.75f, 3.5f);
+    ASSERT_EQ(core_app_level_user_actors_sync(&actors, fixture.world, fixture.actor_runtime,
+                                              class_id, &users),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(actors.entities[0].index, entity.index);
+    ASSERT_EQ(actors.entities[0].generation, entity.generation);
+    ASSERT_FLOAT_EQ(position->e[0], 1.25f, 0.0f);
+    ASSERT_FLOAT_EQ(position->e[1], 0.75f, 0.0f);
+    ASSERT_FLOAT_EQ(position->e[2], 3.5f, 0.0f);
+    ASSERT_EQ(core_app_level_user_actors_clear(&actors, fixture.actor_runtime), BREAK_RUNTIME_OK);
+    sim_fixture_dispose(&fixture);
+}
+
+TEST(level_user_actors_match_slot_session_lifetime) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserActors actors;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intent = level_intent(0u, 7u, 0, 0);
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    u32 class_id = level_user_actor_class(&fixture);
+    ASSERT_NEQ(class_id, 0u);
+    memset(&actors, 0, sizeof(actors));
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_user_actors_sync(&actors, fixture.world, fixture.actor_runtime,
+                                              class_id, &users),
+              BREAK_RUNTIME_OK);
+    Entity first = actors.entities[0];
+    intent.session = 8u;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.leave_count, 1u);
+    ASSERT_EQ(events.join_count, 1u);
+    ASSERT_EQ(core_app_level_user_actors_sync(&actors, fixture.world, fixture.actor_runtime,
+                                              class_id, &users),
+              BREAK_RUNTIME_OK);
+    Entity second = actors.entities[0];
+    ASSERT_FALSE(world_entity_exists(fixture.world, first));
+    ASSERT_TRUE(world_entity_exists(fixture.world, second));
+    ASSERT_TRUE(first.index != second.index || first.generation != second.generation);
+    ASSERT_EQ(actors.sessions[0], 8u);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, NULL, 0u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_user_actors_sync(&actors, fixture.world, fixture.actor_runtime,
+                                              class_id, &users),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(world_entity_exists(fixture.world, second));
+    ASSERT_EQ(actors.entities[0].index, 0u);
+    ASSERT_EQ(actors.entities[0].generation, 0u);
+    ASSERT_EQ(actors.sessions[0], 0u);
+    sim_fixture_dispose(&fixture);
+}
+
+TEST(level_user_actors_clear_allows_a_fresh_level_join) {
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserActors actors;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent intent = level_intent(0u, 7u, 0, 0);
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    u32 class_id = level_user_actor_class(&fixture);
+    ASSERT_NEQ(class_id, 0u);
+    memset(&actors, 0, sizeof(actors));
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_user_actors_sync(&actors, fixture.world, fixture.actor_runtime,
+                                              class_id, &users),
+              BREAK_RUNTIME_OK);
+    Entity old = actors.entities[0];
+    ASSERT_EQ(core_app_level_user_actors_clear(&actors, fixture.actor_runtime), BREAK_RUNTIME_OK);
+    ASSERT_FALSE(world_entity_exists(fixture.world, old));
+    ASSERT_EQ(core_app_level_users_reset(&users, vec3(0.0f, 0.5f, 0.0f)), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &intent, 1u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_level_user_actors_sync(&actors, fixture.world, fixture.actor_runtime,
+                                              class_id, &users),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(world_entity_exists(fixture.world, actors.entities[0]));
+    ASSERT_TRUE(old.index != actors.entities[0].index ||
+                old.generation != actors.entities[0].generation);
+    ASSERT_EQ(core_app_level_user_actors_clear(&actors, fixture.actor_runtime), BREAK_RUNTIME_OK);
     sim_fixture_dispose(&fixture);
 }
 
@@ -6982,6 +7105,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_rejoin_resets_steps_and_last_input);
     RUN_TEST(level_users_leave_clears_the_slot);
     RUN_TEST(level_users_session_change_is_a_leave_then_a_join);
+    RUN_TEST(level_user_actors_follow_character_position);
+    RUN_TEST(level_user_actors_match_slot_session_lifetime);
+    RUN_TEST(level_user_actors_clear_allows_a_fresh_level_join);
     RUN_TEST(level_users_reject_invalid_intents);
     RUN_TEST(level_users_report_interact_presses_as_edges);
     RUN_TEST(level_users_seated_slot_keeps_input_and_counts_but_does_not_move);

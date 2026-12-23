@@ -94,6 +94,17 @@ struct CoreAppLevelUsers {
     Vec3 spawn;
 };
 
+typedef struct CoreAppLevelUserActors {
+    Entity entities[CORE_APP_LEVEL_USERS_MAX];
+    u64 sessions[CORE_APP_LEVEL_USERS_MAX];
+} CoreAppLevelUserActors;
+
+BreakRuntimeError core_app_level_user_actors_sync(CoreAppLevelUserActors *actors, World *world,
+                                                  BreakKernel *kernel, u32 class_id,
+                                                  const CoreAppLevelUsers *users);
+BreakRuntimeError core_app_level_user_actors_clear(CoreAppLevelUserActors *actors,
+                                                   BreakKernel *kernel);
+
 /* What one apply did, each list in ascending slot order. applied holds the
  * kept present intents as given (what a record file stores); states[i]
  * stepped with stepped_ax/ay[i], the slot's last input; joins

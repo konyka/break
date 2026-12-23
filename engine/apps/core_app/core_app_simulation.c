@@ -194,6 +194,69 @@ BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spaw
     return BREAK_RUNTIME_OK;
 }
 
+static BreakRuntimeError level_user_actor_error(BreakKernelError error) {
+    switch (error) {
+    case BREAK_KERNEL_INVALID: return BREAK_RUNTIME_INVALID;
+    case BREAK_KERNEL_CLOSED: return BREAK_RUNTIME_CLOSED;
+    case BREAK_KERNEL_OVERLOAD: return BREAK_RUNTIME_OVERLOAD;
+    case BREAK_KERNEL_OOM: return BREAK_RUNTIME_OOM;
+    case BREAK_KERNEL_TIMEOUT: return BREAK_RUNTIME_TIMEOUT;
+    case BREAK_KERNEL_STALE: return BREAK_RUNTIME_STALE;
+    case BREAK_KERNEL_REJECTED: return BREAK_RUNTIME_REJECTED;
+    default: return BREAK_RUNTIME_FAILED;
+    }
+}
+
+BreakRuntimeError core_app_level_user_actors_clear(CoreAppLevelUserActors *actors,
+                                                   BreakKernel *kernel) {
+    if (!actors || !kernel) return BREAK_RUNTIME_INVALID;
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        if (!entity_valid(actors->entities[i])) continue;
+        BreakKernelError result = break_kernel_despawn(kernel, actors->entities[i]);
+        if (result != BREAK_KERNEL_OK) return level_user_actor_error(result);
+        actors->entities[i] = ENTITY_NULL;
+        actors->sessions[i] = 0u;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_level_user_actors_sync(CoreAppLevelUserActors *actors, World *world,
+                                                  BreakKernel *kernel, u32 class_id,
+                                                  const CoreAppLevelUsers *users) {
+    if (!actors || !world || !kernel || !users) return BREAK_RUNTIME_INVALID;
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        const CoreAppLevelUserSlot *slot = &users->slots[i];
+        if (entity_valid(actors->entities[i]) &&
+            (!slot->live || actors->sessions[i] != slot->session)) {
+            BreakKernelError removed = break_kernel_despawn(kernel, actors->entities[i]);
+            if (removed != BREAK_KERNEL_OK) return level_user_actor_error(removed);
+            actors->entities[i] = ENTITY_NULL;
+            actors->sessions[i] = 0u;
+        }
+        if (!slot->live) continue;
+        if (!entity_valid(actors->entities[i])) {
+            BreakKernelSpawn spawn = {class_id, slot->character.position};
+            Entity entity = ENTITY_NULL;
+            BreakKernelError spawned = break_kernel_spawn(kernel, &spawn, &entity);
+            if (spawned != BREAK_KERNEL_OK) return level_user_actor_error(spawned);
+            Vec3 *position = (Vec3 *)world_add_component(world, entity,
+                                                         BREAK_KERNEL_POSITION_COMPONENT);
+            if (!position) {
+                (void)break_kernel_despawn(kernel, entity);
+                return BREAK_RUNTIME_FAILED;
+            }
+            *position = slot->character.position;
+            actors->entities[i] = entity;
+            actors->sessions[i] = slot->session;
+        }
+        Vec3 *position = (Vec3 *)world_get_component(world, actors->entities[i],
+                                                     BREAK_KERNEL_POSITION_COMPONENT);
+        if (!position) return BREAK_RUNTIME_STALE;
+        *position = slot->character.position;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
 static CoreAppLevelUserState level_user_state(const CoreAppLevelUserSlot *slot, u32 index,
                                               u32 flags) {
     CoreAppLevelUserState state;
