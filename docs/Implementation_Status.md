@@ -17714,3 +17714,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **QUIC**：`QUIC Weak Network` run `51220279410` **completed/success**。
 - **主 CI**：run `51220279460` 为 **completed/failure**，共 **21 success + 3 skipped + 4 cancelled，0 个产品测试失败**。四个 cancelled 为 `macOS native Metal (Clang)`、`iOS native Metal build-only`、`macOS Snowflake replication (Clang)`、`macOS Cocoa + MoltenVK (Clang)`；check-run 注解均为 `The job was not acquired by Runner of type hosted even after multiple attempts`，并附 macOS arm64 容量限制通知，均未执行任何步骤。
 - **证据边界**：上述主 CI failure 来自托管 runner 容量，不是 Area 断言失败。macOS/iOS 与远端 Snowflake 网络合同在该提交上仍为 **NOT RUN**；本机固定 Snowflake 三条真实回路不被提升为远端验收。Area 计划 Step 5/6 已完成，长期完整 CryENGINE parity 继续 active。
+
+
+## 姿态修正与 Area 最终提交的主 CI 补充（2026-12-23）
+
+- **姿态修正文档提交 `5b4b2dd5`**：主 CI run `51226356617` 为 **completed/failure**，共 **24 success + 3 skipped + 1 cancelled，0 个产品测试失败**。唯一取消项为 `macOS Snowflake replication (Clang)`（job `158228615188`）；其 `steps=0`、`runner_name` 为空，check-run 注解为 `The job was not acquired by Runner of type hosted even after multiple attempts`，并附 macOS arm64 容量限制通知。因此该提交没有远端 Snowflake 合同执行证据。
+- **Area 最终提交 `635ce58e`**：主 CI run `51227041937` 为 **completed/failure**，共 **23 success + 3 skipped + 2 cancelled，0 个产品测试失败**。取消项为 `macOS Snowflake replication (Clang)`（job `158230888023`）和 `iOS native Metal build-only`（job `158230888056`）；两者同样没有执行任何步骤、没有分配 runner，check-run 注解与上述容量原因相同。其余已运行作业均成功，包括 Linux、Windows、arm64 QEMU、sanitizer、macOS native Metal、macOS Cocoa + MoltenVK 和 macOS Redis。
+- **Windows 与 Proton**：`635ce58e` 的 `windows-d3d12` run `51227041773`、`proton-d3d12` run `51230284342` 均为 **completed/success**。这些结果不改写前一条 Area 提交的历史记录。
+- **边界**：上述 failure 是托管 runner 未接收作业导致的整体状态，不是断言或构建失败；不把整体 run 记为成功。`635ce58e` 的远端 Snowflake 网络合同与 iOS 构建仍为 **NOT RUN**，`5b4b2dd5` 的远端 Snowflake 网络合同也为 **NOT RUN**；原生 macOS 已运行作业只证明各自实际覆盖范围。长期完整 CryENGINE parity 继续 active。
