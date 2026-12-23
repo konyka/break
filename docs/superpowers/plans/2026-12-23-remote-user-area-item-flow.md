@@ -439,7 +439,7 @@ git commit -m "flow: discard pending events by entity"
   event=level_user_item tick=N generation=G slot=S entity=E entity_generation=H item=1 count=C
   ```
 
-- [ ] **Step 1: Add the deterministic replay fixture before production wiring**
+- [x] **Step 1: Add the deterministic replay fixture before production wiring**
 
 Create `core_app_level_users_item.scenario`:
 
@@ -462,10 +462,12 @@ foreach(tick RANGE 1 140)
     set(ay2 0)
     if(tick LESS_EQUAL 35)
         set(ay0 8)
-        set(ay1 8)
     endif()
     if(tick LESS_EQUAL 10)
         set(ax1 -8)
+    endif()
+    if(tick GREATER_EQUAL 11 AND tick LESS_EQUAL 60)
+        set(ay1 8)
     endif()
     if(tick LESS_EQUAL 30)
         set(ax2 -8)
@@ -485,11 +487,11 @@ endforeach()
 
 Before checking any new behavior, require a `level_user_area area=trigger kind=enter` line for each of slots 0, 1, and 2 so the RED cannot come from a fixture that never enters. Slot 0 enters at tick 34 and must receive exactly one item at tick 65, matching the local post 30 → item 61 baseline. Slot 1 also enters; parse its successful remote post tick and require its item at `post_tick + 31`. Slot 2 enters later and changes session at tick 80 before its delay expires: require one `kind=discarded` record for its old Entity, zero `level_user_item` lines for slot 2, and zero `flow kind=tick_failed` lines.
 
-Run the app with `--render=record --audio=record --fixed-step --level-users-replay`. Require two successful remote posts, one item for slot 0 and one for slot 1, and no local `event=item`, `event=flow kind=post key=1001`, `event=haptic area=`, or item/chaser `play_3d` caused by these remote users.
+Run the app with `--render=record --audio=record --fixed-step --level-users-replay`. Require three successful remote posts (the third is subsequently cancelled), one item for slot 0 and one for slot 1, and no local `event=item`, `event=flow kind=post key=1001`, `event=haptic area=`, or item/chaser `play_3d` caused by these remote users.
 
 Write `<Sequence Flags="4104" StartTime="0" EndTime="3"><Nodes/></Sequence>` into the work directory and repeat with `--movie`. Require remote Area traces to remain while all remote `kind=post` and `level_user_item` lines are absent. Register `test_core_app_level_users_item` beside the Area test with labels `headless;core_app` and timeout 120.
 
-- [ ] **Step 2: Add the real production Snowflake contract before production wiring**
+- [x] **Step 2: Add the real production Snowflake contract before production wiring**
 
 Create `core_app_remote_level_user_item.scenario`:
 
@@ -536,7 +538,7 @@ Require both exit codes to be zero. Require exactly one server line matching `ev
 
 Register `test_core_app_network_remote_level_user_item` beside the movement test with labels `network;snowflake;core_app;prediction` and timeout 180.
 
-- [ ] **Step 3: Run both new behavior contracts RED**
+- [x] **Step 3: Run both new behavior contracts RED**
 
 Run:
 
@@ -548,7 +550,7 @@ ctest --test-dir build-predict --output-on-failure --no-tests=error \
 
 Expected: both real runs exit their processes normally but fail their assertions because no remote `level_user_item` is produced. Do not proceed if the failure is missing assets, a build error, or a test-driver error.
 
-- [ ] **Step 4: Add the CI selection assertion RED**
+- [x] **Step 4: Add the CI selection assertion RED**
 
 Add to `test_ci_execution_semantics.cmake`:
 
@@ -562,7 +564,7 @@ endif()
 
 Run `ctest --test-dir build-predict --output-on-failure -R '^test_ci_execution_semantics$'`. Expected: RED because the workflow has no such selection. Then add the test to the Snowflake regex in `.github/workflows/ci.yml` and change both exact counts from 62 to 63. Do not weaken the token gate or claim the remote lane ran without credentials.
 
-- [ ] **Step 5: Preserve each remote Area event’s exact Entity**
+- [x] **Step 5: Preserve each remote Area event’s exact Entity**
 
 Add `Entity entity` to `CoreAppPendingLevelUserArea` and assign `pending->entity = entity` in `app_area_event`. Keep the bounded queue and exact eight Area traces unchanged.
 
@@ -575,7 +577,7 @@ bool level_user_item_valid[CORE_APP_LEVEL_USERS_MAX];
 
 Zero initialization means no observed inventory and no valid remote Actor.
 
-- [ ] **Step 6: Wrap Actor synchronization with old-Entity cancellation**
+- [x] **Step 6: Wrap Actor synchronization with old-Entity cancellation**
 
 Implement `app_sync_level_user_actors(CoreApp *app, u32 tick)` and use it at both existing production sync call sites. The helper must:
 
@@ -599,7 +601,7 @@ bool created = entity_valid(current) &&
 
 Level destruction continues to use `core_app_level_user_actors_clear`; whole Flow runtime destruction already cancels the level queue.
 
-- [ ] **Step 7: Post remote trigger enters through the targeted API**
+- [x] **Step 7: Post remote trigger enters through the targeted API**
 
 After writing each existing `level_user_area` trace, require trigger + enter + `!level->triggers_disabled` and an exact current Actor match with the pending Entity. Then call:
 
@@ -610,7 +612,7 @@ BreakFlowError flow = break_flow_runtime_post_targeted(
 
 Use `BREAK_FLOW_STALE` without calling the API if the current Actor no longer matches. Write `event=level_user_flow kind=post` only for `BREAK_FLOW_OK`; otherwise write `kind=post_failed` with the numeric status. Sight, leave, and disabled-trigger events never post. Do not enter the local pending-enter/sound/haptic path.
 
-- [ ] **Step 8: Observe authoritative remote inventory after Flow tick**
+- [x] **Step 8: Observe authoritative remote inventory after Flow tick**
 
 Implement `app_trace_level_user_items(CoreApp *app, u32 tick)` immediately after the existing local item observation and before remote intents are applied. For every valid slot, resolve its current Actor, query item 1 with `break_kernel_inventory_count`, and trace changes:
 
@@ -621,7 +623,7 @@ Implement `app_trace_level_user_items(CoreApp *app, u32 tick)` immediately after
 
 Commit the saved count only after a successful trace. A newly valid Actor starts at zero, so creation alone emits nothing. Keep local `event=item`, `user_items`, pickup audio, and checkpoint formats unchanged.
 
-- [ ] **Step 9: Run focused GREEN and CI semantics**
+- [x] **Step 9: Run focused GREEN and CI semantics**
 
 Run:
 
@@ -633,9 +635,11 @@ ctest --test-dir build-predict --output-on-failure --no-tests=error \
 
 Expected: all pass. The replay must show slot 0 item 65, slot 1 item `post+31`, slot 2 cancellation without stale retry, and no local effects. The real network test must show one authoritative remote item with no client inventory request.
 
-- [ ] **Step 10: Verify production mutations and commit**
+- [x] **Step 10: Verify production mutations and commit**
 
-Apply each temporary mutation independently and require the named test to fail: use ordinary post instead of targeted (replay/network item missing); ignore `NO_TRIGGERS` (movie replay gains an item); skip old-Entity discard (cancelled slot causes stale retry or an incorrect item); use only Entity index for identity (new-generation test fails); route into the local pending-enter path (local-isolation assertions fail). Restore exactly after each and rerun Step 9.
+Apply each temporary mutation independently and require the named test to fail: use ordinary post instead of targeted (replay item missing); ignore `NO_TRIGGERS` (movie replay posts three events); skip old-Entity discard (slot 2 cancellation missing); route into the local pending-enter path (local-isolation assertions fail). Restore exactly after each and rerun Step 9. The same-index/different-generation mutation is covered permanently in Task 2 rather than repeated with an unproven core_app trigger path.
+
+实施记录：初次 replay 夹具暴露 slot 1 未进入 Area，改为 tick 1..10 横移、11..60 前进后，三个 slot 都有 trigger enter；RED 为三个远端 post 均为 0。真实 Snowflake RED 为远端物品 0，CI 选择 RED 为缺少新场景。实现后 replay 为 slot 0 `34→65`、slot 1 `47→78`、slot 2 `60→80 discard`，NO_TRIGGERS 保留 Area trace 但没有 post/item；一次真实网络观测为 `357→388`，该 tick 不作为固定合同。最终 focused 为 8/8。普通 post 使 slot 0 入库断言失败；忽略 NO_TRIGGERS 产生三条 post；跳过取消使 slot 2 discard 缺失；误入本地 pending-enter 产生三个本地 item，均被捕获。一次 `if(false)` 变异只产生 unused-variable 编译错误，未计作行为证据，改为 `replaced && false` 后取得上述行为 RED。恢复后 focused 再次 8/8。
 
 ```bash
 git add engine/apps/core_app/core_app.c engine/CMakeLists.txt \

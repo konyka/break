@@ -112,6 +112,7 @@ typedef struct CoreAppPendingLevelUserArea {
     u32 slot;
     u32 area_id;
     BreakKernelAreaEvent kind;
+    Entity entity;
 } CoreAppPendingLevelUserArea;
 
 typedef struct CoreLevel {
@@ -151,6 +152,8 @@ typedef struct CoreLevel {
     CoreAppPendingLevelUserArea level_user_area_events[CORE_APP_LEVEL_USER_AREA_EVENT_CAP];
     u32 level_user_area_event_count;
     u32 dropped_level_user_area_events;
+    u32 level_user_items[CORE_APP_LEVEL_USERS_MAX];
+    bool level_user_item_valid[CORE_APP_LEVEL_USERS_MAX];
     Entity user;
     Entity chaser;
     u32 user_items;
@@ -1222,6 +1225,7 @@ static void app_area_event(u32 area_id, Entity entity, BreakKernelAreaEvent even
         pending->slot = slot;
         pending->area_id = area_id;
         pending->kind = event;
+        pending->entity = entity;
         return;
     }
 }
@@ -1236,6 +1240,22 @@ static BreakRuntimeError app_trace_level_user_areas(CoreApp *app, u32 tick) {
             " slot=%u area=%s kind=%s\n", tick, level->generation, pending->slot,
             pending->area_id == level->trigger_area ? "trigger" : "sight",
             pending->kind == BREAK_KERNEL_AREA_ENTER ? "enter" : "leave");
+        if (result != BREAK_RUNTIME_OK) return result;
+        if (pending->area_id != level->trigger_area ||
+            pending->kind != BREAK_KERNEL_AREA_ENTER || level->triggers_disabled) {
+            continue;
+        }
+        Entity current = level->level_user_actors.entities[pending->slot];
+        BreakFlowError flow = BREAK_FLOW_STALE;
+        if (current.index == pending->entity.index &&
+            current.generation == pending->entity.generation) {
+            flow = break_flow_runtime_post_targeted(level->flow, CORE_APP_AREA_FLOW_EVENT,
+                                                   pending->entity, 1.0f);
+        }
+        result = app_trace(app,
+            "COREAPPTRACE version=1 event=level_user_flow kind=%s tick=%u generation=%" PRIu64
+            " slot=%u key=%u status=%u\n", flow == BREAK_FLOW_OK ? "post" : "post_failed",
+            tick, level->generation, pending->slot, CORE_APP_AREA_FLOW_EVENT, (unsigned)flow);
         if (result != BREAK_RUNTIME_OK) return result;
     }
     level->level_user_area_event_count = 0u;
@@ -4016,6 +4036,73 @@ static const char *app_input_status_name(InputExtResult result) {
     }
 }
 
+static BreakRuntimeError app_sync_level_user_actors(CoreApp *app, u32 tick) {
+    CoreLevel *level = app->level;
+    Entity previous[CORE_APP_LEVEL_USERS_MAX];
+    u64 previous_sessions[CORE_APP_LEVEL_USERS_MAX];
+    memcpy(previous, level->level_user_actors.entities, sizeof(previous));
+    memcpy(previous_sessions, level->level_user_actors.sessions, sizeof(previous_sessions));
+    BreakRuntimeError result = core_app_level_user_actors_sync(
+        &level->level_user_actors, level->world, level->actor_runtime,
+        level->level_user_class_id, &level->level_users);
+    if (result != BREAK_RUNTIME_OK) return result;
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        const Entity current = level->level_user_actors.entities[i];
+        const bool replaced = entity_valid(previous[i]) &&
+            (previous[i].index != current.index ||
+             previous[i].generation != current.generation);
+        if (replaced) {
+            u32 discarded = 0u;
+            BreakFlowError flow = break_flow_runtime_discard_entity(level->flow, previous[i],
+                                                                    &discarded);
+            if (flow != BREAK_FLOW_OK) return BREAK_RUNTIME_FAILED;
+            level->level_user_items[i] = 0u;
+            level->level_user_item_valid[i] = false;
+            if (discarded > 0u) {
+                result = app_trace(app,
+                    "COREAPPTRACE version=1 event=level_user_flow kind=discarded tick=%u"
+                    " generation=%" PRIu64 " slot=%u old_session=%" PRIu64
+                    " entity=%u entity_generation=%u pending=%u\n", tick, level->generation,
+                    i, previous_sessions[i], previous[i].index, previous[i].generation, discarded);
+                if (result != BREAK_RUNTIME_OK) return result;
+            }
+        }
+        const bool created = entity_valid(current) &&
+            (!entity_valid(previous[i]) || previous[i].index != current.index ||
+             previous[i].generation != current.generation);
+        if (created) {
+            level->level_user_items[i] = 0u;
+            level->level_user_item_valid[i] = true;
+        }
+        if (!entity_valid(current)) level->level_user_item_valid[i] = false;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
+static BreakRuntimeError app_trace_level_user_items(CoreApp *app, u32 tick) {
+    CoreLevel *level = app->level;
+    if (!app->level_users_from_network && !app->level_users_replaying) return BREAK_RUNTIME_OK;
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        if (!level->level_user_item_valid[i]) continue;
+        const Entity current = level->level_user_actors.entities[i];
+        if (!entity_valid(current)) return BREAK_RUNTIME_STALE;
+        u32 items = 0u;
+        if (break_kernel_inventory_count(level->actor_runtime, current, CORE_APP_FLOW_ITEM,
+                                         &items) != BREAK_KERNEL_OK) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        if (items == level->level_user_items[i]) continue;
+        BreakRuntimeError result = app_trace(app,
+            "COREAPPTRACE version=1 event=level_user_item tick=%u generation=%" PRIu64
+            " slot=%u entity=%u entity_generation=%u item=%u count=%u\n",
+            tick, level->generation, i, current.index, current.generation,
+            CORE_APP_FLOW_ITEM, items);
+        if (result != BREAK_RUNTIME_OK) return result;
+        level->level_user_items[i] = items;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
 /* Gathers this tick's intents from the network hook or the replay log,
  * applies them and records exactly the ones the table kept. */
 static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
@@ -4063,9 +4150,7 @@ static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
     if (result != BREAK_RUNTIME_OK) return result;
     result = app_level_users_vehicle(app, tick, events);
     if (result != BREAK_RUNTIME_OK) return result;
-    result = core_app_level_user_actors_sync(&level->level_user_actors, level->world,
-                                             level->actor_runtime, level->level_user_class_id,
-                                             &level->level_users);
+    result = app_sync_level_user_actors(app, tick);
     if (result != BREAK_RUNTIME_OK) return result;
     if (app->level_users_record) {
         bool written = true;
@@ -4246,6 +4331,8 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
             level->user.index, CORE_APP_FLOW_ITEM, items);
         if (result != BREAK_RUNTIME_OK) return result;
     }
+    result = app_trace_level_user_items(app, tick);
+    if (result != BREAK_RUNTIME_OK) return result;
     result = app_tick_vehicle(app, tick, frame);
     if (result != BREAK_RUNTIME_OK) return result;
     if (!app_local_drives(level)) {
@@ -4290,9 +4377,7 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
         if (result != BREAK_RUNTIME_OK) return result;
     }
     if (app->level_users_from_network || app->level_users_replaying) {
-        result = core_app_level_user_actors_sync(&level->level_user_actors, level->world,
-                                                 level->actor_runtime, level->level_user_class_id,
-                                                 &level->level_users);
+        result = app_sync_level_user_actors(app, tick);
         if (result != BREAK_RUNTIME_OK) return result;
     }
     result = app_tick_ragdoll(app, tick, frame);

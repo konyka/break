@@ -6366,6 +6366,16 @@ endif()
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_level_users_area.cmake)
     set_tests_properties(test_core_app_level_users_area PROPERTIES
         LABELS "headless;core_app" TIMEOUT 120)
+    add_test(NAME test_core_app_level_users_item
+        COMMAND ${CMAKE_COMMAND}
+            -DCORE_APP=$<TARGET_FILE:core_app>
+            "-DCORE_APP_RUNNER=${CMAKE_CROSSCOMPILING_EMULATOR}"
+            -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+            -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_level_users_item.scenario
+            -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_level_users_item
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_level_users_item.cmake)
+    set_tests_properties(test_core_app_level_users_item PROPERTIES
+        LABELS "headless;core_app" TIMEOUT 120)
     add_test(NAME test_core_app_lifecycle_locomotion
         COMMAND ${CMAKE_COMMAND}
             -DCORE_APP=$<TARGET_FILE:core_app>
@@ -6976,6 +6986,18 @@ endif()
                 -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_level_user_move.cmake)
         set_tests_properties(test_core_app_network_remote_level_user_move PROPERTIES
+            LABELS "network;snowflake;core_app;prediction" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_level_user_item
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_level_user_item_server.scenario
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_level_user_item.scenario
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_level_user_item
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_level_user_item.cmake)
+        set_tests_properties(test_core_app_network_remote_level_user_item PROPERTIES
             LABELS "network;snowflake;core_app;prediction" TIMEOUT 180)
         add_test(NAME test_core_app_network_remote_input_fire_peer
             COMMAND ${CMAKE_COMMAND}
