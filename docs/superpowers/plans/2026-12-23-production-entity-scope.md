@@ -1,0 +1,362 @@
+# Production Entity Scope Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Make legacy publication and reliable log paths call `break_net_entity_scope_keep` for every prediction slot, rejecting unbound or wrong persistent identities without changing normal AOI behavior or wire bytes.
+
+**Architecture:** Move the existing slot-id map creation into prediction-slot setup so it exists independently of `--world-client-view`. Add a borrowed `BreakNetEntityScope` to the existing per-connection interest context and invoke it after all current physical rules. Expose that map through the existing test-only world view and use real binding removal to prove the production filter rejects an otherwise physically visible slot.
+
+**Tech Stack:** C11, `BreakNetEntityMap`, `BreakWorldSnapshotEntityFilter`, `CoreAppNetTransport`, CMake/CTest, Clang ASan+UBSan, existing Snowflake loopback tests.
+
+Spec: `docs/superpowers/specs/2026-12-23-production-entity-scope-design.md`.
+
+## Global Constraints
+
+- Do not integrate `break_aoi_compute` or a spatial grid; preserve the intentional 8-slot/u32-ring design.
+- Preserve existing fixed-object, distance, same-group, level-user, and unslotted rules and their normal wire output.
+- Use the same slot-id map for client-view merge and scope; do not allocate a second identity namespace.
+- No changes to Snowflake source, wire schemas, message IDs, client authority, or public network formats.
+- The production change must be preceded by observed RED on the same baseline. Test-only mutation of real map bindings is allowed; do not mock the filter result.
+- Legacy and reliable behavior must both be verified. Remote CI and token-gated lanes are reported only when actually executed.
+
+---
+
+## File Structure
+
+- `engine/apps/core_app/core_app_net_transport.h`: add the borrowed map pointer to `CoreAppNetWorldTestView`.
+- `engine/apps/core_app/core_app_net_transport.c`: own slot-id map lifecycle, per-pass scope, and final scope call.
+- `engine/tests/test_core_app_net_transport.c`: map-existence contract and real unbind rejection tests.
+- Documentation and status files listed in Task 3: behavior, evidence, and narrowed remaining boundaries.
+
+### Task 1: Make persistent slot IDs independent of client-view mode
+
+**Files:**
+- Modify: `engine/apps/core_app/core_app_net_transport.h:263-292`
+- Modify: `engine/apps/core_app/core_app_net_transport.c:1310-1378,1408-1449,5046-5087`
+- Test: `engine/tests/test_core_app_net_transport.c`
+
+**Interfaces:**
+- Consumes: existing `client_view_ids`, `client_view_slot_ids`, `world_prediction_slots`, and `world_prediction_slots_created`.
+- Produces: `CoreAppNetWorldTestView.prediction_ids`, a borrowed `BreakNetEntityMap *` valid for every created prediction world, with or without `--world-client-view`.
+
+- [ ] **Step 1: Add the failing map-existence test**
+
+Add this test near the other world-prediction tests and register it in `TEST_MAIN_BEGIN`:
+
+```c
+TEST(prediction_ids_exist_without_client_view) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey keys[3] = {0x7e01u, 0x7e02u, 0x7e03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    ASSERT_TRUE(world_interest_three_bodies(&fixture, "core_app_prediction_ids.port", false,
+                                            10u, keys, positions, slots));
+    CoreAppNetWorldTestView view;
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_NOT_NULL(view.prediction_ids);
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        BreakNetEntityId id = 0u;
+        u32 world_key = 0u;
+        Entity entity = ENTITY_NULL;
+        ASSERT_EQ(break_net_entity_map_id(view.prediction_ids, 1u,
+                                          view.prediction_slots[i], &id),
+                  BREAK_NET_ENTITY_OK);
+        ASSERT_TRUE(id != 0u);
+        ASSERT_EQ(break_net_entity_map_entity(view.prediction_ids, id, &world_key, &entity),
+                  BREAK_NET_ENTITY_OK);
+        ASSERT_EQ(world_key, 1u);
+        ASSERT_EQ(entity.index, view.prediction_slots[i].index);
+        ASSERT_EQ(entity.generation, view.prediction_slots[i].generation);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+```
+
+The fixture does not enable `world_client_view`, so the test proves the map exists independently of merge support.
+
+- [ ] **Step 2: Run RED for the missing test view field**
+
+Run:
+
+```bash
+cmake -S engine -B build-entity-scope -DCMAKE_BUILD_TYPE=Debug \
+  -DENGINE_RHI_BACKEND=opengl -DENGINE_BUILD_TESTS=ON \
+  -DENGINE_BUILD_FUZZ_SMOKE=ON -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DCORE_APP_ENABLE_NETWORK=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake
+cmake --build build-entity-scope --target test_core_app_net_transport -j16
+```
+
+Expected: compilation fails because `CoreAppNetWorldTestView` has no member `prediction_ids`. Do not proceed on an unrelated fixture error.
+
+- [ ] **Step 3: Move map creation into prediction-slot setup**
+
+Add `#include <ecs/net_entity_map.h>` to `core_app_net_transport.h`. Add the borrowed field to `CoreAppNetWorldTestView` and assign `out->prediction_ids = transport->client_view_ids` in `core_app_net_transport_world_for_test`.
+
+Move `BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u}` plus `break_net_entity_map_create` and the slot-bind loop out of `net_client_view_create` and into the end of `net_world_create_prediction_slots`, immediately before `world_prediction_slots_created = true`. Bind every `world_prediction_slots[i]` into `client_view_slot_ids[i]` with `world_key=1`. `net_client_view_create` must only require that the map already exists and construct the merge; `net_client_view_destroy` retains the single destroy/reset path.
+
+- [ ] **Step 4: Run map and merge regression**
+
+Run:
+
+```bash
+cmake --build build-entity-scope --target test_core_app_net_transport core_app test_core_app_remote_driver -j16
+./build-entity-scope/test_core_app_net_transport
+ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
+  -R '^(test_core_app_net_transport|test_core_app_network_remote_client_view|test_core_app_network_world_level_users)$'
+```
+
+Expected: the new map test and all existing client-view/level-user tests pass, including merge and rebaseline.
+
+- [ ] **Step 5: Commit Task 1**
+
+```bash
+git add engine/apps/core_app/core_app_net_transport.h \
+  engine/apps/core_app/core_app_net_transport.c \
+  engine/tests/test_core_app_net_transport.c \
+  docs/superpowers/plans/2026-12-23-production-entity-scope.md
+git commit -m "core_app: create prediction entity ids for all modes"
+```
+
+### Task 2: Reject unbound slots through the production scope predicate
+
+**Files:**
+- Modify: `engine/apps/core_app/core_app_net_transport.c:252-272,1630-1731`
+- Test: `engine/tests/test_core_app_net_transport.c`
+
+**Interfaces:**
+- Consumes: Task 1 map and `core_app_net_transport_world_prediction_view_for_test`.
+- Produces: `CoreAppNetPredictionInterest.scope`, used as the final `break_net_entity_scope_keep` check after all existing rules.
+
+- [ ] **Step 1: Add failing legacy and reliable unbind tests**
+
+Add this helper and both test registrations. `slots[1]` is within the viewer's radius before and after unbinding, so only the missing persistent identity can explain its removal:
+
+```c
+static void prediction_scope_unbound_slot_culls(bool reliable) {
+    AspectTransportFixture fixture;
+    const BreakConnectionKey keys[3] = {0x7e01u, 0x7e02u, 0x7e03u};
+    const i32 positions[3] = {0, 5, 100};
+    int slots[3] = {-1, -1, -1};
+    ASSERT_TRUE(world_interest_three_bodies(&fixture,
+        reliable ? "core_app_scope_unbound_reliable.port" : "core_app_scope_unbound_legacy.port",
+        reliable, 10u, keys, positions, slots));
+    core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+    CoreAppNetWorldTestView view;
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_NOT_NULL(view.prediction_ids);
+    BreakWorldSnapshot *snapshot =
+        break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+    ASSERT_NOT_NULL(snapshot);
+    BreakWorldSnapshot *before =
+        core_app_net_transport_world_prediction_view_for_test(fixture.transport, keys[1], snapshot);
+    ASSERT_NOT_NULL(before);
+    ASSERT_TRUE(break_world_snapshot_has_entity(before, view.prediction_slots[slots[1]]));
+
+    BreakNetEntityId released = 0u;
+    ASSERT_EQ(break_net_entity_map_id(view.prediction_ids, 1u,
+                                      view.prediction_slots[slots[1]], &released),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_release(view.prediction_ids, released), BREAK_NET_ENTITY_OK);
+    BreakWorldSnapshot *after =
+        core_app_net_transport_world_prediction_view_for_test(fixture.transport, keys[1], snapshot);
+    ASSERT_NOT_NULL(after);
+    ASSERT_TRUE(break_world_snapshot_has_entity(after, view.prediction_slots[slots[0]]));
+    ASSERT_FALSE(break_world_snapshot_has_entity(after, view.prediction_slots[slots[1]]));
+    ASSERT_FALSE(break_world_snapshot_has_entity(after, view.prediction_slots[slots[2]]));
+    break_world_snapshot_release(before);
+    break_world_snapshot_release(after);
+    break_world_snapshot_release(snapshot);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(prediction_scope_unbound_slot_is_culled) {
+    prediction_scope_unbound_slot_culls(false);
+}
+
+TEST(prediction_scope_unbound_slot_is_culled_reliable) {
+    prediction_scope_unbound_slot_culls(true);
+}
+```
+
+- [ ] **Step 2: Run both tests and verify behavioral RED**
+
+Run:
+
+```bash
+cmake --build build-entity-scope --target test_core_app_net_transport -j16
+./build-entity-scope/test_core_app_net_transport
+```
+
+Expected: both new tests fail because the just-released slot remains in `after`. This proves the missing production scope check, not a fixture problem.
+
+- [ ] **Step 3: Add the borrowed scope and final predicate**
+
+Add `BreakNetEntityScope scope` to `CoreAppNetPredictionInterest`. In `net_world_prediction_keep_user`, after setting the other fields, set:
+
+```c
+interest->scope.map = t->client_view_ids;
+interest->scope.world_key = 1u;
+interest->scope.ids = t->client_view_slot_ids;
+interest->scope.count = CORE_APP_NET_MAX_CONNECTIONS;
+```
+
+At the end of `net_world_prediction_keep`, after all current physical rules have passed, replace the slot's unconditional `return true` with:
+
+```c
+return break_net_entity_scope_keep(&interest->scope, snapshot, entity);
+```
+
+Do not pass fixed objects through this scope, change the other early returns, or add a fallback `return true` for missing bindings.
+
+- [ ] **Step 4: Run both GREEN tests and existing interest regressions**
+
+Run:
+
+```bash
+cmake --build build-entity-scope --target test_core_app_net_transport core_app test_core_app_remote_driver -j16
+./build-entity-scope/test_core_app_net_transport
+ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
+  -R '^(test_core_app_net_transport|test_core_app_network_world_prediction_interest|test_core_app_network_world_reliable_prediction_interest|test_core_app_network_world_level_users|test_core_app_network_remote_client_view)$'
+```
+
+Expected: both new tests and all existing legacy/reliable/client-view regressions pass with no change in normal visibility or wire output.
+
+- [ ] **Step 5: Verify the scope-specific mutation and commit**
+
+Temporarily replace the final scope call with `return true`; both unbind tests must fail because the released slot reappears. Restore the exact scope call and rerun Step 4. Then commit:
+
+```bash
+git add engine/apps/core_app/core_app_net_transport.c \
+  engine/tests/test_core_app_net_transport.c \
+  docs/superpowers/plans/2026-12-23-production-entity-scope.md
+git commit -m "core_app: validate prediction slots through entity scope"
+```
+
+### Task 3: Documentation, sanitizer, full gate, and delivery
+
+**Files:**
+- Modify: `docs/design/ecs_snapshot_replication_aoi.md`
+- Modify: `docs/design/runtime_world_aoi_integration.md`
+- Modify: `docs/design/core_app_integration.md`
+- Modify: `docs/cross_engine/missing_capabilities.md`
+- Modify: `docs/cross_engine/cryengine_parity_status.md`
+- Modify: `docs/Implementation_Status.md`
+- Modify: `docs/superpowers/specs/2026-12-23-production-entity-scope-design.md`
+- Modify: `docs/superpowers/plans/2026-12-23-production-entity-scope.md`
+- Modify: `engine/tests/test_status_ledger.py`
+
+- [ ] **Step 1: Record behavior and narrow the ledger**
+
+Document the map lifecycle, final filter order, independent client-view mode, legacy/reliable shared predicate, and real unbind test. Do not claim `break_aoi_compute`, BRWD/aspect identity encoding, or new AOI semantics.
+
+Add a delivered row using the actual Task 2 short commit, capability `生产 prediction slot 持久身份 scope 校验`, anchor `break_net_entity_scope_keep(&interest->scope` in `engine/apps/core_app/core_app_net_transport.c`, and test `prediction_scope_unbound_slot_is_culled`. Replace the open row `AOI scope 谓词未被生产调用` with `break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）`; keep existing references and historical dated text unchanged. Update `DELIVERED`/`OPEN` in `test_status_ledger.py` to exactly match.
+
+Run:
+
+```bash
+python3 engine/tests/test_status_ledger.py .
+python3 engine/tests/verify_status_ledger.py .
+```
+
+Expected: 60 delivered rows, 15 open rows, 32 kept rows, zero findings.
+
+- [ ] **Step 2: Run focused ASan+UBSan**
+
+Configure and build the sanitizer tree, then run:
+
+```bash
+cmake -S engine -B build-entity-scope-asan -DCMAKE_BUILD_TYPE=Debug \
+  -DCMAKE_C_COMPILER=clang -DENGINE_RHI_BACKEND=opengl \
+  -DENGINE_BUILD_TESTS=ON -DENGINE_BUILD_FUZZ_SMOKE=ON \
+  -DENGINE_USE_ASAN=ON -DENGINE_USE_UBSAN=ON \
+  -DBREAK_ENABLE_SNOWFLAKE=ON -DCORE_APP_ENABLE_NETWORK=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake
+cmake --build build-entity-scope-asan --target \
+  test_core_app_net_transport core_app test_core_app_remote_driver -j16
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+ctest --test-dir build-entity-scope-asan --output-on-failure --no-tests=error \
+  -R '^(test_core_app_net_transport|test_core_app_network_world_prediction_interest|test_core_app_network_world_reliable_prediction_interest|test_core_app_network_remote_client_view)$'
+```
+
+Expected: 4/4 PASS with no sanitizer/leak diagnostic.
+
+- [ ] **Step 3: Build all targets and run full CTest**
+
+Build the default target and every registered fuzz target:
+
+```bash
+cmake --build build-entity-scope -j16
+cmake --build build-entity-scope -j16 --target \
+  fuzz_scene_serial fuzz_net_packet fuzz_decode_image fuzz_vfs_pak \
+  fuzz_asset_gltf fuzz_mycompose_tree fuzz_mycompose_intent \
+  fuzz_core_app_checkpoint fuzz_core_app_scenario fuzz_core_app_network \
+  fuzz_core_app_identity_shared fuzz_world_delta_wire \
+  fuzz_runtime_metrics_decode fuzz_runtime_metrics_retry_load \
+  fuzz_runtime_metrics_decompress fuzz_prediction_wire fuzz_break_combat_wire \
+  fuzz_projectile_replica fuzz_physics_replay_context \
+  fuzz_core_app_character_prediction fuzz_break_online_voice \
+  fuzz_crash_symbols fuzz_crash_record fuzz_crash_cluster fuzz_break_xml \
+  fuzz_update_manifest fuzz_http_head fuzz_break_identity_directory_wire \
+  fuzz_break_identity_directory_cache fuzz_editor_remote
+ctest --test-dir build-entity-scope --output-on-failure --no-tests=error -j3
+```
+
+Expected: zero FAIL. Record actual registered/PASS/SKIP counts and require only documented conditional skips.
+
+- [ ] **Step 4: Run repository contracts and commit documentation**
+
+Run:
+
+```bash
+ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
+  -R '^(test_status_ledger|test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_core_app_contract_compat|test_core_app_ctest_config_contract)$'
+python3 engine/tests/verify_status_ledger.py .
+git diff --check origin/master...HEAD
+```
+
+Expected: 7/7 PASS, Git ledger zero findings, no whitespace error. Record actual RED/GREEN and gate results in `Implementation_Status.md`, update plan checkboxes, and commit with `docs: record production entity scope`.
+
+- [ ] **Step 5: Reverify final documentation HEAD**
+
+Require a clean worktree and rerun the default/fuzz build, unfiltered CTest, and the seven contracts on the exact documentation HEAD:
+
+```bash
+cmake --build build-entity-scope -j16
+cmake --build build-entity-scope -j16 --target \
+  fuzz_scene_serial fuzz_net_packet fuzz_decode_image fuzz_vfs_pak \
+  fuzz_asset_gltf fuzz_mycompose_tree fuzz_mycompose_intent \
+  fuzz_core_app_checkpoint fuzz_core_app_scenario fuzz_core_app_network \
+  fuzz_core_app_identity_shared fuzz_world_delta_wire \
+  fuzz_runtime_metrics_decode fuzz_runtime_metrics_retry_load \
+  fuzz_runtime_metrics_decompress fuzz_prediction_wire fuzz_break_combat_wire \
+  fuzz_projectile_replica fuzz_physics_replay_context \
+  fuzz_core_app_character_prediction fuzz_break_online_voice \
+  fuzz_crash_symbols fuzz_crash_record fuzz_crash_cluster fuzz_break_xml \
+  fuzz_update_manifest fuzz_http_head fuzz_break_identity_directory_wire \
+  fuzz_break_identity_directory_cache fuzz_editor_remote
+ctest --test-dir build-entity-scope --output-on-failure --no-tests=error -j3
+ctest --test-dir build-entity-scope --output-on-failure --no-tests=error \
+  -R '^(test_status_ledger|test_repo_naming_contract|test_source_encoding|test_ci_execution_semantics|test_core_app_naming_contract|test_core_app_contract_compat|test_core_app_ctest_config_contract)$'
+python3 engine/tests/verify_status_ledger.py .
+git diff --check origin/master...HEAD
+git status --short
+```
+
+Then merge the isolated `production-entity-scope` branch into `master` with `--ff-only`, rerun the same full build/fuzz/CTest and seven contracts on the merged SHA in the main worktree, and clean up the isolated worktree and branch. Do not force-push.
+
+- [ ] **Step 6: Push and record actual remote results**
+
+Run:
+
+```bash
+git fetch origin
+git merge-base --is-ancestor origin/master HEAD
+git push origin master
+git ls-remote origin refs/heads/master
+git rev-parse HEAD
+```
+
+Require matching SHAs and a clean worktree. Query actual CI, Windows D3D12, Proton and Snowflake results. Record success, cancellation, missing token and NOT RUN boundaries honestly; keep the long-lived CryENGINE parity goal active.
