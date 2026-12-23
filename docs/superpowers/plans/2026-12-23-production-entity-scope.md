@@ -350,7 +350,7 @@ Expected: 7/7 PASS, Git ledger zero findings, no whitespace error. Record actual
 
 实施记录：七项合同 **7/7 PASS（248.19 秒）**，Git 台账 **60 rows，0 findings**，两个 whitespace 检查均通过。实际 RED/GREEN、sanitizer、完整默认门禁与剩余边界已写入 `Implementation_Status.md`。
 
-- [ ] **Step 5: Reverify final documentation HEAD**
+- [x] **Step 5: Reverify final documentation HEAD**
 
 Require a clean worktree and rerun the default/fuzz build, unfiltered CTest, and the seven contracts on the exact documentation HEAD:
 
@@ -378,7 +378,9 @@ git status --short
 
 Then merge the isolated `production-entity-scope` branch into `master` with `--ff-only`, rerun the same full build/fuzz/CTest and seven contracts on the merged SHA in the main worktree, and clean up the isolated worktree and branch. Do not force-push.
 
-- [ ] **Step 6: Push and record actual remote results**
+实施记录：最终隔离 HEAD `d4e05ee8` 的默认/29 fuzz 构建、完整 CTest **715 = 711 PASS + 4 SKIP + 0 FAIL（433.69 秒）**、七项合同 **7/7（232.98 秒）**、Git 台账和干净工作区检查通过。主 worktree fast-forward 后以相同 Snowflake/OpenGL 配置全新构建，完整 CTest **715 = 711 PASS + 4 SKIP + 0 FAIL（430.21 秒）**、七项合同 **7/7（236.56 秒）**；隔离 worktree 与功能分支已清理。
+
+- [x] **Step 6: Push and record actual remote results**
 
 Run:
 
@@ -391,3 +393,5 @@ git rev-parse HEAD
 ```
 
 Require matching SHAs and a clean worktree. Query actual CI, Windows D3D12, Proton and Snowflake results. Record success, cancellation, missing token and NOT RUN boundaries honestly; keep the long-lived CryENGINE parity goal active.
+
+实施记录：首轮推送 `1fd861b8..d4e05ee8` 后 `ls-remote` 与本地 HEAD 一致、左右计数 0 0。主 CI run `51293848902` 为 **20 success + 3 skipped + 5 cancelled，0 个产品失败作业**；五个 macOS/iOS 项均因托管 runner 未接收、零步骤取消。Windows run `51293848823` 与 Proton run `51297822076` 均 success。Snowflake job `158451565846` 同样零步骤取消，远端网络验收 **NOT RUN**；本推送未触发 QUIC。实际结果已写入 `Implementation_Status.md`，最终状态文档提交须重新完整复验后再推送，长期 parity 继续 active。
