@@ -79,7 +79,7 @@ BreakFlowError break_flow_runtime_discard_entity(
 - `kind == BREAK_KERNEL_AREA_ENTER`；
 - 当前没有 `NO_TRIGGERS`。
 
- sight enter、trigger leave、被电影禁用的 trigger 不产生物品事件。`NO_TRIGGERS` 只抑制 Flow/物品效果，既有 Area 诊断 trace 保留。
+sight enter、trigger leave、被电影禁用的 trigger 不产生物品事件。`NO_TRIGGERS` 只抑制 Flow/物品效果，既有 Area 诊断 trace 保留。
 
 远端 Flow post 写独立的 `event=level_user_flow` trace，包含 success/failure、slot、事件键和状态；不得伪造成本地 `event=flow kind=post key=1001`，也不得触发本地 haptic、chaser 音效或本地 `target_in_sight`。
 
