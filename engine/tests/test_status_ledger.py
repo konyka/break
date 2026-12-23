@@ -116,6 +116,7 @@ DELIVERED = (
     ('de78776e', '远端关卡用户 kernel Actor 与 Area enter/leave'),
     ('55d49a12', '远端关卡用户 Area/Flow 自身背包（targeted post 与旧代取消）'),
     ('81234a93', '生产 prediction slot 持久身份 scope 校验'),
+    ('f536d925', '生产客户端对端语音 PCM 播放'),
 )
 OPEN = (
     'editor 的 aspect 接线',
@@ -126,7 +127,7 @@ OPEN = (
     '跨机、公网与实体平台验收',
     '多副本目录服务与跨实例状态交接',
     '按连接选择性公开 `key_id`',
-    '对端语音经音频设备播放',
+    '对端语音真实听测与声卡验收',
     '服务端读取合并的视角组件 19/20（交互与视线）',
     '梯子、抓重物与趴下圆柱限制',
     'break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）',

@@ -3540,3 +3540,13 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **变异**：临时把最后一步改成 `return true`，精确恢复 **177 PASS + 2 FAIL**；还原 scope 调用后重新取得 **179/179** 与网络 **5/5**。
 
 仍不接 `break_aoi_compute` 或空间网格，不修改 Snowflake、BRWD/aspect 持久身份编码、消息 ID、schema 或客户端权限，也不交付跨 World 换级身份迁移。完整普通构建、sanitizer、全量 CTest 与远端工作流以 `docs/Implementation_Status.md` 的实际结果为准。长期完整 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-23）：生产客户端对端语音 PCM 播放
+
+- **配置与生命周期**：`5325c6f1` 在 `CoreAppRemoteConfig` 增加借用 `AudioSystem *voice_playback`，默认 NULL 保持统计-only。`7ba567b5` 在第一条合法 relay 时以 48 kHz 单声道 master bus 懒创建 PCM stream，client destroy 先关 stream 再销毁 mixer。`f536d925` 让生产 `run_remote_client` 在 `--connect --voice-relay` 时拥有 AudioSystem，并保证 client/stream 先销毁、AudioSystem 后销毁。服务端 `--voice-relay` 行为不变。
+- **CLI**：`--audio=null` 创建明确的 null 后端用于确定性回路；`--audio=device` 使用默认或 `--audio-device` 指定输出，创建失败、未知名称或 miniaudio `Null` 后端都拒绝，不静默退回统计-only；remote `--audio=record` 明确拒绝。`test_core_app_remote_voice_options` 还用 `NULL Playback Device` 证明 Null 后端不能冒充真实设备。
+- **播放与背压**：普通和 concealment 帧都写入 `audio_pcm_stream_write_i16`。部分写入继续等待，每 1 ms 检查一次，单帧上限 2000 ms；超时或音频错误增加 `voice_playback_write_failures` 并经 tick/flush 传播，不把部分帧计作成功。`voice_playback_frames/samples/write_failures` 只追加在既有统计末尾。
+- **TDD**：self-test 先链接 RED，合法 48 kHz 夹具下覆盖四帧及 concealed 输出和满 ring 约 2 秒超时。真实 peer 初版为 42 relays、`playback_frames=0`、`render_peak=0`，lazy open 后 FAKE render 出现两路混合峰值。生产 null 初版为 server-only CLI 冲突，接线后 unit/FAKE/null/options/legacy/auth/world **7/7 PASS**。跳过写入、跳过 concealed、接受部分写入、移除 lazy open、恢复 server-only、允许 record、接受 Null 后端均 RED 并恢复；提前销毁 AudioSystem 在 ASan 下精确报 `heap-use-after-free`。
+
+真实听测、声卡、Opus、空间化及完整 CryENGINE parity 不在本切片。Snowflake、wire、ADPCM、抖动和混音规则未改；完整 sanitizer、完整 CTest 与远端结果以 `Implementation_Status.md` 的实际记录为准。

@@ -449,11 +449,11 @@ git commit -m "core_app: enable remote voice playback"
 - Modify: `docs/superpowers/plans/2026-12-23-remote-client-voice-playback.md`
 - Modify: `engine/tests/test_status_ledger.py`
 
-- [ ] **Step 1: Record behavior and narrow the ledger**
+- [x] **Step 1: Record behavior and narrow the ledger**
 
 Document the borrowed/owned AudioSystem split, lazy stream lifecycle, ordinary+concealment writes, 2000 ms backpressure, CLI mapping, FAKE-render/null evidence, and real listening boundary. Keep historical dated text unchanged except the current-status line at `missing_capabilities.md:208`.
 
-Change line 208 to say playback is delivered by the actual Task 3 commit and the remaining boundary is real listening/sound-card validation. Add a delivered row to `cryengine_parity_status.md` using the actual Task 3 short commit, capability `生产客户端对端语音 PCM 播放`, anchor file `engine/apps/core_app/core_app_remote.c`, anchor literal `audio_pcm_stream_write_i16`, and registered test `test_core_app_network_remote_voice_playback`.
+Change line 208 to say playback is delivered by the actual Task 3 commit and the remaining boundary is real listening/sound-card validation. Add a delivered row to `cryengine_parity_status.md` using the actual Task 3 short commit, capability `生产客户端对端语音 PCM 播放`, anchor file `engine/apps/core_app/main.c`, anchor literal `config->voice_playback = playback`, and registered test `test_core_app_network_remote_voice_playback`.
 
 Replace open row `对端语音经音频设备播放` with `对端语音真实听测与声卡验收`, referencing `docs/cross_engine/missing_capabilities.md:208`. Update `DELIVERED` and `OPEN` in `engine/tests/test_status_ledger.py` to exactly match. Expected ledger: **61 delivered, 15 open, 32 kept, 0 findings**.
 
@@ -464,7 +464,7 @@ python3 engine/tests/test_status_ledger.py .
 python3 engine/tests/verify_status_ledger.py .
 ```
 
-- [ ] **Step 2: Run focused ASan+UBSan**
+- [x] **Step 2: Run focused ASan+UBSan**
 
 ```bash
 cmake -S engine -B build-voice-playback-asan -DCMAKE_BUILD_TYPE=Debug \
@@ -483,7 +483,9 @@ ctest --test-dir build-voice-playback-asan --output-on-failure --no-tests=error 
 
 Expected: 7/7 PASS, no sanitizer/leak diagnostics.
 
-- [ ] **Step 3: Build all targets and run full CTest**
+实施记录：最终恢复代码的 ASan+UBSan focused **7/7 PASS（2.57 秒）**，无 sanitizer/leak 诊断。提前销毁 AudioSystem 的变异在同一构建树精确报 `heap-use-after-free`，恢复后普通 focused 与 sanitizer focused 均通过。Scoped 自查未发现新的产品缺陷，未启动独立 reviewer。
+
+- [x] **Step 3: Build all targets and run full CTest**
 
 ```bash
 cmake --build build-voice-playback -j16
@@ -504,7 +506,9 @@ ctest --test-dir build-voice-playback --output-on-failure --no-tests=error -j3
 
 Expected baseline after four new registrations: **719 registered**, with only the four established conditional skips. Record actual PASS/SKIP/time rather than assuming the count.
 
-- [ ] **Step 4: Run contracts and commit documentation**
+实施记录：默认全部目标和 29 个显式 fuzz 目标构建成功，未过滤 CTest **719 = 715 PASS + 4 SKIP + 0 FAIL（426.15 秒）**，fuzz label **37 项**，四个 SKIP 均为既有配置项。
+
+- [x] **Step 4: Run contracts and commit documentation**
 
 ```bash
 ctest --test-dir build-voice-playback --output-on-failure --no-tests=error \
@@ -514,6 +518,8 @@ git diff --check origin/master...HEAD
 ```
 
 Expected: 7/7 PASS, 61 Git rows, zero findings, no whitespace errors. Record actual RED/GREEN and gates in `Implementation_Status.md`, update spec status and plan checkboxes, then commit with `docs: record remote voice playback`.
+
+实施记录：七项合同 **7/7 PASS（224.24 秒）**，Git 台账 **61 rows，0 findings**，whitespace 检查通过。RED/GREEN、变异、sanitizer、全量 CTest 与剩余边界已写入 `Implementation_Status.md`。
 
 - [ ] **Step 5: Reverify final documentation HEAD**
 

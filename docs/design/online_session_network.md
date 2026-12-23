@@ -962,3 +962,12 @@ Controller 随后在 clean committed HEAD `4757c8a4` 完整构建并运行未过
 ## 现状核对（2026-12-22）
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-23）：生产客户端播放对端语音
+
+在既有 `0x4007` relay → `BreakVoiceMixer` 之后，生产客户端新增 AudioSystem PCM 输出。`--connect --voice-relay` 是播放 opt-in；不带该选项的客户端仍只更新原统计。`--audio=null` 提供显式无声后端，`--audio=device` / `--audio-device` 选择真实输出，但 Null fallback、未知名称和 record 都拒绝。Snowflake、relay wire、消息 ID 和服务端转发不变。
+
+每条合法 relay 的 mixer 初始化同时懒建 PCM stream。普通与 concealment 帧全量写入，部分写入按 1 ms 间隔等待，单帧上限 2000 ms，失败经 tick/flush 返回。AudioSystem 由生产 `run_remote_client` 持有，remote 仅借用；销毁顺序为 client/stream → AudioSystem。
+
+证据分层：真实 mixer self-test 验证 concealed 和满 ring 超时；真实 peer + FAKE render 验证两路混合样本；生产 CLI + null 后端验证 relay/mixer/playback 计数一致。`test_core_app_remote_voice_playback`、`test_core_app_network_remote_voice_playback_null` 已加入 Snowflake 选择，实际远端执行仍取决于 runner/token。真实听测、跨机和声卡验收仍 NOT RUN。

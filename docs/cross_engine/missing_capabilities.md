@@ -205,7 +205,7 @@
   - 扩展事件、音乐、HRTF、DSP 链没有生产调用者：`core_app` 仍用 `audio_play_3d_source`（`core_app_audio.c:419`），拾取声只发 PLAY_3D、不跟随用户移动。
   - 没有任何听测结论，没有真实麦克风/扬声器验证（`audio_extended.md:16`、`:386`）；arm64 只有 QEMU 证据（`:453`）。
   - 语音编码只有 IMA ADPCM（BRV2），没有 Opus；多声道 AEC 与立体声参考未做（`audio_extended.md:211`、`:223`）。
-  - 对端混音器自 2026-12-23 起接入生产客户端 `--connect`（`0x4007` 转发按来源进 `BreakVoiceMixer`，此前缺口见 `core_app_integration.md:1776`）；混音结果尚不经音频设备播放。
+  - 对端混音器自 2026-12-23 起接入生产客户端 `--connect`（`0x4007` 转发按来源进 `BreakVoiceMixer`，此前缺口见 `core_app_integration.md:1776`）；`f536d925` 已把普通与 concealment 混音帧经 AudioSystem PCM stream 播放，仍有 FAKE render 与 null 后端证据。真实听测与声卡验收未做。
   - 音频资产管线：未核实。
 
 ### 11. 资产 / 热重载
@@ -1954,3 +1954,12 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 映射存在性测试先编译 RED，随后 direct **177/177**。legacy/reliable 解绑测试先取得 **177 PASS + 2 FAIL**，接入后 **179/179**，网络 focused **5/5**；最终谓词改回 `return true` 的变异再次得到两项失败，恢复后全绿。正常可见性、delta、wire schema、消息 ID 和 Snowflake 未变。
 
 因此只关闭“core_app 已计算生产视图但未执行持久身份 scope 校验”这一缺口。`break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装仍是有意不接 core_app 的开放边界；BRWD/aspect 持久身份编码、跨 World 换级身份迁移、跨机/实体平台验收均不因此交付。旧日期段落保持原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；sanitizer、完整 CTest 与远端工作流不预写。
+
+
+## 补充（2026-12-23）：只关闭对端语音 PCM 播放接线
+
+`5325c6f1`、`7ba567b5`、`f536d925` 将生产客户端的混合语音接入 AudioSystem PCM stream：lazy open、普通/concealment 全帧写入、2000 ms 有界背压、tick/flush 错误传播，以及生产 CLI 的 AudioSystem 所有权与销毁顺序。`--voice-relay` 在 remote 上成为播放 opt-in，`--audio=null|device` 与 `--audio-device` 复用既有选项；record、未知名称和 Null 后端均拒绝。
+
+因此旧缺口中的“混音结果不经音频设备播放”已关闭为 PCM 数据路径。真实 peer + FAKE render 证明两路混合样本，生产 null 回路证明播放帧等于普通加 concealment 帧且样本数按 480 对齐。无播放配置的新计数仍为零，旧 voice_mix 行为未改变。
+
+仍开放：真实听测与声卡验收、Opus、空间化、跨采样率听感、跨机和远端 Snowflake 实际执行。旧日期段落保持原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；sanitizer、完整 CTest 与远端结果不预写。

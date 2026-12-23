@@ -455,3 +455,14 @@ START 命令携带初始 pan，但不写 `pan_snapshot`：`spatial_begin_start` 
 - 2026-11-20 补充：前瞻式动态限幅。核心新增 `break_editor_doc_audio_limit_dynamic`（逐样本增益，前瞻窗决定衰减、一阶释放恢复），音频页 `editor-audio-dyn-limit` 按钮（-1 dBFS / 5 ms / 50 ms）；安静部分不再因一个瞬态而整体降低。设计见 `docs/superpowers/specs/2026-11-20-editor-audio-lookahead-limiter-design.md`。“前瞻式动态限幅”由此交付（逐样本 dBFS 界，非 dBTP）。
 - 2026-11-20 补充：过采样域动态限幅。核心新增 `break_editor_doc_audio_limit_dynamic_true_peak`，所需增益取自 4 倍重建信号（复用真峰值测量的核），因此采样间峰值也被约束；音频页 `editor-audio-dyn-tp-limit` 按钮。设计见 `docs/superpowers/specs/2026-11-20-editor-audio-tp-dynamic-design.md`。“过采样域限幅”由此交付。仍缺：真实听测。
 - 2026-11-20 补充：arm64 验证。arm64 lane 新增二十三项音频测试（二十二个可执行目标共 348 个分项，加宿主 realtime 契约），统一选择达到一百三十一项。改动前干净容器交叉基线与改动后原生 focused 均为 23/23，无新增 skip。QEMU 下通过只说明同一 arm64 构建内 DSP 管线自洽，不证明跨架构逐位一致的输出，也不代表 arm64 真机实时期限；真实音频设备、core_app 语音通道与编辑器音频不在覆盖内。
+
+
+## 补充（2026-12-23）：对端语音混音接入 PCM 输出
+
+`CoreAppRemoteClient` 现在可把 `BreakVoiceMixer` 的输出送入既有 live PCM stream，而非只统计 `voice_peak`。播放系统由调用方借给 remote；生产 `core_app --connect --voice-relay` 拥有该系统。第一条合法 relay 时以 48 kHz 单声道 master bus、volume 1 打开 stream，client destroy 关闭 stream，调用方随后销毁 AudioSystem。默认未配置时仍为统计-only。
+
+普通帧与接收器生成的 concealment 帧都写入 `audio_pcm_stream_write_i16`，避免补偿音频只存在于计数中。ring 暂时写满时按 1 ms 间隔继续，单帧总等待不超过 2000 ms；超时或其它音频错误显式失败并增加 `voice_playback_write_failures`，部分写入不增加成功帧/样本计数。tick 与结束前 flush 均传播错误。
+
+self-test 以真实 mixer 的普通/补偿序列和 FAKE render 验证四帧共 1920 个样本及最后一帧静音补偿，并在满 ring 无消费者时取得约 2 秒有界失败。真实 `voice_mix` peer + FAKE AudioSystem 进一步验证两路混合峰值进入渲染输出，生产 `--audio=null` 回路验证 `playback_frames = mixed_frames + mixed_concealed`、`playback_samples = 480 × playback_frames`。未知设备、`record` 和显式 `NULL Playback Device` 均拒绝。
+
+这些是 PCM 数据路径证据，不是听测或声卡证据。Opus、空间化、真实扬声器/麦克风与完整跨采样率听感不在本切片。
