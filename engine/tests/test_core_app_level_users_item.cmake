@@ -41,7 +41,7 @@ file(WRITE "${movie}" "<Sequence Flags=\"4104\" StartTime=\"0\" EndTime=\"3\"><N
 
 function(run_item_replay suffix)
     set(extra "")
-    if(suffix STREQUAL "movie")
+    if("${suffix}" STREQUAL "movie")
         set(extra --movie "${movie}")
     endif()
     execute_process(
