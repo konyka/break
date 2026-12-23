@@ -113,13 +113,14 @@ DELIVERED = (
     ('b36ec634', '开火方向取客户端视角（BRCF 方向由 `view_yaw/view_pitch` 生成）'),
     ('c6f2833f', '远端关卡用户进出载具（交互键经 BRPI 第三轴）'),
     ('c578e208', '生产客户端混音对端语音（`0x4007` → `BreakVoiceMixer`）'),
+    ('de78776e', '远端关卡用户 kernel Actor 与 Area enter/leave'),
 )
 OPEN = (
     'editor 的 aspect 接线',
     '权威 simulation 合并',
     '完整资产链',
     '`break_aoi` 网格接入 `core_app`（有意不接）',
-    '远端用户与区域、物品、chaser 的交互，用户间碰撞、渲染与存档',
+    '远端用户与物品、chaser 的交互，用户间碰撞、渲染与存档',
     '跨机、公网与实体平台验收',
     '多副本目录服务与跨实例状态交接',
     '按连接选择性公开 `key_id`',
@@ -149,6 +150,7 @@ KEPT = (
     ('docs/design/core_app_integration.md', 49, '尚无 World 实例'),
     ('docs/design/core_app_integration.md', 57, '完整生产客户端仍未接入'),
     ('docs/design/core_app_integration.md', 1776, '仍缺：对端语音混音、按对端静音'),
+    ('docs/design/core_app_integration.md', 2264, '不是关卡 World 实体、不注册 kernel actor'),
     ('docs/design/runtime_message_model.md', 248, '当前文档明确此 service 尚不存在'),
     ('docs/design/runtime_message_model.md', 250, '当前 reassembler 只支持 reset/destroy，无 timeout/eviction'),
     ('docs/design/runtime_network.md', 19, '生产客户端预测回滚集成'),

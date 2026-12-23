@@ -3494,10 +3494,21 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
   - 远端司机在车上时服务端不推进其人物步数，客户端的人物预测仍按 ax/ay 步进，每个确认了新输入、而步数未推进的快照都会重置预测（计入 `predict_timing_resyncs`）；同一输入 tick 的快照正常对账。同日后续修复：在车上的槽仍计步数（人物不移动），客户端的步数对齐检查因此成立，快照把预测校正到底盘位置而不是重置（`level_users_seated_slot_keeps_input_and_counts_but_does_not_move`）。客户端仍按 ax/ay 预测人物走动，每个快照都会产生一次校正；没有两进程测试证明 `predict_timing_resyncs` 保持为 0。
   - 关卡检查点只记录本地司机；远端司机与关卡用户一样不进入检查点：保存时若是远端用户在驾驶，恢复后载具为空。
 
-仍缺：远端用户与区域、物品、chaser 的交互；远端司机的客户端预测；用户间碰撞；远端用户的渲染与存档。
+仍缺：远端用户的区域事件到 Flow 的通用映射、物品、chaser 的交互；远端司机的客户端预测；用户间碰撞；远端用户的渲染与存档。
 
 ## 补充（2026-12-23）：客户端锁存两条移动输入之间的交互按下
 
 - **问题**：上一小节的客户端只写本条输入时交互键是否按住。移动输入每个 World 快照才产生一条，快照间隔几十到上百帧，于是两条输入之间的点按丢失，按住跨过多条输入也只被服务端认作一次，联网时上下车不可靠。
 - **改动**：`core_app_remote_input` 在应用 scenario 键事件时用 `core_app_actions_interact_pressed`（与开火的 `core_app_actions_fire_pressed` 同一套 `break_kernel_action_map_event_pressed` 判定）计数交互按下。`core_app_remote_input_move` 每有一次未发送的按下就输出一条 `az = 1`，紧接着的一条输出 `az = 0`，使服务端每次按下都看到一个"未按→按住"的边沿；两次按下排队时依次为 1、0、1、0。按住不放不再重复发送；发出按下的下一条输入即报告松开，即使键仍按着。`core_app_remote_input_done` 要求所有按下及其后的松开都已产生，客户端的移动排空才开始，结束前的最后一次上下车不会丢失。锁存只在产生移动输入的客户端开启（`core_app_remote_input_set_latch_interact`，`core_app_remote_open` 按 `--level-users` 设置）：其它客户端没有东西会消费锁存，若照样计数，scenario 里一次 `e` 点按就会让 done 永不成立、运行以 quit 超时失败（复审第二轮指出，补测 `interact_presses_do_not_hold_a_client_without_movement_inputs` 先判红）。关卡切换期间的按下在下一个关卡接受后作为第一次按下发出。服务端与 BRPI 不变。`core_app_remote_input_move` 的输入参数因此不再是 const。
 - **合同**：`move_input_latches_an_interact_press_between_inputs`（`test_core_app_remote_input`）：两个快照之间的点按在下一条输入为 1、再下一条为 0；跨多个快照的按住只产生一次 1；同一快照前的两次点按依次输出 1、0、1、0。先提交并判红（`de5ecf7e`），实现 `32476e9c` 后 30/30。复审（`agent-948`）指出 quit 前的按下被丢弃：客户端在 scenario 结束即进入排空，不再产生输入；补测"quit 前一帧的点按"（`09c7b338`，RED）并让 `core_app_remote_input_done` 等待按下发完。三个变异（不计数按下、发送后不插入松开、done 不等待按下）各使该测试判红。
+
+
+## 补充（2026-12-23）：远端关卡用户接入 kernel Area
+
+- **Actor 投影**：`CoreAppLevelUserActors`（`core_app_simulation.{h,c}`）按槽号和 session 对齐 World Entity 与 kernel Actor。join 创建带 `Position` 的实体，leave 销毁，session swap 先销毁旧实体再创建新实体，关卡销毁在 `break_kernel_level_close` 前清理。使用无 `lua_module` 的 `RemoteUser` class，避免远端 Actor 进入本地 User 脚本 tick；网络 World schema 和 Snowflake 不变。
+- **位置时序**：人物与上下车更新后同步一次；物理步把远端司机放到底盘后、Area tick 前再同步一次。区域包含与 0.25 m 滞后继续只由 `break_kernel_area_tick` 计算，没有第二套区域查询。
+- **trace**：本地用户以外的精确 Entity 匹配进入固定容量队列，`break_kernel_area_tick` 后按回调顺序写 `event=level_user_area tick=N generation=G slot=S area=trigger|sight kind=enter|leave`；despawn 的 leave 也在同一批写出。远端 enter 不设置本地 `target_in_sight`、不产生 `key=1001` Flow post、区域音效或 haptic。远端 trigger 的通用 Flow 语义仍是独立后续决策。
+- **TDD**：三个直接测试先因投影 API 缺失编译失败，随后覆盖位置、join/leave、session swap 和 clear/rejoin。真实 replay 在旧生产代码上正常退出但没有任何 `level_user_area`，以此取得行为 RED；现在精确要求八条事件：gen1 sight enter、trigger enter/leave、tick 80 session swap 的 sight leave/enter，gen2 sight enter、trigger enter/leave。replay 同时要求本地 Flow/音效/haptic 次数为零。删除 sight 接线的变异使合同只剩四条 trigger 事件并判红，恢复后通过。
+- **实测**：`test_core_app_runtime` 154/154；普通 focused（Area、载具、runtime、lifecycle）4/4；完整普通 CTest 619 项为 615 PASS + 4 个既有条件 SKIP + 0 FAIL；Clang ASan+UBSan+LSan focused 3/3，无诊断。固定 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 的生产移动、World level-users、角色预测三条真实回路 3/3。
+
+仍缺：远端 trigger 到 Flow 的通用映射、物品拾取、chaser 对远端用户的感知/目标选择、用户间碰撞、渲染与存档。上文 2026-11-30 的“不是 World 实体、不注册 kernel actor”是该日历史边界；完整 CryENGINE parity、其它实体平台和远端 CI 不由本切片声明。

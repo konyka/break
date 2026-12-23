@@ -65,6 +65,7 @@
 | 开火方向取客户端视角（BRCF 方向由 `view_yaw/view_pitch` 生成） | `b36ec634` | `engine/apps/core_app/core_app_remote_input.c` | `sin(input->view_yaw) * cos_pitch` | `test_core_app_remote_input` |
 | 远端关卡用户进出载具（交互键经 BRPI 第三轴） | `c6f2833f` | `engine/apps/core_app/core_app.c` | `app_level_users_vehicle` | `test_core_app_level_users_vehicle` |
 | 生产客户端混音对端语音（`0x4007` → `BreakVoiceMixer`） | `c578e208` | `engine/apps/core_app/core_app_remote.c` | `remote_voice_envelope` | `test_core_app_network_remote_voice_mix` |
+| 远端关卡用户 kernel Actor 与 Area enter/leave | `de78776e` | `engine/apps/core_app/core_app.c` | `core_app_level_user_actors_sync` | `test_core_app_level_users_area` |
 
 ## 仍开放
 
@@ -74,7 +75,7 @@
 | 权威 simulation 合并 | `docs/design/ecs_snapshot_replication_aoi.md:278`、`:287`、`docs/cross_engine/missing_capabilities.md:81`、`:1375` |
 | 完整资产链 | `docs/design/ecs_snapshot_replication_aoi.md:241`、`docs/design/online_session_network.md:156`、`docs/cross_engine/missing_capabilities.md:315` |
 | `break_aoi` 网格接入 `core_app`（有意不接） | `docs/cross_engine/missing_capabilities.md:97`、`:316`、`docs/design/runtime_world_aoi_integration.md:234` |
-| 远端用户与区域、物品、chaser 的交互，用户间碰撞、渲染与存档 | `docs/Implementation_Status.md:15618`、`docs/cross_engine/missing_capabilities.md:1463`、`docs/design/core_app_integration.md:2264` |
+| 远端用户与物品、chaser 的交互，用户间碰撞、渲染与存档 | `docs/Implementation_Status.md:15618`、`docs/cross_engine/missing_capabilities.md:1463`、`docs/design/core_app_integration.md:3497` |
 | 跨机、公网与实体平台验收 | `docs/design/online_session_network.md:827` |
 | 多副本目录服务与跨实例状态交接 | `docs/cross_engine/missing_capabilities.md:1511`、`:1514` |
 | 按连接选择性公开 `key_id` | `docs/Implementation_Status.md:15653`、`docs/cross_engine/missing_capabilities.md:1467` |
@@ -107,6 +108,7 @@
 | `docs/design/core_app_integration.md:49` | `尚无 World 实例` | 无；生产远端客户端 Task 2（2026-12-10）小节 |
 | `docs/design/core_app_integration.md:57` | `完整生产客户端仍未接入` | 无；角色预测的提交 tick（2026-12-10）小节 |
 | `docs/design/core_app_integration.md:1776` | `仍缺：对端语音混音、按对端静音` | `docs/cross_engine/missing_capabilities.md:208` |
+| `docs/design/core_app_integration.md:2264` | `不是关卡 World 实体、不注册 kernel actor` | 无；2026-11-30 历史边界，由 2026-12-23 Area 切片收窄 |
 | `docs/design/runtime_message_model.md:248` | `当前文档明确此 service 尚不存在` | 无；Phase A 正式化顺序（2026-10-22）小节 |
 | `docs/design/runtime_message_model.md:250` | `当前 reassembler 只支持 reset/destroy，无 timeout/eviction` | 无；同上 |
 | `docs/design/runtime_network.md:19` | `生产客户端预测回滚集成` | `docs/cross_engine/missing_capabilities.md:141`、`docs/cross_engine/missing_capabilities.md:313` |

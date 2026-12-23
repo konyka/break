@@ -1931,3 +1931,10 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 ## 现状核对（2026-12-22）
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-23）：只关闭远端关卡用户的 kernel Area 缺口
+
+`b96c8aa7` 与 `de78776e` 让远端关卡用户按槽号/session 拥有 World Entity、`Position` 和 kernel Actor，并复用现有 Area tick/despawn 的 enter/leave 与滞后语义。trigger/sight 均输出 `event=level_user_area`；session swap 和关卡重载有真实 replay 覆盖。远端 enter 不执行本地用户的 Flow post、区域音效或 haptic，网络 schema 与 Snowflake 未改。
+
+因此，上文 2026-11-30 的“远端用户与关卡玩法对象（区域、物品、载具、chaser）的交互”中，**区域的 kernel Actor 接入与事件观察**已交付；通用远端 trigger Flow 映射、物品、chaser 目标选择、用户间碰撞、渲染与存档仍未交付。直接测试、完整普通 CTest、ASan+UBSan 和固定 Snowflake 三条真实回路的实测边界见 `docs/design/core_app_integration.md` 同日补充。旧条目保留原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准。本提交自身的远端工作流结果不在此预写。

@@ -45,7 +45,7 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-user-area-design.md`.
       CoreAppLevelUserActors *actors, BreakKernel *kernel);
   ```
 
-- [ ] **Step 1: Write the failing lifecycle test**
+- [x] **Step 1: Write the failing lifecycle test**
 
 Add a test beside the existing level-user tests. Register one component-free class, join slot 0, and assert the projection creates a live World entity adopted by the kernel with the character's exact position. Move the character, sync again, and assert the same entity's `Position` follows it. Change the session and assert the old entity is destroyed and a different live entity is adopted. Remove the intent, sync, and assert the new entity is destroyed. Repeat join/clear on a fresh fixture to cover level reload ownership.
 
@@ -68,7 +68,7 @@ ASSERT_FLOAT_EQ(position->e[2], users.slots[0].character.position.e[2], 0.0f);
 
 For session swap, save `first`, apply the same slot with a new non-zero session, sync, and require `!world_entity_exists(fixture.world, first)` plus a different valid `actors.entities[0]`. For leave, apply with `count == 0`, sync, and require the replacement entity to be stale and `actors.entities[0]` to equal `ENTITY_NULL`.
 
-- [ ] **Step 2: Run the test and verify RED**
+- [x] **Step 2: Run the test and verify RED**
 
 Run:
 ```bash
@@ -77,7 +77,7 @@ cmake --build build-remote-user-area --parallel 6 --target test_core_app_runtime
 ```
 Expected: compilation fails because `CoreAppLevelUserActors` and its two functions do not exist. Do not treat an unrelated fixture error as the qualifying RED.
 
-- [ ] **Step 3: Implement the minimal projection**
+- [x] **Step 3: Implement the minimal projection**
 
 `sync` validates all pointers before changing state. For each slot in ascending order:
 
@@ -88,7 +88,7 @@ Expected: compilation fails because `CoreAppLevelUserActors` and its two functio
 
 `clear` despawns every recorded entity in ascending slot order and clears each mapping only after successful despawn. Zero initialization is the empty state; no reset API is needed.
 
-- [ ] **Step 4: Run the direct test and existing level-user tests**
+- [x] **Step 4: Run the direct test and existing level-user tests**
 
 Run:
 ```bash
@@ -98,7 +98,7 @@ ctest --test-dir build-remote-user-area --output-on-failure --no-tests=error \
 ```
 Expected: 2/2 PASS. The production app is not wired yet, so the existing replay remains unchanged.
 
-- [ ] **Step 5: Commit Task 1**
+- [x] **Step 5: Commit Task 1**
 
 ```bash
 git add engine/apps/core_app/core_app_simulation.h \
@@ -122,7 +122,7 @@ git commit -m "core_app: project level users to kernel actors"
   COREAPPTRACE version=1 event=level_user_area tick=N generation=G slot=S area=trigger|sight kind=enter|leave
   ```
 
-- [ ] **Step 1: Add the failing offline replay contract**
+- [x] **Step 1: Add the failing offline replay contract**
 
 The scenario loads generation 1 at tick 1, reloads at tick 90, and quits at tick 170. The CMake test generates a replay log in its build work directory:
 
@@ -132,18 +132,22 @@ The scenario loads generation 1 at tick 1, reloads at tick 90, and quits at tick
 
 Each present record writes boolean `has_input=1` in the replay file (the runtime derives `PRESENT|HAS_INPUT`). Generation-1 records use generation 1 and their own tick; generation-2 records use generation 2 and ticks 90..169. Run the real `core_app --render=record --audio=record --fixed-step --level-users-replay` and require exit 0.
 
-Extract only `event=level_user_area ... slot=0 area=trigger ...` lines. Require exactly this sequence, allowing the movement implementation to determine the enter/leave ticks:
+Extract every `level_user_area` line for slot 0 and require the observed eight-event sequence:
 
 ```text
-generation=1 slot=0 area=trigger kind=enter
-generation=1 slot=0 area=trigger kind=leave
-generation=2 slot=0 area=trigger kind=enter
-generation=2 slot=0 area=trigger kind=leave
+tick=1 generation=1 area=sight kind=enter
+tick=34 generation=1 area=trigger kind=enter
+tick=50 generation=1 area=trigger kind=leave
+tick=80 generation=1 area=sight kind=leave
+tick=80 generation=1 area=sight kind=enter
+tick=90 generation=2 area=sight kind=enter
+tick=124 generation=2 area=trigger kind=enter
+tick=140 generation=2 area=trigger kind=leave
 ```
 
 Also require zero local `event=flow kind=post key=1001`, zero local area `event=haptic area=`, and zero `event=audio kind=play_3d ... sound=chaser`. These prove that a remote trigger does not execute local-only effects. Register `test_core_app_level_users_area` beside `test_core_app_level_users_vehicle` with labels `headless;core_app` and timeout 120.
 
-- [ ] **Step 2: Run the new replay and verify behavioral RED**
+- [x] **Step 2: Run the new replay and verify behavioral RED**
 
 Run:
 ```bash
@@ -154,21 +158,21 @@ cmake --build build-remote-user-area --parallel 6 --target core_app
 ctest --test-dir build-remote-user-area --output-on-failure \
   -R '^test_core_app_level_users_area$'
 ```
-Expected: the real replay exits 0, then the contract fails because there are no `level_user_area` lines (zero matches instead of the required four).
+Expected: the real replay exits 0, then the contract fails because there are no `level_user_area` lines (zero matches instead of the required eight).
 
-- [ ] **Step 3: Wire actor lifetime and position synchronization**
+- [x] **Step 3: Wire actor lifetime and position synchronization**
 
 Add `CoreAppLevelUserActors level_user_actors` to `CoreLevel`; zero initialization is the empty projection. Register a component-free `RemoteUser` class with no `lua_module` and use its returned class id, so remote actors never enter the local User Lua tick. After `core_app_level_users_apply` and `app_level_users_vehicle`, call `core_app_level_user_actors_sync` with the level World/kernel/users. Sync again after the post-physics remote-driver placement and before `break_kernel_area_tick`, so a seated user's actor follows the chassis too.
 
 During `core_app_level_destroy`, call `core_app_level_user_actors_clear` before `break_kernel_level_close`, while the callback's `CoreLevel` is still valid. Destruction remains best-effort and void, matching the existing level close. A reloaded level therefore cannot retain an old World entity, actor slot, or session.
 
-- [ ] **Step 4: Translate remote callbacks into a bounded trace queue**
+- [x] **Step 4: Translate remote callbacks into a bounded trace queue**
 
 Keep the existing local-user branch exactly enter-only and preserve its sight/trigger effects. For a non-local entity, find an exact `{index,generation}` match in `level_user_actors.entities`; ignore unknown entities. Accept both ENTER and LEAVE only for `trigger_area` and `sight_area`, and append `{slot,area_id,kind}` to a fixed queue with capacity `CORE_APP_LEVEL_USERS_MAX * 4` (one leave plus one enter in both areas per slot in a tick). Do not modify local sight, pending enters, sound, Flow, or haptic state.
 
 After `break_kernel_area_tick`, flush queued events in callback order with `app_trace`, using the current tick/generation and `trigger|sight` / `enter|leave` names. Reset the count only after successful writes. If the fixed capacity is ever exceeded, return `BREAK_RUNTIME_OVERLOAD` rather than silently dropping an event. Despawn-triggered leaves stay queued until this flush.
 
-- [ ] **Step 5: Run the replay and regression set**
+- [x] **Step 5: Run the replay and regression set**
 
 Run:
 ```bash
@@ -176,9 +180,9 @@ cmake --build build-remote-user-area --parallel 6 --target core_app test_core_ap
 ctest --test-dir build-remote-user-area --output-on-failure --no-tests=error \
   -R '^(test_core_app_level_users_area|test_core_app_level_users_vehicle|test_core_app_runtime|test_core_app_lifecycle_load_unload)$'
 ```
-Expected: 4/4 PASS. Inspect the replay trace and pin the observed enter/leave ticks in the CMake contract if they are stable; retain the exact four-event sequence either way.
+Expected: 4/4 PASS. Inspect the replay trace and pin the observed enter/leave ticks in the CMake contract if they are stable; retain the exact eight-event sequence either way.
 
-- [ ] **Step 6: Commit Task 2**
+- [x] **Step 6: Commit Task 2**
 
 ```bash
 git add engine/apps/core_app/core_app.c engine/CMakeLists.txt \
@@ -193,23 +197,36 @@ git commit -m "core_app: trace remote level user area events"
 - Modify: `docs/superpowers/specs/2026-12-23-remote-user-area-design.md`
 - Modify: `docs/design/core_app_integration.md`
 - Modify: `docs/cross_engine/cryengine_parity_status.md`
+- Modify: `docs/cross_engine/missing_capabilities.md`
 - Modify: `docs/Implementation_Status.md`
 - Modify: `docs/superpowers/plans/2026-12-23-remote-user-area.md` (check off completed steps and record actual evidence)
+- Modify: `engine/tests/test_status_ledger.py`
 
-- [ ] **Step 1: Record the implemented contract and remaining limits**
+- [x] **Step 1: Record the implemented contract and remaining limits**
 
 Document that remote users now use kernel actors and the existing Area hysteresis/despawn behavior; local Flow/sound/haptics remain local-only; trigger and sight have remote traces; join/leave/session swap/reload have direct and replay coverage. State explicitly that generic remote-user Flow semantics, item pickup, chaser targeting, user-user collision, rendering, saves, other platforms, and full CryENGINE parity remain open. Do not claim a network or Snowflake test that was not run.
 
-- [ ] **Step 2: Build everything and run the configured full suite**
+- [x] **Step 2: Build everything and run the configured full suite**
 
 Run:
 ```bash
 cmake --build build-remote-user-area --parallel 6
+cmake --build build-remote-user-area --parallel 6 --target \
+  fuzz_scene_serial fuzz_net_packet fuzz_decode_image fuzz_vfs_pak \
+  fuzz_asset_gltf fuzz_mycompose_tree fuzz_mycompose_intent \
+  fuzz_core_app_checkpoint fuzz_core_app_scenario fuzz_core_app_network \
+  fuzz_core_app_identity_shared fuzz_world_delta_wire \
+  fuzz_runtime_metrics_decode fuzz_runtime_metrics_retry_load \
+  fuzz_runtime_metrics_decompress fuzz_prediction_wire fuzz_break_combat_wire \
+  fuzz_projectile_replica fuzz_physics_replay_context \
+  fuzz_core_app_character_prediction fuzz_break_online_voice \
+  fuzz_crash_symbols fuzz_crash_record fuzz_crash_cluster fuzz_break_xml \
+  fuzz_update_manifest fuzz_http_head
 ctest --test-dir build-remote-user-area --output-on-failure --no-tests=error -j6
 ```
-Expected: all executed tests PASS; only already documented conditional SKIP entries are allowed. Record total/pass/skip/fail counts from actual output.
+Expected: all executed tests PASS; only already documented conditional SKIP entries are allowed. Record total/pass/skip/fail counts from actual output. The default `all` target does not build these `EXCLUDE_FROM_ALL` fuzzers; a run without the explicit target list is not a valid full gate.
 
-- [ ] **Step 3: Run ASan+UBSan focused verification**
+- [x] **Step 3: Run ASan+UBSan and Snowflake focused verification**
 
 Configure a separate `build-remote-user-area-asan` with the same source/options plus `ENGINE_USE_ASAN=ON`, `ENGINE_USE_UBSAN=ON`, and `CMAKE_C_COMPILER=clang`. Build `core_app` and `test_core_app_runtime`, then run:
 
@@ -220,7 +237,22 @@ ctest --test-dir build-remote-user-area-asan --output-on-failure --no-tests=erro
 ```
 Expected: 3/3 PASS with no sanitizer or leak report. If Clang is unavailable, report the focused sanitizer lane as NOT RUN instead of claiming it passed.
 
-- [ ] **Step 4: Check the exact delivery diff and workspace**
+Use the pinned Snowflake checkout at `/home/timeshift/opensource/snowflake` (`c72c6285fac34bd0e0f5c5086a1eb0468156d53d`) and run the real level-user paths:
+
+```bash
+cmake -S engine -B build-remote-user-area-snowflake -DCMAKE_BUILD_TYPE=Debug \
+  -DENGINE_RHI_BACKEND=opengl -DENGINE_BUILD_TESTS=ON \
+  -DENGINE_BUILD_FUZZ_SMOKE=ON -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DCORE_APP_ENABLE_NETWORK=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake
+cmake --build build-remote-user-area-snowflake --parallel 6 --target \
+  core_app test_core_app_net_client test_core_app_remote_driver
+ctest --test-dir build-remote-user-area-snowflake --output-on-failure --no-tests=error \
+  -R '^(test_core_app_network_world_level_users|test_core_app_network_character_prediction|test_core_app_network_remote_level_user_move)$'
+```
+Expected: 3/3 PASS. This is local Snowflake evidence, not remote CI.
+
+- [x] **Step 4: Check the exact delivery diff and workspace**
 
 Run:
 ```bash
@@ -234,7 +266,9 @@ Expected: no whitespace errors and no untracked test logs/build outputs in the s
 ```bash
 git add docs/superpowers/specs/2026-12-23-remote-user-area-design.md \
   docs/design/core_app_integration.md docs/cross_engine/cryengine_parity_status.md \
-  docs/Implementation_Status.md docs/superpowers/plans/2026-12-23-remote-user-area.md
+  docs/cross_engine/missing_capabilities.md docs/Implementation_Status.md \
+  docs/superpowers/plans/2026-12-23-remote-user-area.md \
+  engine/tests/test_status_ledger.py
 git commit -m "docs: record remote level user area verification"
 ```
 
