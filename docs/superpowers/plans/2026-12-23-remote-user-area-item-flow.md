@@ -757,3 +757,26 @@ git rev-parse HEAD
 ```
 
 The two printed SHAs must match and `git status --short --branch` must be clean. Query the actual `CI`, `windows-d3d12`, `proton-d3d12`, and Snowflake lane results. Record success, cancellation, queueing, missing token, and NOT RUN boundaries honestly; do not mark the long-lived CryENGINE parity goal complete.
+
+### Task 5: Clean-room CMP0054 compatibility hotfix
+
+**Files:**
+- Modify: `engine/tests/test_core_app_level_users_item.cmake`
+- Modify: `docs/Implementation_Status.md`
+- Modify: `docs/superpowers/plans/2026-12-23-remote-user-area-item-flow.md`
+
+- [x] **Step 1: Reproduce the remote policy failure locally**
+
+Use CMake 3.31 with `cmake_policy(SET CMP0054 OLD)` in a temporary copy of the replay driver. The unquoted `if(suffix STREQUAL "movie")` condition skips `--movie` and produces the same three remote posts as the remote Clean-room failure.
+
+- [x] **Step 2: Apply and verify the minimal fix**
+
+Change only the condition to `if("${suffix}" STREQUAL "movie")` and commit as `d4f222c7`. The same OLD-policy reproduction and the default-policy replay both pass.
+
+- [x] **Step 3: Verify the standard clean-room path**
+
+Run `clean_room_build.sh` with `GIT_CEILING_DIRECTORIES` set to the worktree so Git metadata discovery matches the CI export boundary. Result: 579 total = 572 PASS + 7 SKIP + 0 FAIL (253.95 seconds), ending with `CLEAN-ROOM OK (backend=vulkan)`. Record local overlay/pkg-config and parent-repository metadata issues as environment evidence, not product failures.
+
+- [ ] **Step 4: Deliver the hotfix and confirm the remote matrix**
+
+Fast-forward the hotfix and documentation to `master`, push normally, and record the actual remote Clean-room, CI, Windows, Proton, and Snowflake outcomes without claiming them in advance.

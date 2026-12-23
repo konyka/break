@@ -17737,3 +17737,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **完整门禁复跑**：默认构建和全部 29 个显式 fuzz 目标构建成功后，未过滤 `ctest -j3` 为 **715 registered = 711 PASS + 4 个既有条件 SKIP + 0 FAIL（437.82 秒）**。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。
 - **仓库合同**：`test_status_ledger`、`test_repo_naming_contract`、`test_source_encoding`、`test_ci_execution_semantics`、`test_core_app_naming_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract` **7/7 PASS（253.76 秒）**；Git 台账 59 行 0 findings，`git diff --check origin/master` 通过。
 - **合并复验**：四个提交 fast-forward 合并到 `8a879bf8dcd953d40dd469de2c61bb8e377bd387` 后，主 worktree 默认构建和全部 29 个显式 fuzz 目标成功；未过滤 CTest 为 **691 registered = 687 PASS + 4 个既有条件 SKIP + 0 FAIL（496.43 秒）**，SKIP 名称不变。七项仓库/CI 合同再次 **7/7 PASS（274.13 秒）**，Git 台账 59 行 0 findings。合并后隔离 worktree 与功能分支已清理。
+
+
+## Clean-room CMP0054 兼容修复（2026-12-23）
+
+- **根因**：主 CI run `51256887435` 的 Clean-room 作业中，`test_core_app_level_users_item` 在 NO_TRIGGERS 场景出现三条 `level_user_flow kind=post`。旧 CMP0054 策略下，`if(suffix STREQUAL "movie")` 不解引用变量，`--movie` 因此未传给真实 `core_app`，不是生产 trigger 行为回归。
+- **RED 与最小修复**：用 CMake 3.31 显式设置 CMP0054 OLD，在原测试脚本上复现同样三条 post。`d4f222c7` 只把条件改为 `if("${suffix}" STREQUAL "movie")`；同一 OLD 策略和默认策略均通过，生产 C/C++、场景语义与 Snowflake 未改。
+- **标准 clean-room**：`clean_room_build.sh` 在 `GIT_CEILING_DIRECTORIES` 限制父仓库发现的环境下（与 CI 的仓库外导出边界一致）得到 **579 total = 572 PASS + 7 SKIP + 0 FAIL（253.95 秒）**，最后输出 `CLEAN-ROOM OK (backend=vulkan)`；目标测试也通过。先前 overlay 的 pkg-config 共享库缺失、worktree 父仓库元数据导致的两项资产合同失败均确认为本地环境原因，未据此修改产品代码。
+- **边界**：本条记录测试脚本兼容修复，不改变上节行为交付或长期完整 CryENGINE parity 状态。远端完整矩阵与 Snowflake lane 仍需按新提交的实际结果记录。
