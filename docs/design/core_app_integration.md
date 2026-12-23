@@ -3557,6 +3557,6 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **数据面**：`b480f844` 让 `--connect` 接收已有 `0x4006`，由独立 `BreakVoiceReceiver` 做 BRV1/BRV2 校验、40 ms jitter、排序与 concealment；`5ec11149` 以同样 48 kHz 单声道参数创建 `voice_server_stream`。`254fabba` 增加零值关闭的 `voice_server_receive`，只有 `--voice-relay` 或统计-only 测试显式开启，未开启时同一 peer 的 relay 行为保持而原生统计为零。原生语音没有 session id，不伪造成 `0x4007` 或 mixer 的来源 0。AudioSystem 同时混合原生 stream 和 relay mixer stream，二者不能串接。
 - **统计与兼容**：行末新增 `voice_server_accepted/invalid/frames/concealed/peak`，只描述原生通道；原 relay/mixer 字段不变。无原生输入时五项为零，无播放配置时仍统计-only，playback 计数是两个 stream 的总和。普通和 concealment 帧共用原 1 ms/2000 ms 有界写入；销毁仍是两个 client stream 先于 AudioSystem。
 - **TDD**：先以 relay 正常而原生统计全零取得 RED，再以原生统计存在但 PCM 为零取得第二阶段 RED。`voice_server_mix` 含 20 个有效原生帧、一个缺序号和两个畸形 BRV2，并保留旧 42 个 relay。FAKE 要求三路叠加峰值；真实 `core_app --voice=fake` 到生产 `--connect --audio=null` 回路要求原生接收、非零峰值和完整 playback 计数。移除 dispatch/pop/stream、共享 stream、跳过 concealment 均判红并恢复；提前销毁 AudioSystem 在 ASan 下报 use-after-free。
-- **证据**：普通 focused **10/10 PASS**，Clang ASan+UBSan/LSan 同样 **10/10 PASS**。`f2e6912b` 把三项新测试加入 Snowflake 选择并更新实际执行合同为 68 项，不能把配置数写成远端通过数。
+- **证据**：普通 focused **10/10 PASS**，Clang ASan+UBSan/LSan 同样 **10/10 PASS**。`f2e6912b` 把三项新测试加入 Snowflake 选择；独立审查后按真实 CTest 集合把实际执行合同修正为 69 项，不能把配置数写成远端通过数。
 
 生产客户端采集上行、Opus、空间化、真实听测与声卡仍开放。完整 CTest、最终文档 HEAD 与远端结果不在本段预写；长期完整 CryENGINE parity 继续 active。

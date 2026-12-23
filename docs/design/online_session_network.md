@@ -981,4 +981,4 @@ Controller 随后在 clean committed HEAD `4757c8a4` 完整构建并运行未过
 
 有效 RED 为 relay=42、protocol_errors=0 而 native accepted/frames/peak 全零；receiver 实现后 stats-only 通过。FAKE 播放 RED 为 native accepted=20、frames=20、concealed=1，但 playback 只有 relay 的 20 帧；真实生产服务端/客户端 RED 为 accepted=74、frames=68、concealed=70、playback=0。独立 stream 后普通 focused 与 ASan+UBSan focused 均 **10/10 PASS**。FAKE 证明原生加两路 relay 的真实混音峰值，生产 null 要求 `playback_frames = native_frames + native_concealed` 且样本为 480×帧数。移除 dispatch/pop/stream、共享 stream、跳过 concealment 均 RED 并恢复；提前销毁 AudioSystem 精确报 heap-use-after-free。
 
-生产客户端麦克风采集与语音上行仍未交付；Opus、entity 空间化、真实听测、跨机与声卡验收仍 NOT RUN。Snowflake 选择数为 68 只是配置，远端执行取决于 runner/token；本机 FAKE/null 不提升为真实设备或完整 Cry VoIP parity。完整门禁与最终远端结果以 `Implementation_Status.md` 的实际记录为准。
+生产客户端麦克风采集与语音上行仍未交付；Opus、entity 空间化、真实听测、跨机与声卡验收仍 NOT RUN。Snowflake 选择数为 69 只是配置，远端执行取决于 runner/token；本机 FAKE/null 不提升为真实设备或完整 Cry VoIP parity。完整门禁与最终远端结果以 `Implementation_Status.md` 的实际记录为准。

@@ -493,10 +493,10 @@ foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_net
         fail("snowflake-replication-macos must execute ${remote_test}")
     endif()
 endforeach()
-foreach(remote_count IN ITEMS "Total Tests: 68" "0 tests failed out of 68")
+foreach(remote_count IN ITEMS "Total Tests: 69" "0 tests failed out of 69")
     string(FIND "${snowflake_step}" "${remote_count}" remote_count_offset)
     if(remote_count_offset EQUAL -1)
-        fail("snowflake-replication-macos registration/execution count must be 68")
+        fail("snowflake-replication-macos registration/execution count must be 69")
     endif()
 endforeach()
 

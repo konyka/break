@@ -36,8 +36,8 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-server-voice-playback-design.md`
 - `engine/tests/test_core_app_remote_voice_server_null.cmake`: actual production server/client null-output contract.
 - `engine/tests/test_core_app_remote_voice.cmake` and existing playback contracts: native fields remain zero for old peers.
 - `engine/CMakeLists.txt`: register three network tests and a unit self-test only if a new one is needed.
-- `.github/workflows/ci.yml`: add all three to the Snowflake selection, 65 → 68.
-- `engine/tests/test_ci_execution_semantics.cmake`: require all three in the executed selection and update registration/execution counts to 68.
+- `.github/workflows/ci.yml`: add all three to the Snowflake selection; independently verified actual baseline 66 → final 69.
+- `engine/tests/test_ci_execution_semantics.cmake`: require all three in the executed selection and update registration/execution counts to the CTest-verified 69.
 - Documentation/status files listed in Task 3.
 
 ### Task 1: Native server receiver and statistics-only behavior
@@ -110,7 +110,7 @@ static bool peer_send_voice_server(RemoteTestPeer *peer, u32 sequence, bool bad_
 
 Add `voice_server_mix` as an accepted peer mode. Reuse the existing snapshot/full/ACK prelude and the 20-frame two-source relay. Before the relays, send native sequences `0..20` except `10`, then two bad BRV2 frames. This yields 20 accepted native frames, one missing sequence for concealment and two invalid frames. Finish with the existing clock barrier and close. Do not wrap native packets in `0x4007`. Keep unsupported outer versions on the existing registry protocol-error path, outside this voice-best-effort test.
 
-Add driver mode `voice_server` with a NULL `voice_playback` config and a real client. Require `protocol_errors=0`, `voice_relays=42`, `voice_relay_invalid=1`, `voice_server_accepted=20`, `voice_server_invalid=2`, `voice_server_frames=20`, `voice_server_concealed >= 1`, `voice_server_peak > 5000`, all three playback counters zero and `voice_sources=2` in the trace. Print all these values to its report. Register `test_core_app_network_remote_voice_server` with `network;snowflake;core_app;voice` and timeout 180; include it in the Snowflake selection and change registration 65 → 66.
+Add driver mode `voice_server` with a NULL `voice_playback` config and a real client. Require `protocol_errors=0`, `voice_relays=42`, `voice_relay_invalid=1`, `voice_server_accepted=20`, `voice_server_invalid=2`, `voice_server_frames=20`, `voice_server_concealed >= 1`, `voice_server_peak > 5000`, all three playback counters zero and `voice_sources=2` in the trace. Print all these values to its report. Register `test_core_app_network_remote_voice_server` with `network;snowflake;core_app;voice` and timeout 180; include it in the Snowflake selection and change the independently verified registration 66 → 67.
 
 - [x] **Step 3: Observe behavioral RED**
 
@@ -223,7 +223,7 @@ execute_process(
 
 Pass `SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app/deterministic.scenario` and `ASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app`. Require both exit codes zero, port-file cleanup, server `voice_frames_sent >= 20`, client `errors=0`, `voice_relays=0`, native accepted/ordinary output at least 20, native peak above 1000, write failures zero, samples `480 * playback_frames`, and `playback_frames = native_frames + native_concealed` because this circuit has no relay input.
 
-Register both tests, include them in the Snowflake selection and change registration 66 → 68.
+Register both tests, include them in the Snowflake selection and change registration 67 → 69.
 
 - [x] **Step 2: Observe playback RED before stream creation**
 
@@ -331,7 +331,7 @@ ctest --test-dir build-voice-server-asan --output-on-failure --no-tests=error \
 
 Expected: 10/10 PASS, no sanitizer/leak output. Record the Task 2 premature-AudioSystem-destruction failure here, restore, and rerun this complete set. Do not interpret FAKE/null output as listening evidence.
 
-- [ ] **Step 3: Build all targets/fuzz and run full CTest**
+- [x] **Step 3: Build all targets/fuzz and run full CTest**
 
 ```bash
 cmake --build build-voice-server -j16
