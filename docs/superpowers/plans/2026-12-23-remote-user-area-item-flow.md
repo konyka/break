@@ -744,7 +744,7 @@ git commit -m "docs: record remote level user item flow"
 
 If `test_status_ledger.py` did not change, stage it only if present in `git diff --name-only`; do not create a fake metadata edit. After commit, require `git status --short` to be clean and rerun the full build/fuzz/CTest gate from Step 3 and all repository/CI contracts from Step 4 on the final documentation HEAD.
 
-- [ ] **Step 6: Push without rewriting history and record remote boundaries**
+- [x] **Step 6: Push without rewriting history and record remote boundaries**
 
 Fetch and require the remote to be an ancestor, then use a normal fast-forward push:
 
@@ -777,6 +777,6 @@ Change only the condition to `if("${suffix}" STREQUAL "movie")` and commit as `d
 
 Run `clean_room_build.sh` with `GIT_CEILING_DIRECTORIES` set to the worktree so Git metadata discovery matches the CI export boundary. Result: 579 total = 572 PASS + 7 SKIP + 0 FAIL (253.95 seconds), ending with `CLEAN-ROOM OK (backend=vulkan)`. Record local overlay/pkg-config and parent-repository metadata issues as environment evidence, not product failures.
 
-- [ ] **Step 4: Deliver the hotfix and confirm the remote matrix**
+- [x] **Step 4: Deliver the hotfix and confirm the remote matrix**
 
 Fast-forward the hotfix and documentation to `master`, push normally, and record the actual remote Clean-room, CI, Windows, Proton, and Snowflake outcomes without claiming them in advance.

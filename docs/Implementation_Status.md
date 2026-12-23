@@ -17745,3 +17745,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **RED 与最小修复**：用 CMake 3.31 显式设置 CMP0054 OLD，在原测试脚本上复现同样三条 post。`d4f222c7` 只把条件改为 `if("${suffix}" STREQUAL "movie")`；同一 OLD 策略和默认策略均通过，生产 C/C++、场景语义与 Snowflake 未改。
 - **标准 clean-room**：`clean_room_build.sh` 在 `GIT_CEILING_DIRECTORIES` 限制父仓库发现的环境下（与 CI 的仓库外导出边界一致）得到 **579 total = 572 PASS + 7 SKIP + 0 FAIL（253.95 秒）**，最后输出 `CLEAN-ROOM OK (backend=vulkan)`；目标测试也通过。先前 overlay 的 pkg-config 共享库缺失、worktree 父仓库元数据导致的两项资产合同失败均确认为本地环境原因，未据此修改产品代码。
 - **边界**：本条记录测试脚本兼容修复，不改变上节行为交付或长期完整 CryENGINE parity 状态。远端完整矩阵与 Snowflake lane 仍需按新提交的实际结果记录。
+
+
+## 远端物品切片的远端验收补充（2026-12-23）
+
+- **主 CI**：`f0e3f9fd` 的 run `51264924930` 为 **completed/failure**，共 **22 success + 3 skipped + 3 cancelled，0 个产品测试失败**。Clean-room 已成功，CMP0054 修复在远端生效。三个取消项为 `macOS native Metal (Clang)`、`macOS Cocoa + MoltenVK (Clang)` 和 `iOS native Metal build-only`；check-run 注解均为 `The job was not acquired by Runner of type hosted even after multiple attempts`，并附 macOS arm64 容量限制通知，未执行任何步骤。整体 failure 不记为产品测试失败，也不记为完整矩阵成功。
+- **Windows 与 Proton**：`windows-d3d12` run `51264924773`、`proton-d3d12` run `51267628546` 均为 **completed/success**。
+- **Snowflake**：macOS Snowflake job `158355621771` 为 success，但仅执行 checkout、`Check Snowflake read access` 和 `Record unavailable dependency boundary`。由于仓库没有可用的 `SNOWFLAKE_READ_TOKEN`，Snowflake 配置、构建、网络合同与 identity 进程测试全部 skipped，故远端 Snowflake 网络验收仍为 **NOT RUN**。本机固定 Snowflake 真实回路不能提升为远端网络验收。
+- **计划状态**：Area/Flow 背包切片及其 Clean-room hotfix 的实现、文档、合并、推送和远端结果核对已完成；长期完整 CryENGINE parity 继续 active，macOS/iOS 与远端 Snowflake 的外部验收边界保留。
