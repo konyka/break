@@ -79,7 +79,7 @@
   - 测试 `test_ecs_replication`、`test_world_merge`、`test_world_session`、`test_break_kernel_*`、`test_break_kernel_target_contract`。
 - **仍缺：**
   - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，BRCE 的 source/target 与 BRPJ 的 owner 线上字段已用该 id（格式 `fa492ae9`、`b6ad7651`，从映射表取值 `3f7c10a1`、`4eed466b`），未接入 BRWD/aspect 线上格式（`docs/Implementation_Status.md` 约 14157 行；`docs/design/runtime_network.md:473`）。
-  - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；AOI scope 谓词未被 Publication/Runtime adapter/`core_app --world-replication` 调用（`ecs_snapshot_replication_aoi.md:369`）。
+  - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；core_app prediction slot 的映射与生产 scope 校验已由 `f2ba9066`、`81234a93` 交付。仍开放 `break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装（有意不接 core_app），以及上条所列 BRWD/aspect 持久身份编码边界（`docs/design/runtime_world_aoi_integration.md` 2026-12-23 补充）。
   - 关卡中每连接一个由其输入驱动的用户实体、物理角色与槽实体身份已由 `--level-users`（`8223d3ab`）和组件 10（`0f50fb87`）交付，见 `docs/design/core_app_integration.md` 2026-11-30 各补充。
   - 用组件代替 Cry 的代理/扩展体系，这是设计取舍，不计为缺口。
 
@@ -1945,3 +1945,12 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 `55d49a12` 复用现有 trigger Area → Flow 1001 → DELAY → AddItem，让物品 1 进入对应远端 Actor 的权威 kernel 背包。targeted post 不改变普通固定节点目标；离开或 session swap 按旧 Entity generation 取消未执行事件，避免重试和跨代继承。确定性 replay 覆盖两个独立入库、一个到期前换 session 和 NO_TRIGGERS；真实 Snowflake 生产客户端也取得一条服务端远端物品记录，本地物品为 0。
 
 因此，旧缺口中的**内置关卡 Area/Flow 背包归属**已关闭；远端 trigger 的通用 Flow 目标映射、完整物品实体拾取/附件/respawn、拾取音效与 RMI、客户端背包复制/渲染/存档、chaser 目标选择、用户间碰撞仍未交付。八项 focused 和四项 CI/命名/配置/编码合同通过；sanitizer、完整 CTest 与远端工作流不预写。当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准，旧条目保留原文。
+
+
+## 补充（2026-12-23）：只关闭生产 prediction slot 的持久身份 scope 接线
+
+`f2ba9066` 让 8 个 prediction slot 在创建时就具有 `world_key=1` 的持久 id 映射，不再以 `--world-client-view` 为前提；`81234a93` 让 legacy publication 与 reliable log 的同一生产谓词在既有物理规则之后调用 `break_net_entity_scope_keep`。client-view merge 与 scope 使用同一映射和统一销毁路径，没有第二套 id。
+
+映射存在性测试先编译 RED，随后 direct **177/177**。legacy/reliable 解绑测试先取得 **177 PASS + 2 FAIL**，接入后 **179/179**，网络 focused **5/5**；最终谓词改回 `return true` 的变异再次得到两项失败，恢复后全绿。正常可见性、delta、wire schema、消息 ID 和 Snowflake 未变。
+
+因此只关闭“core_app 已计算生产视图但未执行持久身份 scope 校验”这一缺口。`break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装仍是有意不接 core_app 的开放边界；BRWD/aspect 持久身份编码、跨 World 换级身份迁移、跨机/实体平台验收均不因此交付。旧日期段落保持原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；sanitizer、完整 CTest 与远端工作流不预写。

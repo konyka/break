@@ -774,3 +774,14 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 上文 2026-12-20 的切片外 open item 已关闭：`core_app_simulation_intent` 现与远端视角一样按参考 **crouch > prone > stand** 求值（`029f58c3`）。同时按住 crouch/prone 返回 CROUCH，单独 prone 返回 PRONE；该 stance 仍只用于武器散布，组件 19/20、BRPI、World schema 和 Snowflake 未变。
 
 `simulation_intent_prioritizes_crouch_over_prone` 在旧实现上以同时按下断言取得 **153 PASS / 1 FAIL**，修复后 runtime、weapons、projectile、core_app combat 普通与 ASan+UBSan 均为 **4/4 PASS**。完整普通 CTest **619 项 = 615 PASS + 4 个既有条件 SKIP + 0 FAIL**。完整姿态状态机、梯子、抓重物和胶囊限制仍未交付。
+
+
+## 补充（2026-12-23）：core_app prediction slot 的生产持久身份 scope
+
+`f2ba9066` 把 `client_view_ids` 的创建与 8 个 prediction slot 的持久 id 绑定前移到 `net_world_create_prediction_slots`，在设置 `world_prediction_slots_created=true` 前完成，`world_key=1`。映射不再依赖 `--world-client-view`；client-view merge 只复用同一映射，`net_client_view_destroy` 仍是统一释放与清空 slot id 的入口，没有第二套身份命名空间。
+
+`81234a93` 在 `CoreAppNetPredictionInterest` 中借用该映射组成 `BreakNetEntityScope`。`net_world_prediction_keep_user` 每次按连接设置 map、`world_key=1`、slot id 数组和固定槽数；`net_world_prediction_keep` 先保留固定对象、距离、同组、level-user 与未分配槽等既有判定，最后才调用 `break_net_entity_scope_keep(&interest->scope, snapshot, entity)`。因此物理上可见但没有持久 id 绑定、绑定已释放或持久 id 不属于该 slot 集合的实体会被裁掉；legacy publication 与 reliable log 共用同一谓词。这不是新的空间 AOI 规则，也没有改变正常可见实体的 delta 或线上字节。
+
+TDD 证据：无 `--world-client-view` 的映射存在性测试先因 `CoreAppNetWorldTestView` 缺少 `prediction_ids` 编译 RED，实现后 direct **177/177**。legacy 与 reliable 的真实解绑测试在未接 scope 时为 **177 PASS + 2 FAIL**，接入后 **179/179**，相关网络回归 **5/5**。临时把最后的 scope 调用改为 `return true`，两项解绑测试再次失败、其余 177 项通过；精确恢复后重新得到 **179/179 + 网络 5/5**。
+
+边界：`break_aoi_compute` 与空间网格仍有意不接 core_app；未把持久 id 接入 BRWD/aspect 编码，未交付跨 World 换级身份迁移、新 schema、消息 ID 或客户端权限。sanitizer、完整 CTest 与远端工作流结果以 `docs/Implementation_Status.md` 的实际记录为准，本节不预写。

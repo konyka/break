@@ -67,6 +67,7 @@
 | 生产客户端混音对端语音（`0x4007` → `BreakVoiceMixer`） | `c578e208` | `engine/apps/core_app/core_app_remote.c` | `remote_voice_envelope` | `test_core_app_network_remote_voice_mix` |
 | 远端关卡用户 kernel Actor 与 Area enter/leave | `de78776e` | `engine/apps/core_app/core_app.c` | `core_app_level_user_actors_sync` | `test_core_app_level_users_area` |
 | 远端关卡用户 Area/Flow 自身背包（targeted post 与旧代取消） | `55d49a12` | `engine/apps/core_app/core_app.c` | `event=level_user_item` | `test_core_app_level_users_item` |
+| 生产 prediction slot 持久身份 scope 校验 | `81234a93` | `engine/apps/core_app/core_app_net_transport.c` | `break_net_entity_scope_keep(&interest->scope` | `test_core_app_net_transport` |
 
 ## 仍开放
 
@@ -83,7 +84,7 @@
 | 对端语音经音频设备播放 | `docs/cross_engine/missing_capabilities.md:208`、`:538` |
 | 服务端读取合并的视角组件 19/20（交互与视线） | `docs/design/ecs_snapshot_replication_aoi.md:750` |
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
-| AOI scope 谓词未被生产调用 | `docs/cross_engine/missing_capabilities.md:82` |
+| break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app） | `docs/cross_engine/missing_capabilities.md:82` |
 | wire schema negotiation | `docs/design/runtime_network.md:96`、`:307`、`docs/design/runtime_message_model.md:249`、`:306` |
 | 持久身份 id 未接入 BRWD/aspect 线上格式 | `docs/cross_engine/missing_capabilities.md:81` |
 | 通用 epoch reclamation 与 worker cancellation | `docs/design/runtime_network.md:312`、`docs/design/runtime_message_model.md:305` |

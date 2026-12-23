@@ -115,6 +115,7 @@ DELIVERED = (
     ('c578e208', '生产客户端混音对端语音（`0x4007` → `BreakVoiceMixer`）'),
     ('de78776e', '远端关卡用户 kernel Actor 与 Area enter/leave'),
     ('55d49a12', '远端关卡用户 Area/Flow 自身背包（targeted post 与旧代取消）'),
+    ('81234a93', '生产 prediction slot 持久身份 scope 校验'),
 )
 OPEN = (
     'editor 的 aspect 接线',
@@ -128,7 +129,7 @@ OPEN = (
     '对端语音经音频设备播放',
     '服务端读取合并的视角组件 19/20（交互与视线）',
     '梯子、抓重物与趴下圆柱限制',
-    'AOI scope 谓词未被生产调用',
+    'break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）',
     'wire schema negotiation',
     '持久身份 id 未接入 BRWD/aspect 线上格式',
     '通用 epoch reclamation 与 worker cancellation',

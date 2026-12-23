@@ -271,12 +271,13 @@ git commit -m "core_app: validate prediction slots through entity scope"
 - Modify: `docs/superpowers/specs/2026-12-23-production-entity-scope-design.md`
 - Modify: `docs/superpowers/plans/2026-12-23-production-entity-scope.md`
 - Modify: `engine/tests/test_status_ledger.py`
+- Modify: `engine/tests/test_core_app_net_client.c` (sanitizer failure-path guard)
 
-- [ ] **Step 1: Record behavior and narrow the ledger**
+- [x] **Step 1: Record behavior and narrow the ledger**
 
 Document the map lifecycle, final filter order, independent client-view mode, legacy/reliable shared predicate, and real unbind test. Do not claim `break_aoi_compute`, BRWD/aspect identity encoding, or new AOI semantics.
 
-Add a delivered row using the actual Task 2 short commit, capability `生产 prediction slot 持久身份 scope 校验`, anchor `break_net_entity_scope_keep(&interest->scope` in `engine/apps/core_app/core_app_net_transport.c`, and test `prediction_scope_unbound_slot_is_culled`. Replace the open row `AOI scope 谓词未被生产调用` with `break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）`; keep existing references and historical dated text unchanged. Update `DELIVERED`/`OPEN` in `test_status_ledger.py` to exactly match.
+Add a delivered row using the actual Task 2 short commit, capability `生产 prediction slot 持久身份 scope 校验`, anchor `break_net_entity_scope_keep(&interest->scope` in `engine/apps/core_app/core_app_net_transport.c`, and registered CTest `test_core_app_net_transport` (covering case `prediction_scope_unbound_slot_is_culled`). Replace the open row `AOI scope 谓词未被生产调用` with `break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）`; keep existing references and historical dated text unchanged. Update `DELIVERED`/`OPEN` in `test_status_ledger.py` to exactly match.
 
 Run:
 
@@ -287,7 +288,7 @@ python3 engine/tests/verify_status_ledger.py .
 
 Expected: 60 delivered rows, 15 open rows, 32 kept rows, zero findings.
 
-- [ ] **Step 2: Run focused ASan+UBSan**
+- [x] **Step 2: Run focused ASan+UBSan**
 
 Configure and build the sanitizer tree, then run:
 
@@ -307,7 +308,9 @@ ctest --test-dir build-entity-scope-asan --output-on-failure --no-tests=error \
 
 Expected: 4/4 PASS with no sanitizer/leak diagnostic.
 
-- [ ] **Step 3: Build all targets and run full CTest**
+实施记录：首次构建在既有 `scenario_world_client_view` 失败路径发现未初始化 `attempt` 复制；`cb68247e` 在赋值前增加既有风格的 `if (!ok) break;`，随后四项 **4/4 PASS（60.33 秒）**，无 sanitizer/leak 诊断。Scoped 自查提交 `6f53af1e` 更新共享映射注释并零初始化解绑测试视图，独立 ASan+UBSan direct 复验 **179/179 PASS**。未启动子代理。
+
+- [x] **Step 3: Build all targets and run full CTest**
 
 Build the default target and every registered fuzz target:
 
@@ -330,7 +333,9 @@ ctest --test-dir build-entity-scope --output-on-failure --no-tests=error -j3
 
 Expected: zero FAIL. Record actual registered/PASS/SKIP counts and require only documented conditional skips.
 
-- [ ] **Step 4: Run repository contracts and commit documentation**
+实施记录：`cb68247e` 构建的默认全部目标与 29 个显式 fuzz 目标成功；未过滤 CTest **715 registered = 711 PASS + 4 个既有条件 SKIP + 0 FAIL（435.21 秒）**，fuzz label **37 项**。四个 SKIP 为 D3D12 dependency gate 与三个 core_app NM 能力合同。随后产生的 `6f53af1e` 由 Step 5 最终 HEAD 全量复验覆盖。
+
+- [x] **Step 4: Run repository contracts and commit documentation**
 
 Run:
 
@@ -342,6 +347,8 @@ git diff --check origin/master...HEAD
 ```
 
 Expected: 7/7 PASS, Git ledger zero findings, no whitespace error. Record actual RED/GREEN and gate results in `Implementation_Status.md`, update plan checkboxes, and commit with `docs: record production entity scope`.
+
+实施记录：七项合同 **7/7 PASS（248.19 秒）**，Git 台账 **60 rows，0 findings**，两个 whitespace 检查均通过。实际 RED/GREEN、sanitizer、完整默认门禁与剩余边界已写入 `Implementation_Status.md`。
 
 - [ ] **Step 5: Reverify final documentation HEAD**
 

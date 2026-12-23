@@ -275,3 +275,14 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 ## 现状核对（2026-12-22）
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-23）：生产 prediction slot 最终经过持久身份 scope
+
+上文 2026-11-30「没有使用 `break_net_entity_map` 或 `BreakNetEntityScope`」是当日记录。当前 `f2ba9066` 已在 prediction slot 创建阶段为全部 8 个槽建立并绑定 `client_view_ids`，与是否启用 `--world-client-view` 无关；merge 与 scope 复用同一组 `world_key=1` 的持久 id，销毁仍集中在 `net_client_view_destroy`。
+
+`81234a93` 给每条连接的 interest 上下文设置 `BreakNetEntityScope{map, world_key, ids, count}`。legacy publication 和 reliable log 都继续执行原有固定对象、三维 u32 环距离、同组、level-user 与未分配槽规则，只有这些规则全部通过后才由 `break_net_entity_scope_keep` 做最终身份校验。正常可见性、视图 delta、wire schema 和 Snowflake 不变；未绑定或已释放的 slot 不再因物理规则通过而泄漏进视图。
+
+测试先用缺少 `prediction_ids` 的编译 RED 证明映射独立于 client-view，随后 direct **177/177**。legacy/reliable 解绑用例在旧生产谓词上精确为 **177 PASS + 2 FAIL**，接入后 **179/179**，网络 focused **5/5**。把最终调用变异为 `return true` 会恢复这两项失败，还原后再次全绿。
+
+本切片不组装 `break_aoi_compute` 输出：8 槽整数规则有意保留，f32 网格仍不能表达 u32 环。该组装、BRWD/aspect 持久身份线上编码和跨 World 身份迁移仍是独立边界。后续 sanitizer、完整门禁与远端结果见 `docs/Implementation_Status.md`，不在此预写。

@@ -3530,3 +3530,13 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **回归与变异**：focused **8/8**（replay、Area、载具、runtime、本地 Flow、真实 item/move 网络和 CI 语义）；CI 语义、命名、CTest 配置、编码 **4/4**。普通 post、忽略 NO_TRIGGERS、跳过旧事件取消、误入本地 pending-enter 均被判红；Task 2 已用永久同 index/不同 generation 测试覆盖身份变异。恢复后 focused 再次 8/8。
 
 仍缺：远端 trigger 的通用 Flow 目标映射、完整物品实体 `PickUp`（武器/附件选择、拾取物移除/respawn）、拾取音效与 RMI 表现、客户端背包复制/预测/渲染/存档、chaser 目标选择、用户间碰撞。完整普通 CTest、sanitizer 和远端工作流结果以 `Implementation_Status.md` 的实际交付记录为准，本段不预写。长期完整 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-23）：prediction slot 的生产持久身份 scope 校验
+
+- **映射生命周期**：`f2ba9066` 将 slot id 映射创建和绑定移入 `net_world_create_prediction_slots`，在 `world_prediction_slots_created=true` 前为全部 8 个槽绑定 `world_key=1` 的持久 id。无 `--world-client-view` 也有映射；client-view merge 只复用它，`net_client_view_destroy` 统一释放并清空 id 数组。测试视图只借用 `prediction_ids`，不新增生产身份命名空间。
+- **最终过滤顺序**：`81234a93` 在每次 `net_world_prediction_keep_user` 中设置当前连接的 `BreakNetEntityScope`。`net_world_prediction_keep` 的固定对象、距离、同组、level-user 和未分配槽等既有规则保持原顺序，slot 通过全部物理规则后才调用 `break_net_entity_scope_keep`。legacy 与 reliable 共用该校验；未绑定、错误 world 或已释放 id 被裁掉，正常可见实体的 delta/wire 不变。
+- **TDD**：映射存在性合同先因测试视图缺 `prediction_ids` 编译 RED，随后 direct **177/177**。真实解绑的 legacy/reliable 两例在旧实现上为 **177 PASS + 2 FAIL**，实现后 **179/179**，相关网络回归 **5/5**。测试助手先释放 snapshot 和 fixture 再统一断言，避免首个 RED 干扰后续用例。
+- **变异**：临时把最后一步改成 `return true`，精确恢复 **177 PASS + 2 FAIL**；还原 scope 调用后重新取得 **179/179** 与网络 **5/5**。
+
+仍不接 `break_aoi_compute` 或空间网格，不修改 Snowflake、BRWD/aspect 持久身份编码、消息 ID、schema 或客户端权限，也不交付跨 World 换级身份迁移。完整普通构建、sanitizer、全量 CTest 与远端工作流以 `docs/Implementation_Status.md` 的实际结果为准。长期完整 CryENGINE parity 继续 active。
