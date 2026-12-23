@@ -188,13 +188,13 @@ git commit -m "core_app: write mixed voice to pcm streams"
 - Consumes: Task 1 `voice_playback`, `voice_stream`, `remote_voice_write` and stats.
 - Produces: lazy `remote_voice_stream_open`, tick/flush error propagation and `test_core_app_network_remote_voice_playback`.
 
-- [ ] **Step 1: Add the real-peer FAKE test and observe behavioral RED**
+- [x] **Step 1: Add the real-peer FAKE test and observe behavioral RED**
 
 Add `run_voice_playback` to `test_core_app_remote_driver.c`. It must:
 
 - wait for the peer port, use `valid_config` plus `core_app_net_take_secret_env`, create `audio_system_create_ex(AUDIO_BACKEND_FAKE)`, and set `config.voice_playback` before `core_app_remote_create`;
 - run the real client with `core_app_remote_connect`, then `core_app_remote_run(client, 0u, report)` until the peer closes;
-- require existing relay stats (`voice_relays=42`, `voice_relay_invalid=1`, `voice_sources=2`, `voice_accepted=40`, `voice_invalid=1`), `voice_playback_frames >= 20`, `voice_playback_samples == 480 * voice_playback_frames`, and zero write failures;
+- require the publicly accessible existing stats `voice_relays=42` and `voice_relay_invalid=1`, `voice_playback_frames >= 20`, `voice_playback_samples == 480 * voice_playback_frames`, and zero write failures; the legacy production voice_mix contract separately retains mixer `sources/accepted/invalid` assertions;
 - render up to 32 chunks of 480 frames and require a non-silent sample with absolute magnitude greater than 5000/32768, proving two-source summation reached the AudioSystem, not merely a counter;
 - print `client failures=0` only when all assertions pass, destroy client before AudioSystem, and return 0 only on success.
 
@@ -223,7 +223,7 @@ ctest --test-dir build-voice-playback --output-on-failure --no-tests=error \
 
 Expected: the client runs but playback stats are zero and rendering is silent because `remote_voice_envelope` has not created a stream. This is the qualifying behavioral RED.
 
-- [ ] **Step 2: Add lazy stream creation and propagate tick/flush errors**
+- [x] **Step 2: Add lazy stream creation and propagate tick/flush errors**
 
 Implement `remote_voice_stream_open(client)` using:
 
@@ -245,7 +245,7 @@ Append the three playback fields to `CoreAppRemoteStats` copying and to the end 
 " voice_playback_write_failures=%llu\n"
 ```
 
-- [ ] **Step 3: Run FAKE GREEN and legacy stats-only regression**
+- [x] **Step 3: Run FAKE GREEN and legacy stats-only regression**
 
 Update `test_core_app_remote_voice.cmake` to require these additional fields for a client without playback config:
 
@@ -263,7 +263,7 @@ ctest --test-dir build-voice-playback --output-on-failure --no-tests=error \
 
 Expected: all pass. The FAKE test must show two-source render evidence; the legacy production test must retain all old assertions and have zero playback counters.
 
-- [ ] **Step 4: Run mutations and commit**
+- [x] **Step 4: Run mutations and commit**
 
 Run these independent temporary mutations and restore after each RED:
 
@@ -281,6 +281,8 @@ git add engine/apps/core_app/core_app_remote.c \
   engine/tests/test_core_app_remote_voice.cmake engine/CMakeLists.txt
 git commit -m "core_app: play relayed voice through audio streams"
 ```
+
+实施记录：真实 peer 初次行为 RED 为 `result=0`、42 relays，但 `playback_frames=0`、`render_peak=0`。初版测试误把 mixer 局部 `sources/accepted/invalid` 当作 `CoreAppRemoteStats` 公共字段，编译失败后改为只断言公开 relay 字段，旧 production voice_mix 继续覆盖 mixer 统计。lazy open、tick/flush 错误传播、销毁和统计接线后，unit/FAKE/legacy/auth/world **5/5 PASS**。四项变异（不写 PCM、跳过 concealed、接受部分写入、移除 lazy open）分别 RED 并恢复。旧 voice_mix 行尾匹配修正后最终再次 **5/5 PASS（8.14 秒）**，无播放配置的三个新计数均为零。
 
 ### Task 3: Production CLI ownership, null loopback and rejection paths
 

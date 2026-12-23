@@ -35,7 +35,9 @@ if(EXISTS "${WORK_DIR}/voice_mix.port")
 endif()
 string(REGEX MATCH "event=network_client_stats [^\n]*" stats "${trace}")
 foreach(field "errors=0 " "voice_relays=42 " "voice_relay_invalid=1 " "voice_sources=2 "
-              "voice_sources_refused=0 " "voice_accepted=40 " "voice_invalid=1 " "voice_clipped=0 ")
+              "voice_sources_refused=0 " "voice_accepted=40 " "voice_invalid=1 " "voice_clipped=0 "
+              "voice_playback_frames=0 " "voice_playback_samples=0 "
+              "voice_playback_write_failures=0")
     string(FIND "${stats}" "${field}" at)
     if(at LESS 0)
         message(FATAL_ERROR "voice_mix: missing ${field}\n${stats}")

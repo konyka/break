@@ -5,6 +5,7 @@
 #include "core_app_remote.h"
 #include "core_app_network.h"
 
+#include <audio/audio_extended.h>
 #include <ecs/world_delta.h>
 #include <ecs/world_snapshot.h>
 #include <network/break_net_envelope.h>
@@ -1329,6 +1330,75 @@ static int run_poller_failure(const char *port_path, const char *report_path,
     return ok ? 0 : 1;
 }
 
+static int run_voice_playback(const char *port_path, const char *report_path,
+                              const char *ca_file) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "voice_playback error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    AudioSystem *playback = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    if (!playback) {
+        fprintf(report, "voice_playback error=audio_create\n");
+        fclose(report);
+        return 2;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    config.voice_playback = playback;
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fprintf(report, "voice_playback error=missing_psk\n");
+        fclose(report);
+        audio_system_destroy(playback);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    BreakRuntimeError result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    if (result == BREAK_RUNTIME_OK) result = core_app_remote_run(client, 0u, report);
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    f32 render_peak = 0.0f;
+    bool render_ok = true;
+    for (u32 chunk = 0u; chunk < 32u; ++chunk) {
+        f32 rendered[960];
+        if (audio_system_render(playback, rendered, 480u) != AUDIO_OK) {
+            render_ok = false;
+            break;
+        }
+        for (u32 i = 0u; i < 960u; ++i) {
+            const f32 sample = rendered[i];
+            const f32 magnitude = sample < 0.0f ? -sample : sample;
+            if (magnitude > render_peak) render_peak = magnitude;
+        }
+    }
+    const bool ok = result == BREAK_RUNTIME_OK && render_ok &&
+                    stats.protocol_errors == 0u && stats.voice_relays == 42u &&
+                    stats.voice_relay_invalid == 1u &&
+                    stats.voice_playback_frames >= 20u &&
+                    stats.voice_playback_samples == stats.voice_playback_frames * 480u &&
+                    stats.voice_playback_write_failures == 0u &&
+                    render_peak > 5000.0f / 32768.0f;
+    fprintf(report,
+            "voice_playback result=%d errors=%llu relays=%llu relay_invalid=%llu"
+            " playback_frames=%llu"
+            " playback_samples=%llu write_failures=%llu render_peak=%.9g\n",
+            (int)result, (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.voice_relays,
+            (unsigned long long)stats.voice_relay_invalid,
+            (unsigned long long)stats.voice_playback_frames,
+            (unsigned long long)stats.voice_playback_samples,
+            (unsigned long long)stats.voice_playback_write_failures, render_peak);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    audio_system_destroy(playback);
+    return ok ? 0 : 1;
+}
+
 static int run_stats_failure(const char *port_path, const char *report_path,
                              const char *ca_file) {
     FILE *report = fopen(report_path, "wb");
@@ -1440,6 +1510,9 @@ int main(int argc, char **argv) {
     if (argc == 6 && strcmp(argv[3], "stats_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_stats_failure(argv[1], argv[2], argv[5]);
     }
+    if (argc == 6 && strcmp(argv[3], "voice_playback") == 0 && strcmp(argv[4], "--ca") == 0) {
+        return run_voice_playback(argv[1], argv[2], argv[5]);
+    }
     if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
         (strcmp(argv[3], "welcome_rejected") == 0 ||
          strcmp(argv[3], "welcome_invalid") == 0)) {
@@ -1484,6 +1557,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_open_oom|aspect_open_failed --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT voice_playback --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;
 }

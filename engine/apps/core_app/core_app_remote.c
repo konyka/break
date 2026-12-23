@@ -2763,14 +2763,22 @@ static BreakRuntimeError remote_voice_write(CoreAppRemoteClient *client,
     return BREAK_RUNTIME_OK;
 }
 
-static bool remote_voice_pop(CoreAppRemoteClient *client, u64 now_ms) {
+static BreakRuntimeError remote_voice_stream_open(CoreAppRemoteClient *client) {
+    if (!client->config.voice_playback || client->voice_stream) return BREAK_RUNTIME_OK;
+    return audio_pcm_stream_open(client->config.voice_playback, 1u, AUDIO_BUS_MASTER, 1.0f,
+                                 &client->voice_stream) == AUDIO_OK
+               ? BREAK_RUNTIME_OK
+               : BREAK_RUNTIME_FAILED;
+}
+
+static BreakRuntimeError remote_voice_pop(CoreAppRemoteClient *client, u64 now_ms,
+                                          bool *out_ready) {
     BreakVoicePlayback playback;
     bool ready = false;
-    if (break_voice_mixer_pop(client->voice_mixer, now_ms, &playback, &ready) !=
-            BREAK_RUNTIME_OK ||
-        !ready) {
-        return false;
-    }
+    BreakRuntimeError result;
+    *out_ready = false;
+    result = break_voice_mixer_pop(client->voice_mixer, now_ms, &playback, &ready);
+    if (result != BREAK_RUNTIME_OK || !ready) return result;
     if (playback.concealed) {
         client->stats.voice_mixed_concealed++;
     } else {
@@ -2781,8 +2789,12 @@ static bool remote_voice_pop(CoreAppRemoteClient *client, u64 now_ms) {
             if (magnitude > client->stats.voice_peak) client->stats.voice_peak = magnitude;
         }
     }
-    return !client->voice_stream ||
-           remote_voice_write(client, playback.samples, playback.sample_count) == BREAK_RUNTIME_OK;
+    if (client->voice_stream) {
+        result = remote_voice_write(client, playback.samples, playback.sample_count);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    *out_ready = true;
+    return BREAK_RUNTIME_OK;
 }
 
 #ifdef CORE_APP_REMOTE_TESTING
@@ -2837,7 +2849,8 @@ bool core_app_remote_voice_playback_self_test(void) {
     ok = remote_voice_test_push(client->voice_mixer, 1u, 4u, 500) == BREAK_RUNTIME_OK && ok;
     if (!ok) goto done;
     for (u64 now = 0u; now <= 30u; now += 10u) {
-        if (!remote_voice_pop(client, now)) {
+        bool ready = false;
+        if (remote_voice_pop(client, now, &ready) != BREAK_RUNTIME_OK || !ready) {
             ok = false;
             goto done;
         }
@@ -2896,24 +2909,31 @@ done:
 }
 #endif
 
-static void remote_voice_tick(CoreAppRemoteClient *client, u64 now_ms) {
-    if (!client->voice_mixer) return;
+static BreakRuntimeError remote_voice_tick(CoreAppRemoteClient *client, u64 now_ms) {
+    if (!client->voice_mixer) return BREAK_RUNTIME_OK;
     for (u32 n = 0u; n < CORE_APP_REMOTE_VOICE_POPS_PER_STEP &&
                      now_ms >= client->voice_next_pop_ms;
          ++n) {
+        bool ready = false;
         client->voice_next_pop_ms += CORE_APP_REMOTE_VOICE_FRAME_MS;
-        (void)remote_voice_pop(client, now_ms);
+        const BreakRuntimeError result = remote_voice_pop(client, now_ms, &ready);
+        if (result != BREAK_RUNTIME_OK) return result;
     }
     if (now_ms >= client->voice_next_pop_ms) {
         client->voice_next_pop_ms = now_ms + CORE_APP_REMOTE_VOICE_FRAME_MS;
     }
+    return BREAK_RUNTIME_OK;
 }
 
-static void remote_voice_flush(CoreAppRemoteClient *client) {
-    if (!client->voice_mixer) return;
+static BreakRuntimeError remote_voice_flush(CoreAppRemoteClient *client) {
+    if (!client->voice_mixer) return BREAK_RUNTIME_OK;
     for (u32 n = 0u; n < CORE_APP_REMOTE_VOICE_FLUSH_POPS; ++n) {
-        if (!remote_voice_pop(client, UINT64_MAX)) return;
+        bool ready = false;
+        const BreakRuntimeError result = remote_voice_pop(client, UINT64_MAX, &ready);
+        if (result != BREAK_RUNTIME_OK) return result;
+        if (!ready) break;
     }
+    return BREAK_RUNTIME_OK;
 }
 
 /* Voice is best effort: a relay that does not decode is counted and the
@@ -2948,6 +2968,7 @@ static BreakRuntimeError remote_voice_envelope(CoreAppRemoteClient *client,
         }
         client->voice_next_pop_ms = SnowNowMonotonicMs();
     }
+    if (remote_voice_stream_open(client) != BREAK_RUNTIME_OK) return BREAK_RUNTIME_FAILED;
     result = break_voice_mixer_push(client->voice_mixer, source, frame, (u32)frame_size,
                                     SnowNowMonotonicMs());
     if (result == BREAK_RUNTIME_INVALID) {
@@ -3167,7 +3188,10 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
         BreakRuntimeError refresh_result = remote_projectile_refresh(client);
         if (refresh_result != BREAK_RUNTIME_OK) result = refresh_result;
     }
-    remote_voice_tick(client, SnowNowMonotonicMs());
+    {
+        const BreakRuntimeError voice_result = remote_voice_tick(client, SnowNowMonotonicMs());
+        if (voice_result != BREAK_RUNTIME_OK && result == BREAK_RUNTIME_OK) result = voice_result;
+    }
     if (result == BREAK_RUNTIME_OK) result = remote_pump_input(client);
     if (result == BREAK_RUNTIME_OK) result = remote_pump_move(client);
     remote_input_refresh_stats(client);
@@ -3220,7 +3244,13 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             client->failed = true;
         }
     }
-    remote_voice_flush(client);
+    {
+        const BreakRuntimeError voice_result = remote_voice_flush(client);
+        if (voice_result != BREAK_RUNTIME_OK && result == BREAK_RUNTIME_OK) {
+            result = voice_result;
+            client->failed = true;
+        }
+    }
     BreakVoiceMixerStats voice;
     memset(&voice, 0, sizeof(voice));
     if (client->voice_mixer) (void)break_voice_mixer_stats(client->voice_mixer, &voice);
@@ -3260,7 +3290,9 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " view_sent=%llu view_yaw=%u view_pitch=%d voice_relays=%llu"
             " voice_relay_invalid=%llu voice_sources=%u voice_sources_refused=%llu"
             " voice_accepted=%llu voice_invalid=%llu voice_mixed_frames=%llu"
-            " voice_mixed_concealed=%llu voice_clipped=%llu voice_peak=%llu\n",
+            " voice_mixed_concealed=%llu voice_clipped=%llu voice_peak=%llu"
+            " voice_playback_frames=%llu voice_playback_samples=%llu"
+            " voice_playback_write_failures=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -3347,7 +3379,10 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.voice_mixed_frames,
             (unsigned long long)client->stats.voice_mixed_concealed,
             (unsigned long long)voice.clipped_samples,
-            (unsigned long long)client->stats.voice_peak) < 0 &&
+            (unsigned long long)client->stats.voice_peak,
+            (unsigned long long)client->stats.voice_playback_frames,
+            (unsigned long long)client->stats.voice_playback_samples,
+            (unsigned long long)client->stats.voice_playback_write_failures) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;
@@ -3422,6 +3457,10 @@ void core_app_remote_destroy(CoreAppRemoteClient *client) {
         client->failed = true;
     }
     client->projectile_receiver = NULL;
+    if (client->voice_stream) {
+        (void)audio_pcm_stream_close(client->config.voice_playback, client->voice_stream);
+        client->voice_stream = 0u;
+    }
     break_voice_mixer_destroy(client->voice_mixer);
     client->voice_mixer = NULL;
     break_world_session_destroy(client->world_session);
