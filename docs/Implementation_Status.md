@@ -17790,3 +17790,18 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **远端结果（`9bb56ad1`，按实际 `gh run view` 与 check-run annotations）**：主 CI run `51323568031` 为 **completed/failure**，共 **22 success + 3 skipped + 3 cancelled，0 个产品失败作业**。取消项为 macOS Redis、macOS Snowflake、macOS native Metal，均 `steps=0`、`runnerName=null`，注解均为托管 runner 多次未接收并附 macOS arm64 容量提示；macOS Cocoa + MoltenVK 与其余已执行作业均 success。整体 failure 不记为产品测试失败，也不记为完整矩阵成功。
 - **Windows/Proton/QUIC/Snowflake**：`windows-d3d12` run `51323568003` **completed/success**，其触发的 `proton-d3d12` run `51326154636` 与 `proton-compat` 作业均 **completed/success**。`QUIC Weak Network` run `51323567947` 的唯一 macOS 作业同样零步骤 runner 未接收，为 **NOT RUN**，不是弱网断言失败。macOS Snowflake job `158552643841` 零步骤取消，远端 Snowflake 网络验收为 **NOT RUN**；本机真实 loopback 不提升为远端验收。WARP 不是独立显卡证据。
 - **边界**：真实听测、声卡、Opus、空间化、跨采样率听感、远端 Snowflake 和完整 CryENGINE parity 不在本切片。最终状态文档提交、其完整门禁与推送仍为 PENDING；`#326` 仍未复现、未归因，保持开放。
+
+
+## 生产客户端接收并播放服务端原生语音（2026-12-23）
+
+- **交付**：`3535466d`/`c7e4565a` 设计与计划；`b480f844` 接入原生 `0x4006` 的独立 receiver；`5ec11149` 增加独立 PCM stream；`f2e6912b` 更新 Snowflake 选择及实际执行合同；`254fabba` 增加零值关闭的 `voice_server_receive`，修正 scoped 自查发现的 opt-in 缺口。原生语音不伪造 session id、不进入 `BreakVoiceMixer`，AudioSystem 同时混合原生与 relay 两条 stream。Snowflake 源码、消息 ID、wire、ADPCM 与 relay 规则未改。
+- **TDD 第一阶段**：初始无效 outer-version 夹具被 registry 在 dispatch 前拒绝，未计作有效 RED；确认 `break_net_envelope.c:34-35` 后保留既有 protocol error，改用两个畸形 BRV2。有效 RED 为 peer=0、relay=42、protocol_errors=0，而原生 accepted/frames/peak 全零。receiver 接入后 stats-only 通过，无播放配置仍无 PCM 输出。
+- **TDD 第二阶段**：FAKE RED 为 native accepted=20、frames=20、concealed=1，但 playback 只有 relay 的 20 帧。生产服务端/客户端 RED 为 accepted=74、frames=68、concealed=70、playback=0（期望 138）。独立 stream 后普通 focused **10/10 PASS（3.75 秒）**，恢复变异后的复验 **10/10 PASS（3.85 秒）**。
+- **生产证据**：真实 peer 的三路 FAKE render 证明原生和两路 relay 同时进入 AudioSystem；真实 `core_app --voice=fake` 服务端到 `--connect --voice-relay --audio=null` 客户端要求原生 accepted/frames 非零、非静音、write_failures=0，且 playback 帧等于 native ordinary+concealed、样本为 480×帧数。旧 peer 的新统计和默认播放行为保持零变化。
+- **变异**：移除原生 dispatch 后统计全零；跳过原生 pop 后 accepted=20、invalid=2 而 frames/concealed/peak 为零；不创建原生 stream 使 FAKE/null 均 RED；共享有效 stream 使 FAKE 三路峰值不满足并有有界写入失败；跳过原生 concealment 时生产 playback=67、期望 137。全部精确恢复。
+- **Sanitizer 与生命周期**：提前销毁 AudioSystem 的测试变异精确报 `heap-use-after-free`（`audio_pcm_stream_close`），恢复后 Clang 23.1.6 ASan+UBSan focused **10/10 PASS（4.62 秒）**，启用 `detect_leaks=1` 和 UBSan halt，无 sanitizer/leak 诊断。
+- **Scoped 修正**：`254fabba` 新增独立 `voice_server_receive`，零值关闭，生产 `--voice-relay` 显式开启。测试先因配置字段不存在编译 RED；实现后同一原生 peer 的关闭配置不创建 receiver、原生统计全零，开启配置保持 accepted=20 等原断言，relay=42 不变。最新普通 focused **10/10 PASS（4.00 秒）**、ASan+UBSan **10/10 PASS（4.75 秒）**，无诊断。
+- **CI 合同**：`test_ci_execution_semantics` 初次指出选择仍固定为 65；补齐三项测试名称与注册/实际执行计数后通过。Snowflake 选择现为 **68**，配置数不冒充远端执行。命名合同通过。
+- **台账**：新增 `5ec11149` 交付行，锚点 `client->voice_server_stream` 和 `test_core_app_network_remote_voice_server_null`；新增“生产客户端麦克风采集与语音上行”开放行。`test_status_ledger.py` 与 `verify_status_ledger.py` 实测 **62 delivered + 16 open + 32 kept，9 documents，树与 Git 均 0 findings**。
+- **中间完整门禁**：默认全部目标与全部 29 个显式 fuzz 目标构建成功；未过滤 CTest **722 registered = 718 PASS + 4 个既有条件 SKIP + 0 FAIL（426.66 秒，`-j3`）**，fuzz label **37 项**。四个 SKIP 为 `test_d3d12_dependency_gate` 和三个 core_app NM 能力合同。该轮在 opt-in scoped 修正前启动，不能冒充最终 HEAD 结果；最终文档 HEAD 与合并结果须重新完整复验。
+- **边界**：客户端采集上行、Opus、空间化、真实听测、跨机和实体声卡均未交付或 NOT RUN。FAKE/null 不是听测或真实设备证据。独立 reviewer 因子代理未获授权未运行；完成当前会话 scoped 自查。七项仓库/CI 合同已实测 **7/7 PASS（219.88 秒）**，Git 台账 **62 rows，0 findings**；最终文档 HEAD 与远端结果在实际取得前仍为 PENDING；`#326` 未复现、未归因，长期完整 CryENGINE parity 继续 active。

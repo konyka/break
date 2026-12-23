@@ -971,3 +971,14 @@ Controller 随后在 clean committed HEAD `4757c8a4` 完整构建并运行未过
 每条合法 relay 的 mixer 初始化同时懒建 PCM stream。普通与 concealment 帧全量写入，部分写入按 1 ms 间隔等待，单帧上限 2000 ms，失败经 tick/flush 返回。AudioSystem 由生产 `run_remote_client` 持有，remote 仅借用；销毁顺序为 client/stream → AudioSystem。
 
 证据分层：真实 mixer self-test 验证 concealed 和满 ring 超时；真实 peer + FAKE render 验证两路混合样本；生产 CLI + null 后端验证 relay/mixer/playback 计数一致。`test_core_app_remote_voice_playback`、`test_core_app_network_remote_voice_playback_null` 已加入 Snowflake 选择，实际远端执行仍取决于 runner/token。真实听测、跨机和声卡验收仍 NOT RUN。
+
+
+## 补充（2026-12-23）：生产客户端接收服务端原生语音
+
+`b480f844` 在 remote dispatch 接入既有 `0x4006`，使用独立 `BreakVoiceReceiver` 处理服务端 `--voice=fake|device` 发出的 BRV1/BRV2；`5ec11149` 增加独立 `voice_server_stream`。原生通道没有 session id，不进入要求非零来源的 `BreakVoiceMixer`；两条 PCM stream 由 AudioSystem 同时混音，不能把 PCM 串接当作混音。`f2e6912b` 同步 Snowflake 实际执行合同。
+
+`CoreAppRemoteConfig.voice_server_receive` 零值默认关闭；生产 `--voice-relay` 显式开启，统计-only 测试可独立开启。关闭配置收到同一批原生/relay 时只保留 relay 行为，不创建原生 receiver 或 stream。原生 stream 沿用 relay 的 48 kHz 单声道、40 ms jitter、10 ms pop、最多 16 次追赶和 128 帧 flush。普通与 concealment 帧均通过同一有界写入 helper，统计行末追加 `voice_server_accepted/invalid/frames/concealed/peak`。旧 relay 的 sources/accepted/mixed/peak 不含原生帧；没有原生输入时新字段为零，没有播放配置时仍统计-only。registry 不支持的 outer 版本在 dispatch 前保持既有 protocol error/断开语义；合法 envelope 中的畸形语音只计 native invalid。
+
+有效 RED 为 relay=42、protocol_errors=0 而 native accepted/frames/peak 全零；receiver 实现后 stats-only 通过。FAKE 播放 RED 为 native accepted=20、frames=20、concealed=1，但 playback 只有 relay 的 20 帧；真实生产服务端/客户端 RED 为 accepted=74、frames=68、concealed=70、playback=0。独立 stream 后普通 focused 与 ASan+UBSan focused 均 **10/10 PASS**。FAKE 证明原生加两路 relay 的真实混音峰值，生产 null 要求 `playback_frames = native_frames + native_concealed` 且样本为 480×帧数。移除 dispatch/pop/stream、共享 stream、跳过 concealment 均 RED 并恢复；提前销毁 AudioSystem 精确报 heap-use-after-free。
+
+生产客户端麦克风采集与语音上行仍未交付；Opus、entity 空间化、真实听测、跨机与声卡验收仍 NOT RUN。Snowflake 选择数为 68 只是配置，远端执行取决于 runner/token；本机 FAKE/null 不提升为真实设备或完整 Cry VoIP parity。完整门禁与最终远端结果以 `Implementation_Status.md` 的实际记录为准。

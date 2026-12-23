@@ -466,3 +466,12 @@ START 命令携带初始 pan，但不写 `pan_snapshot`：`spatial_begin_start` 
 self-test 以真实 mixer 的普通/补偿序列和 FAKE render 验证四帧共 1920 个样本及最后一帧静音补偿，并在满 ring 无消费者时取得约 2 秒有界失败。真实 `voice_mix` peer + FAKE AudioSystem 进一步验证两路混合峰值进入渲染输出，生产 `--audio=null` 回路验证 `playback_frames = mixed_frames + mixed_concealed`、`playback_samples = 480 × playback_frames`。未知设备、`record` 和显式 `NULL Playback Device` 均拒绝。
 
 这些是 PCM 数据路径证据，不是听测或声卡证据。Opus、空间化、真实扬声器/麦克风与完整跨采样率听感不在本切片。
+
+
+## 补充（2026-12-23）：服务端原生语音的独立 PCM stream
+
+remote client 除 `0x4007` 的 `BreakVoiceMixer` 外，现还用独立 `BreakVoiceReceiver` 接收服务端 `0x4006`，并通过 `voice_server_stream` 播放。此通道没有来源 session，不改变 mixer 的非零 source 约束；AudioSystem 将原生 stream 与 relay stream 同时混音。普通与 concealment 帧都复用 1 ms 等待、单帧 2000 ms 上限的完整写入逻辑。
+
+真实 peer 夹具提供原生 1 kHz、振幅 6000 的波形，两个振幅 3000 的 relay source，以及一个缺帧和两个畸形帧。FAKE render 必须出现三路叠加，而不是只检查统计。实际生产 `--voice=fake` 服务端到 `--connect --voice-relay --audio=null` 客户端回路另验证原生 accepted/frames/concealed 与 playback 帧、样本一致。普通与 ASan+UBSan focused 均为 **10/10 PASS**；无原生输入或无播放配置的旧行为保持。
+
+这些仍是合成波形和 null/FAKE 数据路径证据，不是麦克风、扬声器、真实听测、空间化或 Opus 验收。生产客户端语音上行未在本切片交付。

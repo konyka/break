@@ -59,7 +59,7 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-server-voice-playback-design.md`
 - Consumes: existing `remote_voice_tick`, `remote_voice_flush`, `BreakVoiceReceiver` and peer `peer_send`.
 - Deliberately deferred: `voice_server_stream`, so Task 2 starts with zero native playback and a real RED.
 
-- [ ] **Step 1: Configure the isolated build and append zero-compatible stats**
+- [x] **Step 1: Configure the isolated build and append zero-compatible stats**
 
 Use an isolated worktree after the committed design/plan. Configure:
 
@@ -83,7 +83,7 @@ u64 voice_server_peak;
 
 Append those five zero-valued fields to `network_client_stats`. Add zero assertions to the old `voice_mix`, FAKE playback and null playback scripts. Build and run these three tests; they must remain green before native behavior is added.
 
-- [ ] **Step 2: Add native input and the stats-only real-peer test**
+- [x] **Step 2: Add native input and the stats-only real-peer test**
 
 In `test_core_app_remote_peer.c`, add:
 
@@ -112,7 +112,7 @@ Add `voice_server_mix` as an accepted peer mode. Reuse the existing snapshot/ful
 
 Add driver mode `voice_server` with a NULL `voice_playback` config and a real client. Require `protocol_errors=0`, `voice_relays=42`, `voice_relay_invalid=1`, `voice_server_accepted=20`, `voice_server_invalid=2`, `voice_server_frames=20`, `voice_server_concealed >= 1`, `voice_server_peak > 5000`, all three playback counters zero and `voice_sources=2` in the trace. Print all these values to its report. Register `test_core_app_network_remote_voice_server` with `network;snowflake;core_app;voice` and timeout 180; include it in the Snowflake selection and change registration 65 → 66.
 
-- [ ] **Step 3: Observe behavioral RED**
+- [x] **Step 3: Observe behavioral RED**
 
 ```bash
 cmake --build build-voice-server --target \
@@ -123,7 +123,7 @@ ctest --test-dir build-voice-server --output-on-failure --no-tests=error \
 
 Expected: relay assertions still succeed, but native accepted/frames/peak are zero and concealed is zero because dispatch ignores `0x4006`. Do not create a fake passing stats implementation.
 
-- [ ] **Step 4: Implement receiver-only native processing**
+- [x] **Step 4: Implement receiver-only native processing**
 
 Add these client fields:
 
@@ -154,7 +154,7 @@ Implement `remote_server_voice_pop(client, now_ms, &ready)`: pop one due `BreakV
 
 Expose accepted and receiver-invalid plus any immediate payload rejection in both stats APIs, without double-counting receiver-reported malformed frames. Destroy the native receiver in `core_app_remote_destroy`. Old relay receiver creation and destruction stay unchanged.
 
-- [ ] **Step 5: Run native GREEN and old regressions**
+- [x] **Step 5: Run native GREEN and old regressions**
 
 ```bash
 cmake --build build-voice-server --target \
@@ -166,7 +166,7 @@ ctest --test-dir build-voice-server --output-on-failure --no-tests=error \
 
 Expected: 7/7 PASS. Native stats-only has zero playback counters; old peers have zero native fields.
 
-- [ ] **Step 6: Prove receiver-path mutations and commit**
+- [x] **Step 6: Prove receiver-path mutations and commit**
 
 Temporarily remove only native dispatch: the new test returns to zero native statistics. Restore. Temporarily make native pop return without calling the receiver: accepted remains 20 but ordinary/concealed output and peak assertions fail. Restore and rerun the focused set. Verify `git diff --check`, then commit:
 
@@ -197,7 +197,7 @@ git commit -m "core_app: receive native server voice"
 - Consumes: Task 1 receiver/pop/statistics.
 - Produces: `voice_server_stream`, `remote_voice_stream_open(client, &handle)` and `remote_voice_write(client, handle, samples, count)`, with unchanged aggregate playback statistics.
 
-- [ ] **Step 1: Add FAKE three-source and real production null tests**
+- [x] **Step 1: Add FAKE three-source and real production null tests**
 
 Generalize the existing `run_voice_playback` to accept `bool expect_server`. Keep its old `voice_playback` mode passing false. Add `voice_server_playback` passing true. In server mode require the Task 1 native counts, `voice_playback_frames >= 41`, samples exactly `480 * playback_frames`, zero write failures and rendered peak greater than `11000 / 32768.0`. The old two-relay mix peaks below 6000/32768; the aligned 6000-amplitude native tone must lift the real mix above the threshold. Preserve the old mode's `> 5000/32768` assertion.
 
@@ -225,7 +225,7 @@ Pass `SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app/deterministic.scenari
 
 Register both tests, include them in the Snowflake selection and change registration 66 → 68.
 
-- [ ] **Step 2: Observe playback RED before stream creation**
+- [x] **Step 2: Observe playback RED before stream creation**
 
 ```bash
 cmake --build build-voice-server --target \
@@ -236,7 +236,7 @@ ctest --test-dir build-voice-server --output-on-failure --no-tests=error \
 
 Expected: native accepted/ordinary/concealed statistics are present, but native playback is absent; FAKE remains a two-source mix and production null has zero playback frames. The stats-only Task 1 test must stay green.
 
-- [ ] **Step 3: Add the second stream without changing the relay path**
+- [x] **Step 3: Add the second stream without changing the relay path**
 
 Add `AudioPcmStreamHandle voice_server_stream`; Task 1's `u64 voice_server_next_pop_ms` remains owned by the native receiver. Generalize the existing helpers to these signatures:
 
@@ -254,7 +254,7 @@ At native receiver creation, open `voice_server_stream` with the same lazy rule.
 
 In destroy, close both stream handles before destroying the mixer and native receiver; production `run_remote_client` still destroys AudioSystem only after `core_app_remote_destroy`. Append no additional stats; the existing playback counters count both streams.
 
-- [ ] **Step 4: Run playback GREEN and compatibility regressions**
+- [x] **Step 4: Run playback GREEN and compatibility regressions**
 
 ```bash
 cmake --build build-voice-server --target \
@@ -266,7 +266,7 @@ ctest --test-dir build-voice-server --output-on-failure --no-tests=error \
 
 Expected: 10/10 PASS, including actual three-source FAKE render and production server `--voice=fake` → client null playback. Old native/playback defaults remain zero where appropriate.
 
-- [ ] **Step 5: Run stream/lifetime mutations and commit**
+- [x] **Step 5: Run stream/lifetime mutations and commit**
 
 Independently verify and restore:
 
@@ -301,7 +301,7 @@ git commit -m "core_app: play native server voice"
 - Modify: `docs/superpowers/plans/2026-12-23-remote-server-voice-playback.md`
 - Modify: `engine/tests/test_status_ledger.py`
 
-- [ ] **Step 1: Update current behavior and the status ledger**
+- [x] **Step 1: Update current behavior and the status ledger**
 
 Document independent native receiver/stream, no fabricated session id, unchanged relay mixer/source statistics, native ordinary+concealed playback, FAKE three-source proof and actual production null circuit. Preserve dated historical sections and state explicitly that client uplink, Opus, spatialization, real listening and hardware remain open.
 
@@ -312,7 +312,7 @@ python3 engine/tests/test_status_ledger.py .
 python3 engine/tests/verify_status_ledger.py .
 ```
 
-- [ ] **Step 2: Run focused ASan+UBSan and lifetime mutation**
+- [x] **Step 2: Run focused ASan+UBSan and lifetime mutation**
 
 ```bash
 cmake -S engine -B build-voice-server-asan -DCMAKE_BUILD_TYPE=Debug \
@@ -352,7 +352,7 @@ ctest --test-dir build-voice-server --output-on-failure --no-tests=error -j3
 
 Expected registration: **722** after three new tests, with only the four established conditional skips. Record actual PASS/SKIP/time and never replace failures with a filtered success claim.
 
-- [ ] **Step 4: Run contracts and commit documentation**
+- [x] **Step 4: Run contracts and commit documentation**
 
 ```bash
 ctest --test-dir build-voice-server --output-on-failure --no-tests=error \
