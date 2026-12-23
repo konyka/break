@@ -729,7 +729,7 @@ git diff --check origin/master...HEAD
 
 Expected: 7/7 PASS, Git ledger zero findings, and no whitespace error. Remove only temporary artifacts created by this slice; do not delete pre-existing files.
 
-- [ ] **Step 5: Commit documentation and inspect the exact delivery**
+- [x] **Step 5: Commit documentation and inspect the exact delivery**
 
 Update plan checkboxes to match completed work and record actual evidence in `Implementation_Status.md`, including RED/GREEN, mutation, sanitizer, full-suite, and contract results. Then run:
 
