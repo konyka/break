@@ -17696,3 +17696,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Snowflake**：使用 `~/opensource/snowflake` 的固定提交 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，`test_core_app_network_remote_level_user_move`、`test_core_app_network_world_level_users`、`test_core_app_network_character_prediction` **3/3 PASS（47.89 秒）**。这是本机真实网络回路，不是远端 CI。
 - **台账**：交付表新增 `de78776e`（58 行）；开放行收窄为“远端用户与物品、chaser 的交互，用户间碰撞、渲染与存档”；`core_app_integration.md:2264` 的 2026-11-30 旧边界列入保持原文表（32 行）。合同与 Git 半边的实际复验结果以最终 HEAD 为准。
 - **边界**：通用远端 trigger Flow 映射、物品拾取、chaser 对远端用户的感知/目标选择、用户间碰撞、渲染与存档仍未交付。独立 reviewer 因子代理未获授权未运行；完成的是当前会话自查。原生 Windows/macOS、跨机、实体 GPU、全进程 Lua/core_app TSan 和远端 Snowflake lane 均未在本切片运行，长期完整 CryENGINE parity 继续 active。本提交自身的远端工作流结果不在此预写。
+
+
+## simulation 姿态优先级 crouch-first 修正（2026-12-23）
+
+- **根因与范围**：`core_app_simulation_intent` 原按 prone > crouch > stand，和参考 `FigureOutStance`（`Game/GameDll/PlayerInput.cpp:779-792`）的 crouch-first 不一致；`OnActionProne` 不清 `ACTION_CROUCH`，所以同时按住应选 CROUCH。实现 `029f58c3` 只交换判断顺序，共享 ActionMap、`CoreAppMoveIntent`/`CoreAppCombatBinding` 结构、武器公式、远端视角逻辑、wire 与 Snowflake 未改。
+- **TDD**：未修改基线 **154/154**。先把 `simulation_intent_prioritizes_crouch_over_prone` 改为要求同时按住 CROUCH、先松 crouch 为 PRONE、再松 prone 为 STAND，在未改生产代码时得到 **153 PASS / 1 FAIL**，唯一失败正是 both-held 返回 PRONE。最小实现后 runtime、weapons、projectile、core_app combat **4/4 PASS**。最初误选 Snowflake-gated 的 `test_break_combat_session` 未注册，改用直接 kernel `test_break_kernel_projectile`；这是门禁目标选择修正，不是产品 RED。
+- **Sanitizer**：Clang 23.1.6 ASan+UBSan 下同一四项 **4/4 PASS**，`ASAN_OPTIONS=detect_leaks=1`、`UBSAN_OPTIONS=halt_on_error=1`，无 sanitizer/leak 诊断。
+- **完整门禁**：默认构建加全部已注册 `EXCLUDE_FROM_ALL` fuzzer 后，未过滤 CTest **619 registered = 615 PASS + 4 个既有条件 SKIP + 0 FAIL（209.36 秒）**。SKIP 为 `test_d3d12_dependency_gate` 和三个 core_app NM 能力合同，不计 PASS。
+- **文档**：`input_extended.md`、`core_app_integration.md`、`ecs_snapshot_replication_aoi.md`、`cryengine_parity.md` 均追加当前 crouch-first 合同；旧 prone-first 和“切片外 open item”保留为历史。计划 `docs/superpowers/plans/2026-12-23-simulation-stance-order.md`。
+- **边界**：只修正武器散布所用的姿态优先级；不交付姿态状态机、动画、移动速度、胶囊、梯子/持物限制或完整 CryENGINE parity。独立 reviewer 因子代理未获授权未运行；完成的是当前会话自查。本提交自身的远端工作流结果不在此预写。

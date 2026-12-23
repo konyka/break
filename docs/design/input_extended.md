@@ -265,3 +265,10 @@ Controller 随后在 clean committed HEAD `4757c8a4` 取得 **684 registered = 6
 **剩余边界**：梯子（−40°..80°）、抓重物把下限抬到 −35°、以及 `g_proneAimAngleRestrict_Enable` 后的趴下圆柱限制仍未实现，因为 Break 的远端客户端没有梯子、持物或 `raise_distance` 状态。参考的姿态状态机与有效性守卫（`CPlayer::Update` 中例如持重物时把趴下降为蹲伏，`Player.cpp:1298-1310`）也未实现：Break 在集成点只读本 tick 的 held 动作，没有 `STANCE_NULL`/既往姿态状态。本切片只交付站立/蹲伏/趴下的俯仰限制，不含姿态状态机、胶囊、动画、移动速度变化、服务端姿态、渲染相机、动态 Cry 对照、跨机或原生 Windows/macOS 验证；`core_app_simulation_intent` 的 prone 优先顺序是切片外 open item；CryENGINE parity 长期目标继续 active。
 
 **完整门禁（2026-12-20）**：在 `a44bcd8d` 上首跑失败——未过滤 CTest 为 684 项中 4 项失败（452.05 秒），三项合同中 2 项失败；失败项为 `test_core_app_checkout_attributes_dangling`、`test_core_app_naming_contract`、`test_core_app_contract_compat`、`test_core_app_ctest_config_contract`。门禁日志显示单一原因：本切片在 `core_app_remote_input.c` 的两处注释里写了参考源文件名，而 `core_app` 中性角色命名合同禁止 `core_app` 源码出现旧角色词；不是时序失败，也不是既有缺陷。`8e552312` 把两处注释改为引用参考函数名 `GetStanceAngleLimits` 与 `FigureOutStance`（仅注释，合同与测试未改）；`d660def8` 改写了计划 Task 5 段落里一处引用合同 CJK 违禁词的句子。全新独立评审 `agent-936` 核验该修复波：生产改动仅注释、去注释后的对象代码与基线逐字节相同、扫描范围内无违禁词、合同通过、无新破坏。在 `d660def8` 上复跑：构建退出码 0，未过滤 CTest **684 项全部通过、0 失败（570.04 秒）**，4 项按配置跳过，三项合同 **3/3（54.30 秒）**。本段改变了文档 HEAD，推送前在该 HEAD 上再跑一次完整门禁，其结果不在仓库内回写。
+
+
+## 补充（2026-12-23）：simulation 姿态选择统一为 crouch-first
+
+`029f58c3` 将 `core_app_simulation_intent` 的 stance 从 prone > crouch > stand 改为 **crouch > prone > stand**，与参考 `FigureOutStance`（`Game/GameDll/PlayerInput.cpp:779-792`）一致。crouch 单独为 CROUCH，prone 单独为 PRONE，都未按下为 STAND；二者同时按住为 CROUCH。该值继续只经 `CoreAppMoveIntent.stance` → `CoreAppCombatBinding.user_stance` 用于武器散布，不改变移动、触摸、视角、跳跃、载具、动画、胶囊或姿态有效性状态机，网络格式与 Snowflake 不变。
+
+直接测试 `simulation_intent_prioritizes_crouch_over_prone` 覆盖同时按住、先松开 crouch、再松开 prone。未改生产代码时精确为 **153 PASS / 1 FAIL**（同时按下仍返回 PRONE）；交换判断后 runtime、weapons、projectile、core_app combat **4/4 PASS**，Clang ASan+UBSan 同四项 **4/4** 且无诊断。完整普通 CTest **619 项 = 615 PASS + 4 个既有条件 SKIP + 0 FAIL**。上文 prone-first 及“切片外 open item”均为历史记录。

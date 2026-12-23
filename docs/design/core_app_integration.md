@@ -3512,3 +3512,10 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **实测**：`test_core_app_runtime` 154/154；普通 focused（Area、载具、runtime、lifecycle）4/4；完整普通 CTest 619 项为 615 PASS + 4 个既有条件 SKIP + 0 FAIL；Clang ASan+UBSan+LSan focused 3/3，无诊断。固定 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 的生产移动、World level-users、角色预测三条真实回路 3/3。
 
 仍缺：远端 trigger 到 Flow 的通用映射、物品拾取、chaser 对远端用户的感知/目标选择、用户间碰撞、渲染与存档。上文 2026-11-30 的“不是 World 实体、不注册 kernel actor”是该日历史边界；完整 CryENGINE parity、其它实体平台和远端 CI 不由本切片声明。
+
+
+## 补充（2026-12-23）：simulation 姿态优先级与参考一致
+
+`core_app_simulation_intent` 现按 **crouch > prone > stand** 计算 `CoreAppMoveIntent.stance`，实现提交 `029f58c3`。参考 `FigureOutStance` 先测 `ACTION_CROUCH` 再测 `ACTION_PRONE`，且 `OnActionProne` 不清 `ACTION_CROUCH`，因此二者同时按住必须返回 CROUCH；先松开 crouch 才返回 PRONE，二者都松开返回 STAND。共享 ActionMap、武器散布输入、远端视角 crouch-first 夹取及全部网络协议保持不变。
+
+测试先改合同并在未改生产代码时得到 **153/154**，唯一失败是同时按下未返回 CROUCH；最小修改后 runtime、weapons、projectile、core_app combat **4/4 PASS**，ASan+UBSan **4/4**，完整普通 CTest **619 项 0 FAIL（615 PASS + 4 个既有 SKIP）**。上文 2026-12-16 的 prone-first 和 2026-12-20 的切片外 open item 是历史记录；姿态胶囊、动画、移动速度、梯子/持物限制和完整姿态状态机不在本切片。

@@ -101,11 +101,11 @@ git commit -m "core_app: select crouch before prone for simulation stance"
 - Modify: `docs/Implementation_Status.md`
 - Modify: `docs/superpowers/plans/2026-12-23-simulation-stance-order.md`
 
-- [ ] **Step 1: Append the corrected contract**
+- [x] **Step 1: Append the corrected contract**
 
 State that `core_app_simulation_intent` now uses crouch > prone > stand for weapon spread, matching `FigureOutStance`; the remote-input crouch-first pitch clamp and the old prone-first notes are historical. Do not claim stance capsules, animation, movement-speed changes, ladder/held-entity guards, or a full stance state machine. Record the actual RED/GREEN evidence in `Implementation_Status.md`; do not prewrite remote CI results.
 
-- [ ] **Step 2: Run ASan+UBSan focused verification**
+- [x] **Step 2: Run ASan+UBSan focused verification**
 
 Configure `build-simulation-stance-order-asan` with `CMAKE_C_COMPILER=clang`, `ENGINE_USE_ASAN=ON`, and `ENGINE_USE_UBSAN=ON`. Build the same four targets and run:
 ```bash
@@ -115,7 +115,7 @@ ctest --test-dir build-simulation-stance-order-asan --output-on-failure --no-tes
 ```
 Expected: 4/4 PASS with no sanitizer/leak diagnostic.
 
-- [ ] **Step 3: Build all registered fuzzers and run full CTest**
+- [x] **Step 3: Build all registered fuzzers and run full CTest**
 
 Use the explicit target list already recorded in `docs/superpowers/plans/2026-12-23-remote-user-area.md` (the `EXCLUDE_FROM_ALL` targets are not built by default `all`). Then run:
 ```bash

@@ -1250,3 +1250,10 @@ Task 1 的执行证据：注册测试顺序运行 **60/60** 通过；三个并�
 残余风险：如果 tick 60 之后的第一帧在 tick 90 或更晚才到达，两个边沿仍可能合并；Task 1 的 36 次与任务前的 60 次候选测量中都没有出现。这样的运行会在检查器里显式失败，不会被静默接受。
 
 本切片只改一个测试夹具。切片级独立评审已完成：whole-slice 评审返回 Ready to merge: Yes，无 Critical/Important，六项 Minor，其中三项文档问题已修复，修复波经 scoped 复审逐项核验。完整门禁在包含本切片的 `6864fd19` 上通过：未过滤 CTest 为 **684 registered = 680 PASS + 4 configuration SKIP + 0 FAIL（503.94 秒，`-j3`）**，四项 skip 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，随后三项仓库合同 **3/3 PASS（56.04 秒）**。本段改变了文档 HEAD；推送前在该 HEAD 上再运行一次完整门禁，其结果不在仓库内回写。远端交付尚未执行。
+
+
+## 后续（2026-12-23）：simulation 的 crouch-first 对齐
+
+`core_app_simulation_intent` 不再使用 prone-first。`029f58c3` 将其 stance 选择改为 **crouch > prone > stand**，对应参考 `FigureOutStance` 的顺序；`OnActionProne` 不清 `ACTION_CROUCH`，所以同时按住返回 CROUCH。该修正与 2026-12-20 的远端视角夹取使用同一姿态顺序，但只改变武器散布的输入，不扩展到姿态状态机、动画、胶囊或网络协议。
+
+TDD 证据：旧生产代码在更正后的 both-held 用例上为 **153 PASS / 1 FAIL**，最小修改后 runtime、weapons、projectile、core_app combat **4/4 PASS**；Clang ASan+UBSan **4/4** 无诊断；完整普通 CTest **619 项 = 615 PASS + 4 个既有条件 SKIP + 0 FAIL**。本切片不预写远端 CI 或完整 CryENGINE parity 结论。

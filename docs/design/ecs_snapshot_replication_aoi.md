@@ -767,3 +767,10 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 ## 现状核对（2026-12-22）
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-23）：simulation 姿态顺序修正
+
+上文 2026-12-20 的切片外 open item 已关闭：`core_app_simulation_intent` 现与远端视角一样按参考 **crouch > prone > stand** 求值（`029f58c3`）。同时按住 crouch/prone 返回 CROUCH，单独 prone 返回 PRONE；该 stance 仍只用于武器散布，组件 19/20、BRPI、World schema 和 Snowflake 未变。
+
+`simulation_intent_prioritizes_crouch_over_prone` 在旧实现上以同时按下断言取得 **153 PASS / 1 FAIL**，修复后 runtime、weapons、projectile、core_app combat 普通与 ASan+UBSan 均为 **4/4 PASS**。完整普通 CTest **619 项 = 615 PASS + 4 个既有条件 SKIP + 0 FAIL**。完整姿态状态机、梯子、抓重物和胶囊限制仍未交付。
