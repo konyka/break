@@ -77,8 +77,8 @@ BreakRuntimeError core_app_simulation_intent(CoreAppSimulation *simulation,
     out->strafe = clamp_unit(strafe);
     out->jump = values[CORE_APP_ACTION_JUMP].down;
     out->interact = values[CORE_APP_ACTION_INTERACT].down;
-    out->stance = values[CORE_APP_ACTION_PRONE].down ? BREAK_KERNEL_STANCE_PRONE
-                 : values[CORE_APP_ACTION_CROUCH].down ? BREAK_KERNEL_STANCE_CROUCH
+    out->stance = values[CORE_APP_ACTION_CROUCH].down ? BREAK_KERNEL_STANCE_CROUCH
+                 : values[CORE_APP_ACTION_PRONE].down ? BREAK_KERNEL_STANCE_PRONE
                  : BREAK_KERNEL_STANCE_STAND;
     return BREAK_RUNTIME_OK;
 }

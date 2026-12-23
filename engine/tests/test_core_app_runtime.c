@@ -1339,7 +1339,7 @@ TEST(simulation_bindings_asset_replaces_the_named_action) {
     sim_fixture_dispose(&sim);
 }
 
-TEST(simulation_intent_prioritizes_prone_over_crouch) {
+TEST(simulation_intent_prioritizes_crouch_over_prone) {
     SimFixture sim;
     ASSERT_TRUE(sim_fixture_init(&sim));
     CoreAppInputFrame frame;
@@ -1348,11 +1348,11 @@ TEST(simulation_intent_prioritizes_prone_over_crouch) {
     input_set_key(&frame.state, 'z', true);
     CoreAppMoveIntent intent;
     ASSERT_EQ(core_app_simulation_intent(sim.simulation, &frame, &intent), BREAK_RUNTIME_OK);
-    ASSERT_EQ(intent.stance, BREAK_KERNEL_STANCE_PRONE);
-    input_set_key(&frame.state, 'z', false);
-    ASSERT_EQ(core_app_simulation_intent(sim.simulation, &frame, &intent), BREAK_RUNTIME_OK);
     ASSERT_EQ(intent.stance, BREAK_KERNEL_STANCE_CROUCH);
     input_set_key(&frame.state, 'c', false);
+    ASSERT_EQ(core_app_simulation_intent(sim.simulation, &frame, &intent), BREAK_RUNTIME_OK);
+    ASSERT_EQ(intent.stance, BREAK_KERNEL_STANCE_PRONE);
+    input_set_key(&frame.state, 'z', false);
     ASSERT_EQ(core_app_simulation_intent(sim.simulation, &frame, &intent), BREAK_RUNTIME_OK);
     ASSERT_EQ(intent.stance, BREAK_KERNEL_STANCE_STAND);
     sim_fixture_dispose(&sim);
@@ -7208,5 +7208,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_user_log_stream_validates_lines_and_latches_failures);
     RUN_TEST(bad_input_bindings_keep_an_existing_level_user_record);
     RUN_TEST(simulation_bindings_asset_replaces_the_named_action);
-    RUN_TEST(simulation_intent_prioritizes_prone_over_crouch);
+    RUN_TEST(simulation_intent_prioritizes_crouch_over_prone);
 TEST_MAIN_END()
