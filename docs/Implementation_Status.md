@@ -17706,3 +17706,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **完整门禁**：默认构建加全部已注册 `EXCLUDE_FROM_ALL` fuzzer 后，未过滤 CTest **619 registered = 615 PASS + 4 个既有条件 SKIP + 0 FAIL（209.36 秒）**。SKIP 为 `test_d3d12_dependency_gate` 和三个 core_app NM 能力合同，不计 PASS。
 - **文档**：`input_extended.md`、`core_app_integration.md`、`ecs_snapshot_replication_aoi.md`、`cryengine_parity.md` 均追加当前 crouch-first 合同；旧 prone-first 和“切片外 open item”保留为历史。计划 `docs/superpowers/plans/2026-12-23-simulation-stance-order.md`。
 - **边界**：只修正武器散布所用的姿态优先级；不交付姿态状态机、动画、移动速度、胶囊、梯子/持物限制或完整 CryENGINE parity。独立 reviewer 因子代理未获授权未运行；完成的是当前会话自查。本提交自身的远端工作流结果不在此预写。
+
+
+## Area 切片的远端验收补充（2026-12-23）
+
+- **推送与 Windows**：Area 最终提交 `45712d9ae73f5c511574b0f44285b4538c6489a8` 已普通 fast-forward 到 `master` 并经 `ls-remote` 确认。`windows-d3d12` run `51220279401` **completed/success**：Configure、Build、Headless + contract tests、WARP GPU-runtime floor、WARP push-constant write-drop gate、Agility deployment check 及后续步骤均成功。由该 run 触发的 `proton-d3d12` run `51223526925` 也为 **success**。
+- **QUIC**：`QUIC Weak Network` run `51220279410` **completed/success**。
+- **主 CI**：run `51220279460` 为 **completed/failure**，共 **21 success + 3 skipped + 4 cancelled，0 个产品测试失败**。四个 cancelled 为 `macOS native Metal (Clang)`、`iOS native Metal build-only`、`macOS Snowflake replication (Clang)`、`macOS Cocoa + MoltenVK (Clang)`；check-run 注解均为 `The job was not acquired by Runner of type hosted even after multiple attempts`，并附 macOS arm64 容量限制通知，均未执行任何步骤。
+- **证据边界**：上述主 CI failure 来自托管 runner 容量，不是 Area 断言失败。macOS/iOS 与远端 Snowflake 网络合同在该提交上仍为 **NOT RUN**；本机固定 Snowflake 三条真实回路不被提升为远端验收。Area 计划 Step 5/6 已完成，长期完整 CryENGINE parity 继续 active。

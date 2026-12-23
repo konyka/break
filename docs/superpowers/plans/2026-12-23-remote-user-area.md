@@ -261,7 +261,7 @@ git status --short --branch
 ```
 Expected: no whitespace errors and no untracked test logs/build outputs in the source worktree. Remove only artifacts created by this task that are not ignored.
 
-- [ ] **Step 5: Commit documentation and re-run final HEAD contracts**
+- [x] **Step 5: Commit documentation and re-run final HEAD contracts**
 
 ```bash
 git add docs/superpowers/specs/2026-12-23-remote-user-area-design.md \
@@ -274,6 +274,6 @@ git commit -m "docs: record remote level user area verification"
 
 On the exact final HEAD, re-run the focused normal replay/runtime set and repository contract tests (`test_repo_naming_contract`, `test_core_app_naming_contract`, `test_core_app_ctest_config_contract` when registered). Do not copy earlier results to a different SHA.
 
-- [ ] **Step 6: Fast-forward master and push normally**
+- [x] **Step 6: Fast-forward master and push normally**
 
 Confirm the main worktree is clean and still at the slice base, fast-forward it with `git merge --ff-only remote-user-area`, then run `git push origin master`. Verify `git ls-remote origin refs/heads/master` equals local `master`. Do not force-push or rewrite history. Query actual CI receipts with `gh`; absent credentials or unavailable Snowflake lanes are NOT RUN/UNAVAILABLE, never PASS.
