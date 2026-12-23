@@ -38,6 +38,7 @@ typedef struct CoreAppRemoteConfig {
     bool invert_mouse;
     /* Borrowed optional playback system; NULL keeps statistics-only mixing. */
     AudioSystem *voice_playback;
+    bool voice_server_receive;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {

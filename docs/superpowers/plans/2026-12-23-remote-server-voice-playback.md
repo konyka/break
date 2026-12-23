@@ -14,6 +14,7 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-server-voice-playback-design.md`
 
 - Do not change Snowflake source/pin, `0x4006`/`0x4007`, wire formats, ADPCM, source-id rules or existing relay statistics.
 - Never feed native voice to `break_voice_mixer_push` as source 0 or another fabricated id.
+- `CoreAppRemoteConfig.voice_server_receive` defaults to false and must be explicitly enabled by production `--voice-relay` or a stats-only test; disabled configs neither allocate a native receiver nor change old stats.
 - No playback config means statistics-only; no native input means every new native statistic and stream remains zero/unopened.
 - Both ordinary and concealed frames use their own stream. Never concatenate native PCM into the relay stream and call that mixing.
 - Keep partial-write retry at 1 ms, bounded by 2000 ms per frame. Only complete frames increment playback success counters; failures propagate.

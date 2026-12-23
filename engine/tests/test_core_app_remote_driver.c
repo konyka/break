@@ -1331,7 +1331,7 @@ static int run_poller_failure(const char *port_path, const char *report_path,
 }
 
 static int run_voice_server_stats(const char *port_path, const char *report_path,
-                                  const char *ca_file) {
+                                  const char *ca_file, bool enable_native) {
     FILE *report = fopen(report_path, "wb");
     if (!report) return 2;
     u16 port = 0u;
@@ -1341,6 +1341,7 @@ static int run_voice_server_stats(const char *port_path, const char *report_path
         return 1;
     }
     CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    config.voice_server_receive = enable_native;
     if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
                                       sizeof(config.psk))) {
         fprintf(report, "voice_server error=missing_psk\n");
@@ -1353,17 +1354,25 @@ static int run_voice_server_stats(const char *port_path, const char *report_path
     CoreAppRemoteStats stats;
     memset(&stats, 0, sizeof(stats));
     core_app_remote_stats(client, &stats);
-    const bool ok = result == BREAK_RUNTIME_OK && stats.protocol_errors == 0u &&
+    const bool native_ok = enable_native
+                               ? stats.voice_server_accepted == 20u &&
+                                     stats.voice_server_invalid == 2u &&
+                                     stats.voice_server_frames == 20u &&
+                                     stats.voice_server_concealed >= 1u &&
+                                     stats.voice_server_peak > 5000u
+                               : stats.voice_server_accepted == 0u &&
+                                     stats.voice_server_invalid == 0u &&
+                                     stats.voice_server_frames == 0u &&
+                                     stats.voice_server_concealed == 0u &&
+                                     stats.voice_server_peak == 0u;
+    const bool ok = result == BREAK_RUNTIME_OK && stats.protocol_errors == 0u && native_ok &&
                     stats.voice_relays == 42u && stats.voice_relay_invalid == 1u &&
-                    stats.voice_server_accepted == 20u && stats.voice_server_invalid == 2u &&
-                    stats.voice_server_frames == 20u && stats.voice_server_concealed >= 1u &&
-                    stats.voice_server_peak > 5000u && stats.voice_playback_frames == 0u &&
-                    stats.voice_playback_samples == 0u &&
+                    stats.voice_playback_frames == 0u && stats.voice_playback_samples == 0u &&
                     stats.voice_playback_write_failures == 0u;
     fprintf(report,
             "voice_server result=%d errors=%llu relays=%llu relay_invalid=%llu"
             " accepted=%llu invalid=%llu frames=%llu concealed=%llu peak=%llu"
-            " playback_frames=%llu playback_samples=%llu write_failures=%llu\n",
+            " playback_frames=%llu playback_samples=%llu write_failures=%llu native_enabled=%d\n",
             (int)result, (unsigned long long)stats.protocol_errors,
             (unsigned long long)stats.voice_relays,
             (unsigned long long)stats.voice_relay_invalid,
@@ -1374,7 +1383,7 @@ static int run_voice_server_stats(const char *port_path, const char *report_path
             (unsigned long long)stats.voice_server_peak,
             (unsigned long long)stats.voice_playback_frames,
             (unsigned long long)stats.voice_playback_samples,
-            (unsigned long long)stats.voice_playback_write_failures);
+            (unsigned long long)stats.voice_playback_write_failures, enable_native ? 1 : 0);
     fprintf(report, "client failures=%d\n", ok ? 0 : 1);
     fclose(report);
     core_app_remote_destroy(client);
@@ -1399,6 +1408,7 @@ static int run_voice_playback(const char *port_path, const char *report_path,
     }
     CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
     config.voice_playback = playback;
+    config.voice_server_receive = expect_server;
     if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
                                       sizeof(config.psk))) {
         fprintf(report, "voice_playback error=missing_psk\n");
@@ -1574,8 +1584,10 @@ int main(int argc, char **argv) {
     if (argc == 6 && strcmp(argv[3], "stats_failure") == 0 && strcmp(argv[4], "--ca") == 0) {
         return run_stats_failure(argv[1], argv[2], argv[5]);
     }
-    if (argc == 6 && strcmp(argv[3], "voice_server") == 0 && strcmp(argv[4], "--ca") == 0) {
-        return run_voice_server_stats(argv[1], argv[2], argv[5]);
+    if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
+        (strcmp(argv[3], "voice_server") == 0 || strcmp(argv[3], "voice_server_off") == 0)) {
+        return run_voice_server_stats(argv[1], argv[2], argv[5],
+                                      strcmp(argv[3], "voice_server") == 0);
     }
     if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
         (strcmp(argv[3], "voice_playback") == 0 ||

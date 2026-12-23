@@ -2986,6 +2986,7 @@ static BreakRuntimeError remote_server_voice_flush(CoreAppRemoteClient *client) 
 
 static BreakRuntimeError remote_server_voice_envelope(CoreAppRemoteClient *client,
                                                       const BreakNetEnvelope *envelope) {
+    if (!client->config.voice_server_receive) return BREAK_RUNTIME_OK;
     if (envelope->protocol_version != 1u) {
         client->stats.protocol_errors++;
         return BREAK_RUNTIME_INVALID;

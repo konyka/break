@@ -341,6 +341,7 @@ static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
         return BREAK_RUNTIME_INVALID;
     }
     if (voice_playback) {
+        config->voice_server_receive = true;
         if (audio_mode == CORE_APP_AUDIO_NULL) {
             playback = audio_system_create_ex(AUDIO_BACKEND_NULL);
         } else if (audio_mode == CORE_APP_AUDIO_DEVICE) {

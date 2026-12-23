@@ -1,7 +1,7 @@
 # 生产客户端接收服务端原生语音设计
 
 日期：2026-12-23
-状态：设计定稿；实现、门禁与远端结果以实际验证记录为准
+状态：实现已完成；最终门禁与远端结果以 Implementation_Status 的实际记录为准
 
 ## 1. 目标与边界
 
@@ -36,7 +36,7 @@
 
 ## 4. 组件、数据流与所有权
 
-`CoreAppRemoteClient` 新增：
+`CoreAppRemoteConfig.voice_server_receive` 是独立的原生接收 opt-in，零值默认关闭；生产 `--voice-relay` 显式开启，测试中的统计-only 客户端也可单独开启。`CoreAppRemoteClient` 新增：
 
 - `BreakVoiceReceiver *voice_server_receiver`：第一条版本正确的 `0x4006` 懒建，格式与 relay source 相同：48 kHz、单声道、480 样本、40 ms jitter、64 项 jitter 容量、4 项网络队列。
 - `AudioPcmStreamHandle voice_server_stream`：配置播放系统时随 receiver 懒建，参数与 relay stream 相同；无播放配置保持 0。
