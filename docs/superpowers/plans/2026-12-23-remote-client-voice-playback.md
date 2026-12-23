@@ -50,7 +50,7 @@ Spec: `docs/superpowers/specs/2026-12-23-remote-client-voice-playback-design.md`
 - Produces: `CoreAppRemoteConfig.voice_playback`, `CoreAppRemoteClient.voice_stream`, three playback stats, and `core_app_remote_voice_playback_self_test()` under `CORE_APP_REMOTE_TESTING`.
 - Deliberately not produced yet: lazy open in `remote_voice_envelope`; the self-test opens its stream explicitly so Task 2 has a real RED.
 
-- [ ] **Step 1: Register the missing self-test and observe link RED**
+- [x] **Step 1: Register the missing self-test and observe link RED**
 
 Add to `core_app_remote.h` inside the existing testing block:
 
@@ -90,7 +90,7 @@ cmake --build build-voice-playback --target test_core_app_remote_driver -j16
 
 Expected: link RED for undefined `core_app_remote_voice_playback_self_test`. Do not add a stub that returns true.
 
-- [ ] **Step 2: Add the borrowed config and exact write helper**
+- [x] **Step 2: Add the borrowed config and exact write helper**
 
 Add `#include <audio/audio.h>` to `core_app_remote.h`, `AudioSystem *voice_playback` to `CoreAppRemoteConfig`, and append these fields to `CoreAppRemoteStats`:
 
@@ -139,14 +139,14 @@ static BreakRuntimeError remote_voice_write(CoreAppRemoteClient *client,
 
 In `remote_voice_pop`, preserve existing stats, then call this helper whenever `voice_stream != 0`, for both ordinary and concealed output. Return an error to the caller rather than treating a failed write as a successful pop.
 
-- [ ] **Step 3: Implement the self-test body**
+- [x] **Step 3: Implement the self-test body**
 
 Implement `core_app_remote_voice_playback_self_test()` in `core_app_remote.c` under `CORE_APP_REMOTE_TESTING` using real `BreakVoiceMixer` and FAKE AudioSystem. The test must:
 
-1. Create a mixer with the same 1000 Hz / 10-sample pattern as `mixer_output_is_concealed_only_when_every_input_is` in `test_break_voice_mixer.c`, but open the client's PCM stream explicitly with `audio_pcm_stream_open_rate(system, 1u, 1000u, AUDIO_BUS_MASTER, 1.0f, &client->voice_stream)`.
+1. Create a 48 kHz / 480-sample mixer with the same source/sequence pattern as `mixer_output_is_concealed_only_when_every_input_is` in `test_break_voice_mixer.c`, and open the client's PCM stream explicitly with `audio_pcm_stream_open_rate(system, 1u, 48000u, AUDIO_BUS_MASTER, 1.0f, &client->voice_stream)`.
 2. Push the same sequence pattern: A seq0=100, B seq0=1000, A seq2=300, B seq1=2000, A seq4=500. Use `break_voice_encode` and `break_voice_mixer_push`, not a mocked filter result.
-3. Call `remote_voice_pop` at 0/10/20/30 ms. Require four playback frames and 40 playback samples, with the last concealed frame included. Require `voice_playback_write_failures=0`.
-4. Render 40 frames with `audio_system_render`; check the first mixed sample is 1100/32768, the second frame begins at 2000/32768, and all samples of the last concealed frame are zero.
+3. Call `remote_voice_pop` at 0/10/20/30 ms. Require four playback frames and 1920 playback samples, with the last concealed frame included. Require `voice_playback_write_failures=0`.
+4. Render 1920 frames with `audio_system_render`; check the first mixed sample is 1100/32768, the second frame begins at 2000/32768, and all samples of the last concealed frame are zero.
 5. Fill the remaining ring with `audio_pcm_stream_write_i16`, leaving no consumer. Call `remote_voice_write` for one more sample and require `BREAK_RUNTIME_FAILED` within the 2000 ms contract, one write failure, and unchanged successful frame/sample counts.
 6. Close the stream, destroy mixer, AudioSystem and client on every path. Use a local `bool ok` and cleanup labels; do not return early with live resources.
 
@@ -160,7 +160,7 @@ ctest --test-dir build-voice-playback --output-on-failure --no-tests=error \
 
 Expected: self-test plus receiver/mixer tests pass; timeout is bounded by the 20 s test property.
 
-- [ ] **Step 4: Verify no lazy-open was added and commit**
+- [x] **Step 4: Verify no lazy-open was added and commit**
 
 Temporarily set `client->voice_stream` to zero only in the new self-test before its first pop. The test must fail because no playback occurs, proving it exercises the new write path. Restore it and rerun Step 3.
 
@@ -172,6 +172,8 @@ git add engine/apps/core_app/core_app_remote.h \
   engine/tests/test_core_app_remote_driver.c engine/CMakeLists.txt
 git commit -m "core_app: write mixed voice to pcm streams"
 ```
+
+实施记录：基线 voice_mix/receiver/mixer **3/3 PASS**。新增 self-test 入口先因缺少定义链接 RED。初版夹具用 1000 Hz 打开 PCM stream，被 API 的 8000 Hz 下限拒绝；改为合法 48 kHz/480 样本后，self-test 与 receiver/mixer **3/3 PASS（2.02 秒）**，其中满 ring 有界等待约 2.00 秒。临时把首次 pop 的 stream 置零会立即失败，恢复后再次 **3/3 PASS**。此任务未加入 lazy open，留给 Task 2 的真实 peer 行为 RED。
 
 ### Task 2: Lazy production stream creation and real-peer FAKE render
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <audio/audio.h>
 #include <core/types.h>
 #include <ecs/ecs.h>
 #include <ecs/net_entity_map.h>
@@ -35,6 +36,8 @@ typedef struct CoreAppRemoteConfig {
     /* cl.invert_mouse: negate the rotate_pitch delta the client integrates
      * (the reference cl_invertMouse). */
     bool invert_mouse;
+    /* Borrowed optional playback system; NULL keeps statistics-only mixing. */
+    AudioSystem *voice_playback;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {
@@ -156,6 +159,11 @@ typedef struct CoreAppRemoteStats {
     u64 voice_mixed_frames;
     u64 voice_mixed_concealed;
     u64 voice_peak;
+    /* Fully written output frames/samples and failed PCM writes; zero when
+     * playback is not configured or a frame is only partially written. */
+    u64 voice_playback_frames;
+    u64 voice_playback_samples;
+    u64 voice_playback_write_failures;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
@@ -212,6 +220,7 @@ void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callb
 void core_app_remote_aspect_open_local_result_for_test(BreakRuntimeError result);
 bool core_app_remote_prediction_context_self_test(void);
 bool core_app_remote_prediction_view_self_test(void);
+bool core_app_remote_voice_playback_self_test(void);
 #endif
 
 #ifdef __cplusplus

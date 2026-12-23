@@ -6,6 +6,7 @@
 #include "core_app_remote_combat.h"
 #include "core_app_remote_input.h"
 
+#include <audio/audio_extended.h>
 #include <core/trace_core_app.h>
 #include <crypto/break_crypto.h>
 #include <ecs/ecs_internal.h>
@@ -16,6 +17,7 @@
 #include <network/break_prediction.h>
 #include <network/break_prediction_wire.h>
 #include <physics/physics_replay_context.h>
+#include <platform/time.h>
 #include <network/break_projectile_session.h>
 #include <ecs/world_delta_wire.h>
 #include <network/break_replication_fragment.h>
@@ -58,6 +60,7 @@ struct CoreAppRemoteClient {
     World *prediction_world;
     BreakWorldSession *world_session;
     BreakVoiceMixer *voice_mixer;
+    AudioPcmStreamHandle voice_stream;
     u64 voice_next_pop_ms;
     BreakSessionManager *projectile_manager;
     BreakProjectileSession *projectile_receiver;
@@ -2729,6 +2732,37 @@ static BreakRuntimeError remote_world_envelope(CoreAppRemoteClient *client,
 #define CORE_APP_REMOTE_VOICE_FLUSH_POPS 128u
 #define CORE_APP_REMOTE_VOICE_IDLE_MS 1000u
 
+#define CORE_APP_REMOTE_VOICE_WRITE_TIMEOUT_MS 2000u
+
+static BreakRuntimeError remote_voice_write(CoreAppRemoteClient *client,
+                                            const i16 *samples, u32 sample_count) {
+    if (!client->voice_stream) return BREAK_RUNTIME_FAILED;
+    const u64 start_ms = SnowNowMonotonicMs();
+    u32 offset = 0u;
+    while (offset < sample_count) {
+        u32 written = 0u;
+        const AudioResult result = audio_pcm_stream_write_i16(
+            client->config.voice_playback, client->voice_stream,
+            samples + offset, sample_count - offset, &written);
+        if (result != AUDIO_OK) {
+            client->stats.voice_playback_write_failures++;
+            return BREAK_RUNTIME_FAILED;
+        }
+        if (written > 0u) {
+            offset += written;
+            continue;
+        }
+        if (SnowNowMonotonicMs() - start_ms >= CORE_APP_REMOTE_VOICE_WRITE_TIMEOUT_MS) {
+            client->stats.voice_playback_write_failures++;
+            return BREAK_RUNTIME_FAILED;
+        }
+        time_sleep_us(1000u);
+    }
+    client->stats.voice_playback_frames++;
+    client->stats.voice_playback_samples += sample_count;
+    return BREAK_RUNTIME_OK;
+}
+
 static bool remote_voice_pop(CoreAppRemoteClient *client, u64 now_ms) {
     BreakVoicePlayback playback;
     bool ready = false;
@@ -2739,16 +2773,128 @@ static bool remote_voice_pop(CoreAppRemoteClient *client, u64 now_ms) {
     }
     if (playback.concealed) {
         client->stats.voice_mixed_concealed++;
-        return true;
+    } else {
+        client->stats.voice_mixed_frames++;
+        for (u32 i = 0u; i < playback.sample_count; ++i) {
+            i32 sample = playback.samples[i];
+            u64 magnitude = (u64)(sample < 0 ? -sample : sample);
+            if (magnitude > client->stats.voice_peak) client->stats.voice_peak = magnitude;
+        }
     }
-    client->stats.voice_mixed_frames++;
-    for (u32 i = 0u; i < playback.sample_count; ++i) {
-        i32 sample = playback.samples[i];
-        u64 magnitude = (u64)(sample < 0 ? -sample : sample);
-        if (magnitude > client->stats.voice_peak) client->stats.voice_peak = magnitude;
-    }
-    return true;
+    return !client->voice_stream ||
+           remote_voice_write(client, playback.samples, playback.sample_count) == BREAK_RUNTIME_OK;
 }
+
+#ifdef CORE_APP_REMOTE_TESTING
+static BreakRuntimeError remote_voice_test_push(BreakVoiceMixer *mixer, u64 source,
+                                                u32 sequence, i16 first) {
+    BreakVoiceFrame frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.sequence = sequence;
+    frame.sample_rate = 48000u;
+    frame.channels = 1u;
+    frame.sample_count = 480u;
+    for (u32 i = 0u; i < frame.sample_count; ++i) frame.samples[i] = (i16)(first + (i16)i);
+    u8 packet[BREAK_VOICE_MAX_DATAGRAM_SIZE];
+    u32 size = 0u;
+    const BreakRuntimeError encoded = break_voice_encode(&frame, packet, sizeof(packet), &size);
+    return encoded == BREAK_RUNTIME_OK
+               ? break_voice_mixer_push(mixer, source, packet, size, 0u)
+               : encoded;
+}
+
+bool core_app_remote_voice_playback_self_test(void) {
+    CoreAppRemoteClient *client = (CoreAppRemoteClient *)calloc(1u, sizeof(*client));
+    AudioSystem *system = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    bool ok = client && system;
+    if (!ok) goto done;
+    client->config.voice_playback = system;
+    {
+        BreakVoiceMixerConfig config;
+        memset(&config, 0, sizeof(config));
+        config.stream.sample_rate = 48000u;
+        config.stream.channels = 1u;
+        config.stream.sample_count = 480u;
+        config.stream.jitter_delay_ms = 0u;
+        config.stream.jitter_capacity = 8u;
+        config.stream.queue_capacity = 8u;
+        config.max_sources = 4u;
+        config.idle_timeout_ms = 0u;
+        if (break_voice_mixer_create(&config, &client->voice_mixer) != BREAK_RUNTIME_OK) {
+            ok = false;
+            goto done;
+        }
+    }
+    if (audio_pcm_stream_open_rate(system, 1u, 48000u, AUDIO_BUS_MASTER, 1.0f,
+                                   &client->voice_stream) != AUDIO_OK) {
+        ok = false;
+        goto done;
+    }
+    ok = remote_voice_test_push(client->voice_mixer, 1u, 0u, 100) == BREAK_RUNTIME_OK && ok;
+    ok = remote_voice_test_push(client->voice_mixer, 2u, 0u, 1000) == BREAK_RUNTIME_OK && ok;
+    ok = remote_voice_test_push(client->voice_mixer, 1u, 2u, 300) == BREAK_RUNTIME_OK && ok;
+    ok = remote_voice_test_push(client->voice_mixer, 2u, 1u, 2000) == BREAK_RUNTIME_OK && ok;
+    ok = remote_voice_test_push(client->voice_mixer, 1u, 4u, 500) == BREAK_RUNTIME_OK && ok;
+    if (!ok) goto done;
+    for (u64 now = 0u; now <= 30u; now += 10u) {
+        if (!remote_voice_pop(client, now)) {
+            ok = false;
+            goto done;
+        }
+    }
+    ok = client->stats.voice_playback_frames == 4u &&
+         client->stats.voice_playback_samples == 1920u &&
+         client->stats.voice_playback_write_failures == 0u &&
+         client->stats.voice_mixed_frames == 3u &&
+         client->stats.voice_mixed_concealed == 1u && ok;
+    {
+        f32 rendered[3840];
+        memset(rendered, 0, sizeof(rendered));
+        if (audio_system_render(system, rendered, 1920u) != AUDIO_OK) {
+            ok = false;
+            goto done;
+        }
+        ok = fabsf(rendered[0] - 1100.0f / 32768.0f) < 1e-7f &&
+             fabsf(rendered[1] - 1100.0f / 32768.0f) < 1e-7f &&
+             fabsf(rendered[960] - 2000.0f / 32768.0f) < 1e-7f && ok;
+        for (u32 i = 2880u; i < 3840u; ++i) ok = rendered[i] == 0.0f && ok;
+    }
+    {
+        i16 silence[512];
+        memset(silence, 0, sizeof(silence));
+        for (u32 block = 0u; block < 32u; ++block) {
+            u32 written = 0u;
+            if (audio_pcm_stream_write_i16(system, client->voice_stream, silence, 512u,
+                                           &written) != AUDIO_OK ||
+                written != 512u) {
+                ok = false;
+                goto done;
+            }
+        }
+        u32 queued = 0u;
+        ok = audio_pcm_stream_queued(system, client->voice_stream, &queued) == AUDIO_OK &&
+             queued == AUDIO_PCM_STREAM_FRAMES && ok;
+        const u64 started = SnowNowMonotonicMs();
+        const i16 one = 1;
+        ok = remote_voice_write(client, &one, 1u) == BREAK_RUNTIME_FAILED &&
+             client->stats.voice_playback_write_failures == 1u &&
+             client->stats.voice_playback_frames == 4u &&
+             client->stats.voice_playback_samples == 1920u && ok;
+        const u64 elapsed = SnowNowMonotonicMs() - started;
+        ok = elapsed >= 1900u && elapsed <= 5000u && ok;
+    }
+
+done:
+    if (client && client->voice_stream) {
+        (void)audio_pcm_stream_close(system, client->voice_stream);
+        client->voice_stream = 0u;
+    }
+    if (client) break_voice_mixer_destroy(client->voice_mixer);
+    audio_system_destroy(system);
+    free(client);
+    return ok;
+}
+#endif
 
 static void remote_voice_tick(CoreAppRemoteClient *client, u64 now_ms) {
     if (!client->voice_mixer) return;

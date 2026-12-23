@@ -1379,6 +1379,9 @@ static int run_stats_failure(const char *port_path, const char *report_path,
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--voice-playback-self-test") == 0) {
+        return core_app_remote_voice_playback_self_test() ? 0 : 1;
+    }
     if (argc == 2 && strcmp(argv[1], "--prediction-view-self-test") == 0) {
         if (core_app_remote_prediction_view_self_test()) return 0;
         fprintf(stderr,
