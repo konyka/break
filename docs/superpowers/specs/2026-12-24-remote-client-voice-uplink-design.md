@@ -55,7 +55,7 @@
 
 1. fake 输入模式先生成 480 个固定 440 Hz 样本，注入 capture并渲染 480 帧 reference。手动模式随后调用 `core_app_voice_pump(...,4)`；threaded（包括 fake backend 的 threaded 验证）不直接 pump，而是检查 worker error。
 2. 循环 `core_app_voice_pop`。检查序号连续性，调用 `break_voice_encode_adpcm`，以 `0x4006`/v1 经既有 `remote_send_envelope` 发送。编码/发送错误显式传播，不把失败计作成功。
-3. 新统计只追加：`voice_capture_frames`、`voice_frames_sent`、`voice_sequence_gaps`、`voice_send_failures`。正常路径要求 capture==sent、gaps=0、send_failures=0。
+3. 新统计只追加：`voice_capture_frames`、`voice_frames_sent`、`voice_sequence_gaps`、`voice_send_failures`。`voice_capture_frames` 取 `CoreAppVoiceStats.produced`，包含尚未 pop 的队列入项，不只统计已发送帧。正常路径要求 capture==sent、gaps=0、send_failures=0。
 
 结束前停止 capture；专用 worker 先 join，队列仍可读。若传输仍可用，按同一编码/发送路径排空剩余帧，再做入站 flush 和最终统计。若对端已关闭，停止并丢弃未发实时帧，不把正常关闭变成新错误；`capture - sent - send_failures` 可显示未发余量，不能声称全部送达。`core_app_remote_destroy` 对未进入 run 的失败路径也停止 capture，不销毁借用对象。
 
