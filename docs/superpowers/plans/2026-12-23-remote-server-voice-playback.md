@@ -363,7 +363,7 @@ git diff --check origin/master...HEAD
 
 Expected: 7/7 PASS, 62 Git rows and zero findings. Record exact RED/GREEN, mutations, sanitizer and full-suite results in `Implementation_Status.md`, mark completed plan checkboxes and update spec status. Commit with `docs: record native server voice playback`.
 
-- [ ] **Step 5: Reverify final documentation HEAD and merge result**
+- [x] **Step 5: Reverify final documentation HEAD and merge result**
 
 Require a clean isolated worktree; rerun the default/fuzz builds, full CTest and seven contracts on the exact documentation HEAD. Fast-forward `master` to that SHA, repeat the same fresh build/full CTest/contracts in the main worktree, then remove only this slice's worktree/branch. Do not force-push or make a merge commit. Resolve any product failure before claiming completion; infrastructure-only cancellations remain separately reported.
 
