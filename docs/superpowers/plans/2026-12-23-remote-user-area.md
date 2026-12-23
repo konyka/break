@@ -130,7 +130,7 @@ The scenario loads generation 1 at tick 1, reloads at tick 90, and quits at tick
 - generation 1 tick 80: same slot with session 8, then idle through 89;
 - generation 2, session 8: join at tick 90, forward 91..125, idle 126..135, backward 136..150, idle 151..169.
 
-Each present record has flags `PRESENT|HAS_INPUT` (value 3). Generation-1 records use generation 1 and their own tick; generation-2 records use generation 2 and ticks 90..169. Run the real `core_app --render=record --audio=record --fixed-step --level-users-replay` and require exit 0.
+Each present record writes boolean `has_input=1` in the replay file (the runtime derives `PRESENT|HAS_INPUT`). Generation-1 records use generation 1 and their own tick; generation-2 records use generation 2 and ticks 90..169. Run the real `core_app --render=record --audio=record --fixed-step --level-users-replay` and require exit 0.
 
 Extract only `event=level_user_area ... slot=0 area=trigger ...` lines. Require exactly this sequence, allowing the movement implementation to determine the enter/leave ticks:
 
@@ -158,7 +158,7 @@ Expected: the real replay exits 0, then the contract fails because there are no 
 
 - [ ] **Step 3: Wire actor lifetime and position synchronization**
 
-Add `CoreAppLevelUserActors level_user_actors` to `CoreLevel`; zero initialization is the empty projection. Use the already registered User class id 1. After `core_app_level_users_apply` and `app_level_users_vehicle`, call `core_app_level_user_actors_sync` with the level World/kernel/users. Sync again after the post-physics remote-driver placement and before `break_kernel_area_tick`, so a seated user's actor follows the chassis too.
+Add `CoreAppLevelUserActors level_user_actors` to `CoreLevel`; zero initialization is the empty projection. Register a component-free `RemoteUser` class with no `lua_module` and use its returned class id, so remote actors never enter the local User Lua tick. After `core_app_level_users_apply` and `app_level_users_vehicle`, call `core_app_level_user_actors_sync` with the level World/kernel/users. Sync again after the post-physics remote-driver placement and before `break_kernel_area_tick`, so a seated user's actor follows the chassis too.
 
 During `core_app_level_destroy`, call `core_app_level_user_actors_clear` before `break_kernel_level_close`, while the callback's `CoreLevel` is still valid. Destruction remains best-effort and void, matching the existing level close. A reloaded level therefore cannot retain an old World entity, actor slot, or session.
 

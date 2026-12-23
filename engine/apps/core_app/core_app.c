@@ -97,6 +97,7 @@ void core_app_test_lua_hooks_set(const CoreAppTestLuaHooks *hooks) {
 #define CORE_APP_AREA_FLOW_EVENT 1001u
 #define CORE_APP_FLOW_ITEM 1u
 #define CORE_APP_MAX_PENDING_AREA_ENTERS 8u
+#define CORE_APP_LEVEL_USER_AREA_EVENT_CAP (CORE_APP_LEVEL_USERS_MAX * 4u)
 #define CORE_APP_HAPTIC_PAD 0u
 #define CORE_APP_HAPTIC_STRENGTH 0.6f
 #define CORE_APP_HAPTIC_DURATION_MS 120u
@@ -106,6 +107,12 @@ static const char *const k_core_app_class_names[] = {
     "VisibleColor", "HiddenColor", "Shake"
 };
 #define CORE_APP_CLASS_COUNT (sizeof(k_core_app_class_names) / sizeof(k_core_app_class_names[0]))
+
+typedef struct CoreAppPendingLevelUserArea {
+    u32 slot;
+    u32 area_id;
+    BreakKernelAreaEvent kind;
+} CoreAppPendingLevelUserArea;
 
 typedef struct CoreLevel {
     /* Borrowed VFS (when --vfs-access-log records) and the level asset root
@@ -139,6 +146,11 @@ typedef struct CoreLevel {
      * level_user_events holds what this tick's apply did. */
     CoreAppLevelUsers level_users;
     CoreAppLevelUserEvents level_user_events;
+    CoreAppLevelUserActors level_user_actors;
+    u32 level_user_class_id;
+    CoreAppPendingLevelUserArea level_user_area_events[CORE_APP_LEVEL_USER_AREA_EVENT_CAP];
+    u32 level_user_area_event_count;
+    u32 dropped_level_user_area_events;
     Entity user;
     Entity chaser;
     u32 user_items;
@@ -773,6 +785,9 @@ static void core_app_level_destroy(CoreLevel *level) {
     if (level->ragdoll.active && level->physics) ragdoll_deactivate(&level->ragdoll, level->physics);
     if (level->vehicle_live && level->physics) vehicle_destroy(&level->vehicle, level->physics);
     if (level->physics) physics_world_destroy(level->physics);
+    if (level->actor_runtime) {
+        (void)core_app_level_user_actors_clear(&level->level_user_actors, level->actor_runtime);
+    }
     if (level->actor_level_open && level->actor_runtime) {
         (void)break_kernel_level_close(level->actor_runtime);
     }
@@ -949,6 +964,13 @@ static BreakRuntimeError stage_bscn(CoreApp *app, CoreLevel *candidate,
             class_id == 0u) {
             return BREAK_RUNTIME_FAILED;
         }
+    }
+    BreakKernelClassDesc level_user_class;
+    memset(&level_user_class, 0, sizeof(level_user_class));
+    level_user_class.name = "RemoteUser";
+    if (break_kernel_register_class(candidate->actor_runtime, &level_user_class,
+                                    &candidate->level_user_class_id) != BREAK_KERNEL_OK) {
+        return BREAK_RUNTIME_FAILED;
     }
     BreakKernelItemDesc item = {1u, 1000000u};
     if (break_kernel_item_define(candidate->actor_runtime, &item) != BREAK_KERNEL_OK) {
@@ -1169,22 +1191,55 @@ static BreakRuntimeError app_tick_ragdoll(CoreApp *app, u32 tick,
 static void app_area_event(u32 area_id, Entity entity, BreakKernelAreaEvent event,
                            void *user) {
     CoreLevel *level = (CoreLevel *)user;
-    if (!level || event != BREAK_KERNEL_AREA_ENTER ||
-        entity.index != level->user.index ||
-        entity.generation != level->user.generation) {
+    if (!level) return;
+    if (entity.index == level->user.index && entity.generation == level->user.generation) {
+        if (event != BREAK_KERNEL_AREA_ENTER) return;
+        if (area_id == level->sight_area) {
+            level->target_in_sight = true;
+            return;
+        }
+        if (area_id != level->trigger_area || level->triggers_disabled) return;
+        if (level->pending_area_enters < CORE_APP_MAX_PENDING_AREA_ENTERS) {
+            level->pending_area_enters++;
+        } else {
+            level->dropped_area_enters++;
+        }
         return;
     }
-    if (area_id == level->sight_area) {
-        level->target_in_sight = true;
+    if ((event != BREAK_KERNEL_AREA_ENTER && event != BREAK_KERNEL_AREA_LEAVE) ||
+        (area_id != level->trigger_area && area_id != level->sight_area)) {
         return;
     }
-    if (area_id != level->trigger_area) return;
-    if (level->triggers_disabled) return;
-    if (level->pending_area_enters < CORE_APP_MAX_PENDING_AREA_ENTERS) {
-        level->pending_area_enters++;
-    } else {
-        level->dropped_area_enters++;
+    for (u32 slot = 0u; slot < CORE_APP_LEVEL_USERS_MAX; ++slot) {
+        const Entity remote = level->level_user_actors.entities[slot];
+        if (remote.index != entity.index || remote.generation != entity.generation) continue;
+        if (level->level_user_area_event_count >= CORE_APP_LEVEL_USER_AREA_EVENT_CAP) {
+            level->dropped_level_user_area_events++;
+            return;
+        }
+        CoreAppPendingLevelUserArea *pending =
+            &level->level_user_area_events[level->level_user_area_event_count++];
+        pending->slot = slot;
+        pending->area_id = area_id;
+        pending->kind = event;
+        return;
     }
+}
+
+static BreakRuntimeError app_trace_level_user_areas(CoreApp *app, u32 tick) {
+    CoreLevel *level = app->level;
+    if (level->dropped_level_user_area_events != 0u) return BREAK_RUNTIME_OVERLOAD;
+    for (u32 i = 0u; i < level->level_user_area_event_count; ++i) {
+        const CoreAppPendingLevelUserArea *pending = &level->level_user_area_events[i];
+        BreakRuntimeError result = app_trace(app,
+            "COREAPPTRACE version=1 event=level_user_area tick=%u generation=%" PRIu64
+            " slot=%u area=%s kind=%s\n", tick, level->generation, pending->slot,
+            pending->area_id == level->trigger_area ? "trigger" : "sight",
+            pending->kind == BREAK_KERNEL_AREA_ENTER ? "enter" : "leave");
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
+    level->level_user_area_event_count = 0u;
+    return BREAK_RUNTIME_OK;
 }
 
 static BreakRuntimeError app_shake_properties(CoreLevel *candidate,
@@ -4008,6 +4063,10 @@ static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
     if (result != BREAK_RUNTIME_OK) return result;
     result = app_level_users_vehicle(app, tick, events);
     if (result != BREAK_RUNTIME_OK) return result;
+    result = core_app_level_user_actors_sync(&level->level_user_actors, level->world,
+                                             level->actor_runtime, level->level_user_class_id,
+                                             &level->level_users);
+    if (result != BREAK_RUNTIME_OK) return result;
     if (app->level_users_record) {
         bool written = true;
         for (u32 i = 0u; i < events->applied_count; ++i) {
@@ -4230,10 +4289,18 @@ static BreakRuntimeError app_tick_level(CoreApp *app, u32 tick,
             (double)chassis->position.e[0], (double)chassis->position.e[2]);
         if (result != BREAK_RUNTIME_OK) return result;
     }
+    if (app->level_users_from_network || app->level_users_replaying) {
+        result = core_app_level_user_actors_sync(&level->level_user_actors, level->world,
+                                                 level->actor_runtime, level->level_user_class_id,
+                                                 &level->level_users);
+        if (result != BREAK_RUNTIME_OK) return result;
+    }
     result = app_tick_ragdoll(app, tick, frame);
     if (result != BREAK_RUNTIME_OK) return result;
     BreakKernelError area = break_kernel_area_tick(level->actor_runtime);
     if (area != BREAK_KERNEL_OK && area != BREAK_KERNEL_OVERLOAD) return BREAK_RUNTIME_FAILED;
+    result = app_trace_level_user_areas(app, tick);
+    if (result != BREAK_RUNTIME_OK) return result;
     Vec3 position;
     result = core_app_simulation_user_position(level->simulation, &position);
     if (result != BREAK_RUNTIME_OK) return result;
