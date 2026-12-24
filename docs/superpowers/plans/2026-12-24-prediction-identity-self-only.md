@@ -787,6 +787,8 @@ git commit -m "test: verify per-connection prediction identity"
 
 ### Task 6: 独立评审、文档与完整交付门禁
 
+**集成更新**：验证期间 `origin/master` 由 `6947b9a9` 前进到 `8ea48ff9`（D3D12 offscreen viewport 行序），与本切片文件无重叠。先普通 merge 该远端提交到本切片，再对包含双方改动的最终 HEAD 重跑完整门禁；推送必须是对新 `origin/master` 的 fast-forward，禁止强推。主工作树已有的 CI 选择修改与本切片语义相同，合并时保留其内容，不丢弃用户工作区改动。
+
 **Files:**
 - Modify: `docs/design/ecs_snapshot_replication_aoi.md`
 - Modify: `docs/design/runtime_world_aoi_integration.md`
@@ -803,13 +805,13 @@ git commit -m "test: verify per-connection prediction identity"
 - Consumes: Tasks 1–5 的实际提交、RED/GREEN、变异和真实双连接证据。
 - Produces: 可审阅、可复验并可推送的最终文档 HEAD。
 
-- [ ] **Step 1: 请求独立评审并处理发现**
+- [x] **Step 1: 请求独立评审并处理发现**
 
 评审范围必须包含 Tasks 1–5 的全部 diff，重点检查：谓词只求值一次、深拷贝和引用计数、resume 视图固定、可靠 reader 不提前 advance、resolver 上下文、legacy fallback 拒绝、迁槽、默认兼容及 foreign identity 泄漏。
 
 Critical/Important 必须先增加能复现的 RED，再修复并重跑受影响套件；Minor 记录并处理。不得只用实现者自评代替独立评审。
 
-- [ ] **Step 2: 运行 focused ASan+UBSan**
+- [x] **Step 2: 运行 focused ASan+UBSan**
 
 ```bash
 cmake -S engine -B build-prediction-identity-asan -DCMAKE_BUILD_TYPE=Debug \
@@ -829,7 +831,7 @@ ctest --test-dir build-prediction-identity-asan --output-on-failure --no-tests=e
 
 预期：全部 PASS，无 sanitizer/leak 报告。所有权变异若曾在 ASan 下验证，记录实际诊断后恢复并重跑完整 focused 集。
 
-- [ ] **Step 3: 更新设计和状态文档**
+- [x] **Step 3: 更新设计和状态文档**
 
 文档必须准确写明：
 
@@ -850,7 +852,7 @@ python3 engine/tests/verify_status_ledger.py .
 
 预期：台账及 Git 半边均 0 findings。
 
-- [ ] **Step 4: 构建全部目标并运行完整 CTest**
+- [x] **Step 4: 构建全部目标并运行完整 CTest**
 
 ```bash
 cmake --build build-prediction-identity -j16
@@ -871,7 +873,7 @@ ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error 
 
 预期：**726 = 722 PASS + 4 个既有 SKIP + 0 FAIL**。若出现失败，先按系统化调试查因；不得把 focused 重跑当作全量通过。
 
-- [ ] **Step 5: 运行七项仓库/CI 合同**
+- [x] **Step 5: 运行七项仓库/CI 合同**
 
 ```bash
 ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error \

@@ -785,3 +785,16 @@ core_app 的接线见 `docs/design/core_app_integration.md` 2026-11-27「可靠�
 TDD 证据：无 `--world-client-view` 的映射存在性测试先因 `CoreAppNetWorldTestView` 缺少 `prediction_ids` 编译 RED，实现后 direct **177/177**。legacy 与 reliable 的真实解绑测试在未接 scope 时为 **177 PASS + 2 FAIL**，接入后 **179/179**，相关网络回归 **5/5**。临时把最后的 scope 调用改为 `return true`，两项解绑测试再次失败、其余 177 项通过；精确恢复后重新得到 **179/179 + 网络 5/5**。
 
 边界：`break_aoi_compute` 与空间网格仍有意不接 core_app；未把持久 id 接入 BRWD/aspect 编码，未交付跨 World 换级身份迁移、新 schema、消息 ID 或客户端权限。sanitizer、完整 CTest 与远端工作流结果以 `docs/Implementation_Status.md` 的实际记录为准，本节不预写。
+
+
+## 补充（2026-12-24）：immutable snapshot 的实体与组件联合视图
+
+`BreakWorldSnapshotViewFilter` 同时接受 `keep_entity` 与 `keep_component`，`break_world_snapshot_filter_view` 从 immutable snapshot 构造私有视图。先按 snapshot 顺序逐实体求值实体谓词，再只对保留实体的组件求值组件谓词；每个组件每次新建视图只求值一次，第二遍使用缓存的接纳结果。组件可以全部被过滤而实体仍保留，组件字节按原顺序深拷贝；源 snapshot 释放后视图仍有效。tick/schema hash 继承，内容与 `snapshot_seal` 的 hash/id 规则一致。空参数或两个谓词均为空、分配失败均返回 NULL，失败不留下半成品视图。旧 `break_world_snapshot_filter` 保持签名与 NULL 谓词语义，作为仅实体过滤的兼容包装。
+
+World Session 新增 `break_world_session_publish_snapshot_view_id` 与 `break_world_session_publish_from_log_view`。publication 和 reliable log 对每个新 target/epoch 使用同一联合视图描述；full 和后续 delta 都以接收方视图为 base/target。OVERLOAD resume 保留原 attempt 的视图、target id 与游标，不重新调用实体或组件谓词。可靠发布在过滤失败时返回 INVALID，不消费 reader epoch；peek、lease release 和 advance 顺序不变。旧 filtered API 继续以仅实体过滤包装新入口，NULL filter 的旧行为不变。
+
+TDD 先取得缺少联合视图 API 的编译 RED，再以实际 full/delta、每连接谓词和 resume/epoch 测试验证。`test_world_snapshot_filter` **10/10**，`test_world_session_recovery` **49/49**，相关 Session CTest **3/3**。snapshot 测试覆盖深拷贝、调用顺序与次数、空组件实体、0..15 分配预算和原子失败；变异包括全部保留、删除空组件实体、第二遍重调谓词、引用源 bytes、漏 `snapshot_seal`，均按预期判红后恢复。Session 变异覆盖 resume 重滤、失败提前 advance、旧包装丢弃 keep、只接 publication，均判红后恢复。
+
+这仍是传输前私有视图，不修改权威 World，不新增通用 ACL、schema negotiation 或线上身份编码。证据为本机直接测试；完整 sanitizer、全量和远端结果见 `docs/Implementation_Status.md`，不预写。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

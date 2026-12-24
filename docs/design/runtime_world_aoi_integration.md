@@ -286,3 +286,16 @@ witness，用 `break_aoi_compute` 得到 scope，经 `break_net_entity_map` 绑�
 测试先用缺少 `prediction_ids` 的编译 RED 证明映射独立于 client-view，随后 direct **177/177**。legacy/reliable 解绑用例在旧生产谓词上精确为 **177 PASS + 2 FAIL**，接入后 **179/179**，网络 focused **5/5**。把最终调用变异为 `return true` 会恢复这两项失败，还原后再次全绿。
 
 本切片不组装 `break_aoi_compute` 输出：8 槽整数规则有意保留，f32 网格仍不能表达 u32 环。该组装、BRWD/aspect 持久身份线上编码和跨 World 身份迁移仍是独立边界。后续 sanitizer、完整门禁与远端结果见 `docs/Implementation_Status.md`，不在此预写。
+
+
+## 补充（2026-12-24）：publication 与 reliable log 的联合组件视图
+
+`BreakRuntimeWorldSessionConfig.publish_keep_component` 与既有 `publish_keep` 共用 `publish_keep_user_for`/`publish_keep_ctx`。至少一个谓词存在时，两条发布路径都构造 `BreakWorldSnapshotViewFilter`；两个谓词都为空时仍走旧 NULL-filter 路径。没有 publication/log 数据源却配置谓词，或只有 resolver 而没有任何谓词，create 均拒绝。
+
+publication 对每个共享 target、reliable log 对每个 epoch 分别取得当前连接的上下文，并调用 World Session 的联合视图 API。per-connection target id/tick、ACK gate、publication epoch、continuation 和 reader 记账保持原语义。adapter 的 OVERLOAD resume 可以按既有合同解析 user，但 Session 不重新过滤或替换 attempt 视图；过滤失败不会提前消费可靠 epoch。
+
+TDD 先因 `publish_keep_component` 不存在而编译 RED。实现后 `test_runtime_world_session` **86/86**，相关 Runtime/Session CTest **4/4**；覆盖两条连接的独立组件视图、两个可靠 epoch、resume 谓词次数与 target id、非法配置。只接 publication、只接 log、误用全局上下文、resume 重滤和无数据源接受组件谓词的变异均判红后恢复。
+
+本切片没有新增第三种发布路径，也不表示支持 `world_use_legacy_publish`；core_app 的 self-only 配置明确拒绝该诊断回退。权威合并、网格 AOI、线上身份格式和跨 World 身份迁移未改变。完整验证与远端边界以 `docs/Implementation_Status.md` 的实际记录为准。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

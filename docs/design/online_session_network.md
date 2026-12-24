@@ -1000,3 +1000,18 @@ TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 serv
 独立审查后，未发帧口径改为队列容量加一（当前 17）：16 个 SPSC 项加当前已弹出未发项，边界自测精确产生 produced=17、sent=0、send_failures=0。threaded worker 原始错误先于 fake inject 返回，stop 的 UNAVAILABLE 可覆盖 generic FAILED/REJECTED。`voice_drain` 在 peer 保持连接时验证 produced=sent=8，删除 stop 中 pop 会同时使客户端和 peer 失败。
 
 `core_app_remote_capture_create` 直接消费生产配置：显式 `--voice-null-capture` 允许 Null 输入，未知名采集设备 REJECTED，未显式 Null 时默认 Null fallback 为 UNAVAILABLE 且输出为空。后端 override 只在测试构建中启用，生产路径不变。`agent-950` 最终 Ready to merge: Yes，无剩余 Critical/Important/Minor。
+
+
+## 2026-12-24：每个 World 连接只公开自己的预测槽身份
+
+`core_app --network --world-replication --prediction --prediction-identity-self-only` 在传输前视图中只保留当前连接自己 prediction slot 的组件 10（`key_id`）。其它实体是否进入视图仍由原 AOI、同组、level-user 和持久身份 scope 规则决定；即使其它槽实体可见，其组件 10 也被移除。自己的身份保留，未知连接与未分配槽不得到组件 10；身份目录重连迁回原槽后，新连接只看到自己的身份。权威 World、组件 10 类型、统一 schema/hash 规则、BRWD/aspect 线上布局和 Snowflake 均不变。
+
+该选项默认关闭，要求 World replication 和 prediction，拒绝与 `--prediction-anonymous` 或 `world_use_legacy_publish` 组合；`--connect` 仍拒绝服务端专用配置。联合实体/组件视图同时接入 Runtime publication 和 reliable log，full/delta、OVERLOAD resume 与可靠 epoch 消费沿用既有 Session 合同。这里没有实现第三套发布路径，也不支持 self-only 经 legacy fallback 绕过过滤。
+
+这是 Break 新增的按连接隐私边界，不宣称参考引擎具有同名选项或字段，也不是任意组件/用户的通用 ACL。真实测试 `test_core_app_network_world_prediction_identity_self_only` 与 `test_core_app_network_world_reliable_prediction_identity_self_only` 使用两个不同设备身份经固定 Snowflake TLS/AUTH-v2 连接，A/B 对称检查自己的非零身份和 foreign identity=0，并保留 AOI 进出、full/delta、ACK/恢复及协议错误断言。B 的每次实际 attempt 应用都执行身份检查，首次看到自己的身份后的缺失、重复或错槽也会失败，不会被后续正确快照掩盖。恢复后的两项 **2/2 PASS**，加上默认公开、匿名和 interest 的兼容选择 **7/7 PASS**。
+
+三项生产变异取得区分性证据：组件谓词全部保留使两项均 RED；adapter 不安装组件谓词使两项均 RED；仅 reliable log 漏接时 publication GREEN、reliable RED。每项精确恢复并重跑 GREEN。CI 的固定 Snowflake 执行选择现为 **73** 个唯一测试名，名称与执行语义合同已复核；本地 label 数为 95，二者不是同一口径。
+
+这些证据仅为本机 Linux loopback。跨机、公网、原生 Windows/macOS、实体设备、远端 Snowflake、通用访问控制和完整 CryENGINE parity 均未因此交付；CI 实际结果不预写。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

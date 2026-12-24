@@ -1964,3 +1964,14 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 因此旧缺口中的“混音结果不经音频设备播放”已关闭为 PCM 数据路径。真实 peer + FAKE render 证明两路混合样本，生产 null 回路证明播放帧等于普通加 concealment 帧且样本数按 480 对齐。无播放配置的新计数仍为零，旧 voice_mix 行为未改变。
 
 仍开放：真实听测与声卡验收、Opus、空间化、跨采样率听感、跨机和远端 Snowflake 实际执行。旧日期段落保持原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；sanitizer、完整 CTest 与远端结果不预写。
+
+
+## 补充（2026-12-24）：只关闭按连接选择性公开预测槽 `key_id` 的缺口
+
+`--prediction-identity-self-only` 现可在 Runtime publication 与 reliable log 两条生产路径上按连接过滤组件 10：可见的其它 prediction slot 实体不再携带其 `key_id`，自己的身份保留，未知/未分配连接不获得身份。联合视图保持原实体 AOI/同组规则、权威 World、schema/hash、BRWD/aspect 和 Snowflake 不变；重连迁回原槽后按新连接重新确定自己的槽。
+
+因此，旧缺口“按连接选择性公开 `key_id`”在本节限定的 prediction slot 范围内关闭。它是 Break 新增的隐私策略，不证明 CryENGINE 具有同名字段/选项，也不是任意组件的通用 ACL。`world_use_legacy_publish` 明确不支持并拒绝，没有宣称三条发布路径都支持。
+
+双设备本机 Linux publication/reliable 回路、直接测试和生产变异已验证身份不跨连接泄漏；跨机、公网、实体平台、远端 Snowflake 和完整 CryENGINE parity 仍开放。旧日期段落保留原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；sanitizer、完整 CTest 与远端结果见 `docs/Implementation_Status.md`，不预写。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

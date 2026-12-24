@@ -3570,3 +3570,18 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **TDD 与证据**：真实 peer 验证 threaded worker 和独立 BRV2 解码，真实三进程验证 sender→server relay→receiver 的完整生产路径。发送端 capture/sent、服务端 received/relayed、接收端 relays/mixed/playback/peak 均直接断言，发送端 relays=0。普通与 ASan+UBSan focused **13/13 PASS**，真实上传回路各 20 次连续通过。runner 不建 capture、跳过启动/注入/发送、失败计成功、提前销毁 capture/输出均分别 RED；恢复后通过。
 
 真实麦克风/扬声器、听测、跨机、Opus 与空间化仍开放。完整 CTest 和远端结果以 `Implementation_Status.md` 的实际记录为准，长期完整 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-24）：预测槽 `key_id` 的按连接视图过滤
+
+`CoreAppNetTransportConfig.prediction_identity_self_only` 与 CLI `--prediction-identity-self-only` 默认关闭。启用后 `net_world_prediction_keep_component` 对非组件 10 一律保留；组件 10 只在解析出的 prediction slot 等于当前连接自己的已分配槽时保留。规则在既有实体谓词之后作用于联合视图，不改变权威 World、schema 或线上格式。未知连接、未分配槽、非预测槽的组件 10 都不公开。
+
+transport 创建要求 world replication + prediction，并拒绝 anonymous 与 `world_use_legacy_publish`，包括 reliable 与 legacy fallback 同时设置的情况。resolver 对打开连接返回该槽固定上下文；迁槽后按新 connection key 重新解析，不共享另一个连接的可见身份。测试辅助视图也调用同一个 `break_world_snapshot_filter_view`，没有单独绕过组件谓词的实现。
+
+TDD 的 transport RED 先因配置成员不存在而编译失败，CLI RED 为未知参数。实现后 `test_core_app_net_transport` **184/184**，transport/CLI/兼容/命名相关 CTest **4/4**。覆盖双连接、AOI/同组组合、逐 reliable epoch、重连迁回原槽和非法配置；全部保留、误删自己的身份、不安装 resolver、测试 helper 绕过过滤、legacy 未拒绝的变异均判红后恢复。
+
+两个真实生产回路分别验证 publication 与 reliable 的双设备对称身份、AOI、full/delta 和恢复。测试不能通过隐藏组件 10 推断实体是否存在：B 实体存在性仍由 slot 1 的位置与 live flags 判定。B 在认证后立即建立 WorldPeer，读取并 ACK 初始 full，再以同一持久 inspector 接受后续 full/delta；等待身份与移动均走实际 accept 路径，不按 prediction tick 猜 World tick。每次成功应用 B attempt 后都执行身份回调；首次看到自己的身份后，后续缺失、重复或错槽均计 mismatch，而不是只检查泵送后的最终 World。恢复后两项 **2/2 PASS**，旧默认、匿名、interest 与两项新场景合计 **7/7 PASS**。
+
+这只是 Break 的 opt-in 隐私策略，不宣称 CryENGINE 有同名字段/选项，也不提供通用 ACL。仅验证 Linux 本机回路；原生平台、跨机、公网、远端 Snowflake 和完整 parity 不在本切片交付范围，最终门禁与远端结果见 `docs/Implementation_Status.md` 的实际记录。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -71,6 +71,7 @@
 | 生产客户端对端语音 PCM 播放 | `f536d925` | `engine/apps/core_app/main.c` | `config->voice_playback = playback` | `test_core_app_network_remote_voice_playback` |
 | 生产客户端接收服务端原生语音并播放 | `5ec11149` | `engine/apps/core_app/core_app_remote.c` | `client->voice_server_stream` | `test_core_app_network_remote_voice_server_null` |
 | 生产客户端采集处理并上行语音 | `c181bc60` | `engine/apps/core_app/main.c` | `config->voice_capture = capture` | `test_core_app_network_remote_voice_uplink` |
+| 按连接仅公开自己的预测槽身份 | `bdd6607e` | `engine/apps/core_app/core_app_net_transport.c` | `net_world_prediction_keep_component` | `test_core_app_network_world_prediction_identity_self_only` |
 
 ## 仍开放
 
@@ -83,7 +84,6 @@
 | 远端 trigger 的通用 Flow 目标映射、完整物品实体拾取与表现、chaser 的交互，用户间碰撞、渲染与存档 | `docs/Implementation_Status.md:15618`、`docs/cross_engine/missing_capabilities.md:1463`、`docs/design/core_app_integration.md:3497` |
 | 跨机、公网与实体平台验收 | `docs/design/online_session_network.md:827` |
 | 多副本目录服务与跨实例状态交接 | `docs/cross_engine/missing_capabilities.md:1511`、`:1514` |
-| 按连接选择性公开 `key_id` | `docs/Implementation_Status.md:15653`、`docs/cross_engine/missing_capabilities.md:1467` |
 | 对端语音真实听测与声卡验收 | `docs/cross_engine/missing_capabilities.md:208`、`:538` |
 | 服务端读取合并的视角组件 19/20（交互与视线） | `docs/design/ecs_snapshot_replication_aoi.md:750` |
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
