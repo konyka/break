@@ -928,10 +928,10 @@ BreakNetSendResult break_world_session_publish_snapshot_filtered(
         session, connection, target, level_generation, keep, keep_user, NULL, NULL);
 }
 
-BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
+BreakNetSendResult break_world_session_publish_snapshot_view_id(
     BreakWorldSession *session, BreakConnectionKey connection,
     BreakWorldSnapshot *target, u64 level_generation,
-    BreakWorldSnapshotEntityFilter keep, void *keep_user,
+    const BreakWorldSnapshotViewFilter *filter,
     u64 *out_target_id, u64 *out_target_tick)
 {
     size_t slot;
@@ -958,8 +958,8 @@ BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
         return result;
     }
     if (!target) return BREAK_NET_SEND_INVALID;
-    if (keep) {
-        view = break_world_snapshot_filter(target, keep, keep_user);
+    if (filter) {
+        view = break_world_snapshot_filter_view(target, filter);
         if (!view) return BREAK_NET_SEND_INVALID;
     } else {
         break_world_snapshot_retain(target);
@@ -977,6 +977,20 @@ BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
         if (out_target_tick) *out_target_tick = target_tick;
     }
     return result;
+}
+
+BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
+    BreakWorldSession *session, BreakConnectionKey connection,
+    BreakWorldSnapshot *target, u64 level_generation,
+    BreakWorldSnapshotEntityFilter keep, void *keep_user,
+    u64 *out_target_id, u64 *out_target_tick)
+{
+    BreakWorldSnapshotViewFilter filter = {0};
+    filter.keep_entity = keep;
+    filter.user = keep_user;
+    return break_world_session_publish_snapshot_view_id(
+        session, connection, target, level_generation, keep ? &filter : NULL,
+        out_target_id, out_target_tick);
 }
 
 static BreakWorldSessionLogResult world_session_log_result(BreakNetSendResult result)
@@ -997,10 +1011,10 @@ BreakWorldSessionLogResult break_world_session_publish_from_log(
                                                          level_generation, NULL, NULL, out_epoch);
 }
 
-BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
+BreakWorldSessionLogResult break_world_session_publish_from_log_view(
     BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
     BreakWorldSnapshotReaderId reader, u64 level_generation,
-    BreakWorldSnapshotEntityFilter keep, void *keep_user, u64 *out_epoch)
+    const BreakWorldSnapshotViewFilter *filter, u64 *out_epoch)
 {
     size_t slot;
     BreakWorldSessionConnection *state;
@@ -1042,8 +1056,8 @@ BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
     }
     if (read == BREAK_WORLD_SNAPSHOT_LOG_EMPTY) return BREAK_WORLD_SESSION_LOG_IDLE;
     if (read != BREAK_WORLD_SNAPSHOT_LOG_OK) return BREAK_WORLD_SESSION_LOG_INVALID;
-    result = break_world_session_publish_snapshot_filtered_id(
-        session, connection, lease.snapshot, level_generation, keep, keep_user, NULL, NULL);
+    result = break_world_session_publish_snapshot_view_id(
+        session, connection, lease.snapshot, level_generation, filter, NULL, NULL);
     /* consumed only once an attempt exists (sent, or pending after OVERLOAD);
      * a failed build leaves the epoch to be offered again */
     if (result == BREAK_NET_SEND_OK || result == BREAK_NET_SEND_OVERLOAD)
@@ -1053,6 +1067,18 @@ BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
         *out_epoch = lease.epoch;
     break_world_snapshot_log_lease_release(&lease);
     return world_session_log_result(result);
+}
+
+BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
+    BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
+    BreakWorldSnapshotReaderId reader, u64 level_generation,
+    BreakWorldSnapshotEntityFilter keep, void *keep_user, u64 *out_epoch)
+{
+    BreakWorldSnapshotViewFilter filter = {0};
+    filter.keep_entity = keep;
+    filter.user = keep_user;
+    return break_world_session_publish_from_log_view(
+        session, connection, log, reader, level_generation, keep ? &filter : NULL, out_epoch);
 }
 
 bool break_world_session_sender_state(const BreakWorldSession *session,

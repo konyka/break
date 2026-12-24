@@ -258,7 +258,7 @@ git commit -m "ecs: filter snapshot components per view"
 - Consumes: Task 1 的 `BreakWorldSnapshotViewFilter` 和 `break_world_snapshot_filter_view`。
 - Produces: `break_world_session_publish_snapshot_view_id`、`break_world_session_publish_from_log_view`。
 
-- [ ] **Step 1: 写 Session 行为 RED**
+- [x] **Step 1: 写 Session 行为 RED**
 
 在 `test_world_session_recovery.c` 增加：
 
@@ -295,7 +295,7 @@ ASSERT_TRUE(world_get_component(fixture.remote, entity, TEST_COMPONENT) == NULL)
 
 将四项加入测试主列表。
 
-- [ ] **Step 2: 运行并取得 RED**
+- [x] **Step 2: 运行并取得 RED**
 
 ```bash
 cmake --build build-prediction-identity --target test_world_session_recovery -j16
@@ -303,7 +303,7 @@ cmake --build build-prediction-identity --target test_world_session_recovery -j1
 
 预期：缺少 `break_world_session_publish_snapshot_view_id` 或 `break_world_session_publish_from_log_view` 的编译/链接错误。
 
-- [ ] **Step 3: 添加 Session API 与旧包装**
+- [x] **Step 3: 添加 Session API 与旧包装**
 
 声明：
 
@@ -346,7 +346,7 @@ return break_world_session_publish_snapshot_view_id(
 
 `break_world_session_publish_from_log_view` 保留现有 LAGGED、peek、resume、lease release 和 advance 顺序，把内部发布调用改为 `break_world_session_publish_snapshot_view_id`。旧 `break_world_session_publish_from_log_filtered` 以相同兼容包装调用新入口；`break_world_session_publish_from_log` 的 NULL filter 行为不变。不得把 filter 求值移到 active-attempt resume 分支之前。
 
-- [ ] **Step 4: 运行 Session GREEN 与兼容回归**
+- [x] **Step 4: 运行 Session GREEN 与兼容回归**
 
 ```bash
 cmake --build build-prediction-identity --target \
@@ -357,7 +357,7 @@ ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error 
 
 预期：三项 PASS，四个新测试全部执行；旧 full/delta/recovery 结果不变。
 
-- [ ] **Step 5: 变异验证并提交**
+- [x] **Step 5: 变异验证并提交**
 
 分别验证：resume 重新过滤、失败时 advance reader、旧包装丢弃 `keep`、只对 publication 接线。每项必须使至少一个新测试 RED；恢复后重跑 Step 4。
 

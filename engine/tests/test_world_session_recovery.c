@@ -296,7 +296,8 @@ static bool encode_delta(const BreakWorldSnapshot *base, const BreakWorldSnapsho
     return ok;
 }
 
-static bool push_bytes(Fixture *fixture, u64 delta_id, const void *bytes, usize size)
+static bool push_bytes_for_connection(Fixture *fixture, BreakConnectionKey connection,
+                                      u64 delta_id, const void *bytes, usize size)
 {
     BreakReplicationFragment *fragments = NULL;
     usize count = 0u;
@@ -322,13 +323,18 @@ static bool push_bytes(Fixture *fixture, u64 delta_id, const void *bytes, usize 
         message.data = wire;
         message.size = wire_size;
         if (!break_replication_session_handle_message(
-                11u, &message, break_world_session_bridge(fixture->session))) {
+                connection, &message, break_world_session_bridge(fixture->session))) {
             handled = false;
             break;
         }
     }
     break_replication_fragments_free(fragments, count);
     return handled;
+}
+
+static bool push_bytes(Fixture *fixture, u64 delta_id, const void *bytes, usize size)
+{
+    return push_bytes_for_connection(fixture, 11u, delta_id, bytes, size);
 }
 
 static bool receive_full(Fixture *fixture, const BreakWorldSnapshot *snapshot, u64 delta_id)
@@ -3430,6 +3436,279 @@ TEST(world_session_publish_from_log_filtered_keeps_an_epoch_that_failed_to_build
     fixture_dispose(&fixture);
 }
 
+typedef struct {
+    u32 calls;
+    bool keep;
+} ComponentViewChoice;
+
+static bool keep_component_by_flag(void *user, const BreakWorldSnapshot *snapshot,
+                                   Entity entity, ComponentType component) {
+    ComponentViewChoice *choice = (ComponentViewChoice *)user;
+    (void)snapshot;
+    (void)entity;
+    (void)component;
+    choice->calls++;
+    return choice->keep;
+}
+
+static u64 component_view_id(Fixture *fixture, u64 tick, bool keep) {
+    BreakWorldSnapshot *full = break_world_snapshot_build(fixture->authoritative,
+                                                          fixture->schemas, tick);
+    ComponentViewChoice choice = {0u, keep};
+    BreakWorldSnapshotViewFilter filter = {0};
+    BreakWorldSnapshot *view;
+    u64 id;
+    filter.keep_component = keep_component_by_flag;
+    filter.user = &choice;
+    view = full ? break_world_snapshot_filter_view(full, &filter) : NULL;
+    id = view ? break_world_snapshot_id(view) : 0u;
+    break_world_snapshot_release(view);
+    break_world_snapshot_release(full);
+    return id;
+}
+
+static bool receive_view_attempt(Fixture *fixture, BreakConnectionKey connection,
+                                 World *remote, const AttemptWire *attempt) {
+    return push_bytes_for_connection(fixture, connection, attempt->delta_id,
+                                     attempt->payload, attempt->payload_size) &&
+           break_world_session_drain(fixture->session, connection, remote, 1u) == 1u;
+}
+
+TEST(world_session_snapshot_view_filters_components_per_connection) {
+    Fixture fixture;
+    World *remote_a = world_create();
+    World *remote_b = world_create();
+    Entity first;
+    Entity second;
+    BreakWorldSnapshot *first_target;
+    BreakWorldSnapshot *second_target;
+    BreakWorldSnapshotViewFilter filter = {0};
+    ComponentViewChoice choice = {0u, false};
+    AttemptWire attempt;
+    ASSERT_TRUE(fixture_init(&fixture));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 22u));
+    ASSERT_NOT_NULL(remote_a);
+    ASSERT_NOT_NULL(remote_b);
+    world_register_component(remote_a, TEST_COMPONENT, sizeof(Value));
+    world_register_component(remote_b, TEST_COMPONENT, sizeof(Value));
+    first = spawn_value(fixture.authoritative, 10u);
+    first_target = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(first_target);
+    filter.keep_component = keep_component_by_flag;
+    filter.user = &choice;
+
+    ASSERT_EQ(break_world_session_publish_snapshot_view_id(
+                  fixture.session, 11u, first_target, TEST_LEVEL, &filter, NULL, NULL),
+              BREAK_NET_SEND_OK);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(attempt.target_snapshot_id, component_view_id(&fixture, 10u, false));
+    ASSERT_TRUE(receive_view_attempt(&fixture, 11u, remote_a, &attempt));
+    ASSERT_TRUE(ack_attempt_for_connection(&fixture, 11u, &attempt, 1u, 0u));
+    clear_attempt(&attempt);
+    ASSERT_TRUE(world_entity_exists(remote_a, first));
+    ASSERT_TRUE(world_get_component(remote_a, first, TEST_COMPONENT) == NULL);
+
+    choice.keep = true;
+    ASSERT_EQ(break_world_session_publish_snapshot_view_id(
+                  fixture.session, 22u, first_target, TEST_LEVEL, &filter, NULL, NULL),
+              BREAK_NET_SEND_OK);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 22u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(attempt.target_snapshot_id, component_view_id(&fixture, 10u, true));
+    ASSERT_TRUE(receive_view_attempt(&fixture, 22u, remote_b, &attempt));
+    ASSERT_TRUE(ack_attempt_for_connection(&fixture, 22u, &attempt, 1u, 0u));
+    clear_attempt(&attempt);
+    ASSERT_EQ(((const Value *)world_get_component(remote_b, first, TEST_COMPONENT))->value, 10u);
+
+    second = spawn_value(fixture.authoritative, 20u);
+    second_target = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 20u);
+    ASSERT_NOT_NULL(second_target);
+    choice.keep = false;
+    ASSERT_EQ(break_world_session_publish_snapshot_view_id(
+                  fixture.session, 11u, second_target, TEST_LEVEL, &filter, NULL, NULL),
+              BREAK_NET_SEND_OK);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_DELTA);
+    ASSERT_TRUE(receive_view_attempt(&fixture, 11u, remote_a, &attempt));
+    ASSERT_TRUE(ack_attempt_for_connection(&fixture, 11u, &attempt, 1u, 0u));
+    clear_attempt(&attempt);
+    ASSERT_TRUE(world_entity_exists(remote_a, second));
+    ASSERT_TRUE(world_get_component(remote_a, second, TEST_COMPONENT) == NULL);
+
+    choice.keep = true;
+    ASSERT_EQ(break_world_session_publish_snapshot_view_id(
+                  fixture.session, 22u, second_target, TEST_LEVEL, &filter, NULL, NULL),
+              BREAK_NET_SEND_OK);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 22u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_DELTA);
+    ASSERT_TRUE(receive_view_attempt(&fixture, 22u, remote_b, &attempt));
+    ASSERT_TRUE(ack_attempt_for_connection(&fixture, 22u, &attempt, 1u, 0u));
+    clear_attempt(&attempt);
+    ASSERT_EQ(((const Value *)world_get_component(remote_b, second, TEST_COMPONENT))->value, 20u);
+
+    break_world_snapshot_release(second_target);
+    break_world_snapshot_release(first_target);
+    world_destroy(remote_b);
+    world_destroy(remote_a);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_log_view_filters_every_epoch) {
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId reader;
+    BreakWorldSnapshotViewFilter filter = {0};
+    ComponentViewChoice choice = {0u, false};
+    Entity first;
+    Entity second;
+    AttemptWire attempt;
+    u64 epoch = 0u;
+    ASSERT_TRUE(fixture_init(&fixture));
+    log = make_log(&fixture, 4u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &reader));
+    first = spawn_value(fixture.authoritative, 10u);
+    ASSERT_TRUE(log_publish_world(&fixture, log, 10u));
+    filter.keep_component = keep_component_by_flag;
+    filter.user = &choice;
+
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_TRUE(receive_view_attempt(&fixture, 11u, fixture.remote, &attempt));
+    ASSERT_TRUE(ack_attempt(&fixture, &attempt));
+    clear_attempt(&attempt);
+    ASSERT_TRUE(world_entity_exists(fixture.remote, first));
+    ASSERT_TRUE(world_get_component(fixture.remote, first, TEST_COMPONENT) == NULL);
+
+    second = spawn_value(fixture.authoritative, 20u);
+    ASSERT_TRUE(log_publish_world(&fixture, log, 20u));
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 2u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_DELTA);
+    ASSERT_TRUE(receive_view_attempt(&fixture, 11u, fixture.remote, &attempt));
+    ASSERT_TRUE(ack_attempt(&fixture, &attempt));
+    clear_attempt(&attempt);
+    ASSERT_TRUE(world_entity_exists(fixture.remote, second));
+    ASSERT_TRUE(world_get_component(fixture.remote, second, TEST_COMPONENT) == NULL);
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, NULL),
+              BREAK_WORLD_SESSION_LOG_IDLE);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 0u);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_view_resume_does_not_refilter) {
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId reader;
+    BreakWorldSessionSenderState state;
+    BreakWorldSnapshotViewFilter filter = {0};
+    ComponentViewChoice choice = {0u, true};
+    AttemptWire attempt;
+    u64 expected_id;
+    u64 epoch = 0u;
+    u32 calls_after_first;
+    ASSERT_TRUE(fixture_init(&fixture));
+    log = make_log(&fixture, 4u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &reader));
+    (void)spawn_value(fixture.authoritative, 10u);
+    ASSERT_TRUE(log_publish_world(&fixture, log, 10u));
+    ASSERT_TRUE(log_publish_world(&fixture, log, 11u));
+    expected_id = component_view_id(&fixture, 10u, true);
+    filter.keep_component = keep_component_by_flag;
+    filter.user = &choice;
+
+    fill_outbound(&fixture, 11u);
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_OVERLOAD);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_TRUE(choice.calls > 0u);
+    calls_after_first = choice.calls;
+    choice.keep = false;
+    epoch = 0u;
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_OVERLOAD);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_EQ(choice.calls, calls_after_first);
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, 11u, &state));
+    ASSERT_TRUE(state.attempt_pending);
+    ASSERT_EQ(state.attempt_target_snapshot_id, expected_id);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 1u);
+    ASSERT_EQ(drain_pings(&fixture), 0u);
+
+    epoch = 0u;
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_EQ(choice.calls, calls_after_first);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    ASSERT_EQ(attempt.target_snapshot_id, expected_id);
+    ASSERT_TRUE(ack_attempt(&fixture, &attempt));
+    clear_attempt(&attempt);
+
+    epoch = 0u;
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 2u);
+    ASSERT_TRUE(choice.calls > calls_after_first);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_DELTA);
+    ASSERT_EQ(attempt.base_snapshot_id, expected_id);
+    ASSERT_EQ(attempt.target_snapshot_id, component_view_id(&fixture, 11u, false));
+    clear_attempt(&attempt);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_invalid_view_does_not_consume_log_epoch) {
+    Fixture fixture;
+    BreakWorldSnapshotLog *log;
+    BreakWorldSnapshotReaderId reader;
+    BreakWorldSnapshotViewFilter filter = {0};
+    ComponentViewChoice choice = {0u, true};
+    AttemptWire attempt;
+    u64 epoch = 55u;
+    ASSERT_TRUE(fixture_init(&fixture));
+    log = make_log(&fixture, 2u, false);
+    ASSERT_NOT_NULL(log);
+    ASSERT_TRUE(break_world_snapshot_log_add_reader(log, &reader));
+    (void)spawn_value(fixture.authoritative, 10u);
+    ASSERT_TRUE(log_publish_world(&fixture, log, 10u));
+
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_INVALID);
+    ASSERT_EQ(epoch, 55u);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 1u);
+    filter.keep_component = keep_component_by_flag;
+    filter.user = &choice;
+    ASSERT_EQ(break_world_session_publish_from_log_view(
+                  fixture.session, 11u, log, reader, TEST_LEVEL, &filter, &epoch),
+              BREAK_WORLD_SESSION_LOG_SENT);
+    ASSERT_EQ(epoch, 1u);
+    ASSERT_EQ(break_world_snapshot_log_backlog(log, reader), 0u);
+    ASSERT_TRUE(collect_attempt_for_connection(&fixture, 11u, &attempt));
+    ASSERT_EQ(attempt.kind, BREAK_WORLD_DELTA_WIRE_FULL);
+    clear_attempt(&attempt);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publish_filtered_delta_chain_follows_scope_changes);
     RUN_TEST(world_session_publish_filtered_entity_reenters_scope_without_need_full);
@@ -3476,4 +3755,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publish_from_log_filtered_null_keep_matches_pre_change_bytes);
     RUN_TEST(world_session_publish_from_log_filtered_overload_resume_keeps_original_view);
     RUN_TEST(world_session_publish_from_log_filtered_keeps_an_epoch_that_failed_to_build);
+    RUN_TEST(world_session_snapshot_view_filters_components_per_connection);
+    RUN_TEST(world_session_log_view_filters_every_epoch);
+    RUN_TEST(world_session_view_resume_does_not_refilter);
+    RUN_TEST(world_session_invalid_view_does_not_consume_log_epoch);
 TEST_MAIN_END()

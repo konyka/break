@@ -157,6 +157,14 @@ BreakNetSendResult break_world_session_publish_snapshot_filtered_id(
     BreakWorldSnapshot *target, u64 level_generation,
     BreakWorldSnapshotEntityFilter keep, void *keep_user,
     u64 *out_target_id, u64 *out_target_tick);
+/* As break_world_session_publish_snapshot_filtered_id, but applies both the
+ * entity and component predicates of a view filter. A NULL filter preserves
+ * the unfiltered target. An active attempt resumes without evaluating it. */
+BreakNetSendResult break_world_session_publish_snapshot_view_id(
+    BreakWorldSession *session, BreakConnectionKey connection,
+    BreakWorldSnapshot *target, u64 level_generation,
+    const BreakWorldSnapshotViewFilter *filter,
+    u64 *out_target_id, u64 *out_target_tick);
 /* Reliable per-epoch publishing: sends this connection the next epoch of
  * `log` that `reader` has not read yet (ecs/world_snapshot_log.h), so every
  * epoch reaches the connection in order instead of only the latest one.
@@ -197,6 +205,12 @@ BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
     BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
     BreakWorldSnapshotReaderId reader, u64 level_generation,
     BreakWorldSnapshotEntityFilter keep, void *keep_user, u64 *out_epoch);
+/* As break_world_session_publish_from_log_filtered, with a combined entity and
+ * component view filter. Invalid view construction leaves the epoch unread. */
+BreakWorldSessionLogResult break_world_session_publish_from_log_view(
+    BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
+    BreakWorldSnapshotReaderId reader, u64 level_generation,
+    const BreakWorldSnapshotViewFilter *filter, u64 *out_epoch);
 
 bool break_world_session_sender_state(const BreakWorldSession *session,
                                       BreakConnectionKey connection,
