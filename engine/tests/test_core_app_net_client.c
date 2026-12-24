@@ -3764,6 +3764,8 @@ typedef struct WorldPeer {
     u32 client_control_count;
     BreakReplicationReassembler *inspector;
     u64 inspected_id;
+    void (*attempt_applied)(struct WorldPeer *peer, void *user);
+    void *attempt_user;
     WorldAttempt last_attempt;
 } WorldPeer;
 
@@ -4267,8 +4269,9 @@ static bool world_peer_accept_envelope(NetClient *c, WorldPeer *peer,
     }
     break_world_delta_wire_clear(&message);
     break_replication_reassembly_free(payload);
-    return ok && world_apply_attempt(peer, &peer->last_attempt) &&
-           world_send_control(c, peer, BREAK_WORLD_SESSION_CONTROL_ACK, &peer->last_attempt);
+    ok = ok && world_apply_attempt(peer, &peer->last_attempt);
+    if (ok && peer->attempt_applied) peer->attempt_applied(peer, peer->attempt_user);
+    return ok && world_send_control(c, peer, BREAK_WORLD_SESSION_CONTROL_ACK, &peer->last_attempt);
 }
 
 static bool world_encode_message(BreakWorldDeltaWire *message, u8 **out_wire, usize *out_size) {
@@ -5204,10 +5207,24 @@ static void world_identity_check(const WorldPeer *peer, const u8 own_key_id[8],
     const WorldIdentityView identity = world_identity_view(peer, own_key_id);
     if (identity.own_slot == expected_slot && identity.own_identity_count == 1u) {
         (*out_seen)++;
-    } else if (identity.own_slot != -1 || identity.own_identity_count != 0u) {
+    } else if (*out_seen != 0u || identity.own_slot != -1 ||
+               identity.own_identity_count != 0u) {
         (*out_mismatches)++;
     }
     if (identity.foreign_identity_count != 0u) (*out_mismatches)++;
+}
+
+typedef struct WorldIdentityState {
+    const u8 *key_id;
+    i32 expected_slot;
+    u32 seen;
+    u32 mismatches;
+} WorldIdentityState;
+
+static void world_identity_attempt_applied(WorldPeer *peer, void *user) {
+    WorldIdentityState *state = (WorldIdentityState *)user;
+    world_identity_check(peer, state->key_id, state->expected_slot,
+                         &state->seen, &state->mismatches);
 }
 
 #define NET_CLIENT_SELF_ONLY_B_SLOT 1u
@@ -5245,7 +5262,8 @@ static void scenario_world_prediction_identity_self_only_impl(bool reliable) {
     u32 b_view_mismatches = 0u;
     u32 b_full = 0u;
     u32 b_delta_after_full = 0u;
-    u32 b_own_present_packets = 0u;
+    WorldIdentityState b_identity = {
+        k_interest_key_id_b, (i32)NET_CLIENT_SELF_ONLY_B_SLOT, 0u, 0u};
     i32 b_position = 0;
     u64 b_level_generation = 0u;
     bool b_connected = false;
@@ -5303,9 +5321,9 @@ static void scenario_world_prediction_identity_self_only_impl(bool reliable) {
             if (ok) {
                 b_full++;
                 b.world_peer = &b_peer;
-                world_identity_check(&b_peer, k_interest_key_id_b,
-                                     (i32)NET_CLIENT_SELF_ONLY_B_SLOT,
-                                     &b_own_present_packets, &identity_mismatches);
+                b_peer.attempt_applied = world_identity_attempt_applied;
+                b_peer.attempt_user = &b_identity;
+                world_identity_attempt_applied(&b_peer, &b_identity);
             }
         } else if (packet >= 2u) {
             ok = world_interest_step(&b, p, history, packet - 2u, &b_position);
@@ -5313,14 +5331,11 @@ static void scenario_world_prediction_identity_self_only_impl(bool reliable) {
             if (ok) {
                 b_last = b_peer.last_attempt;
                 b_delta_after_full++;
-                if (b_own_present_packets == 0u) {
+                if (b_identity.seen == 0u) {
                     ok = world_peer_wait_identity(&b, &b_peer, k_interest_key_id_b,
                                                   (i32)NET_CLIENT_SELF_ONLY_B_SLOT, 5000u);
                 }
                 b_last = b_peer.last_attempt;
-                world_identity_check(&b_peer, k_interest_key_id_b,
-                                     (i32)NET_CLIENT_SELF_ONLY_B_SLOT,
-                                     &b_own_present_packets, &identity_mismatches);
             }
         }
         if (ok && packet > 0u) {
@@ -5381,6 +5396,7 @@ static void scenario_world_prediction_identity_self_only_impl(bool reliable) {
         b_full = (u32)b_peer.full_attempts;
         b_delta_after_full = (u32)b_peer.delta_attempts;
     }
+    identity_mismatches += b_identity.mismatches;
     if (a_peer.session) break_world_session_stats(a_peer.session, &a_stats);
     if (b_peer.session) break_world_session_stats(b_peer.session, &b_stats);
     check(ok && (reliable ? packets >= NET_CLIENT_INTEREST_PACKETS
@@ -5388,7 +5404,7 @@ static void scenario_world_prediction_identity_self_only_impl(bool reliable) {
           "world_identity_self_only_received_packets");
     check(identity_mismatches == 0u, "world_identity_self_only_own_identity_only");
     check(own_present_packets != 0u, "world_identity_self_only_observed_own_identity");
-    check(b_own_present_packets != 0u, "world_identity_self_only_b_observed_own_identity");
+    check(b_identity.seen != 0u, "world_identity_self_only_b_observed_own_identity");
     check(b_view_mismatches == 0u, "world_identity_self_only_aoi_unchanged");
     check(full >= 1u && delta >= 1u, "world_identity_self_only_full_and_delta");
     check(b_full >= 1u && b_delta_after_full >= 1u, "world_identity_self_only_b_full_and_delta");
