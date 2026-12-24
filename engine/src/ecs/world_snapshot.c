@@ -193,29 +193,61 @@ BreakWorldSnapshot *break_world_snapshot_build(
     return snapshot;
 }
 
-BreakWorldSnapshot *break_world_snapshot_filter(const BreakWorldSnapshot *snapshot,
-                                                BreakWorldSnapshotEntityFilter keep,
-                                                void *user) {
-    if (!snapshot || !keep) return NULL;
-    bool *kept = break_world_snapshot_test_calloc(
-        snapshot->entity_count ? snapshot->entity_count : 1u, sizeof(*kept));
-    if (!kept) return NULL;
+BreakWorldSnapshot *break_world_snapshot_filter_view(
+    const BreakWorldSnapshot *snapshot,
+    const BreakWorldSnapshotViewFilter *filter) {
+    BreakWorldSnapshot *view = NULL;
+    usize *component_offsets = NULL;
+    bool *kept_entities = NULL;
+    u32 *component_counts = NULL;
+    bool *kept_components = NULL;
+    usize total_components = 0u;
     usize kept_count = 0u;
     usize byte_count = 0u;
+    if (!snapshot || !filter || (!filter->keep_entity && !filter->keep_component)) return NULL;
+
+    const usize entity_capacity = snapshot->entity_count ? snapshot->entity_count : 1u;
     for (usize i = 0u; i < snapshot->entity_count; ++i) {
-        const SnapshotEntity *entity = &snapshot->entities[i];
-        if (!keep(user, snapshot, entity->entity)) continue;
-        kept[i] = true;
-        ++kept_count;
-        for (u32 j = 0u; j < entity->component_count; ++j)
-            byte_count += entity->components[j].size; /* bounded by the source total */
+        const usize count = snapshot->entities[i].component_count;
+        if (total_components > (usize)-1 - count) return NULL;
+        total_components += count;
     }
 
-    BreakWorldSnapshot *view = break_world_snapshot_test_calloc(1u, sizeof(*view));
-    if (!view) {
-        free(kept);
-        return NULL;
+    component_offsets = break_world_snapshot_test_calloc(entity_capacity,
+                                                         sizeof(*component_offsets));
+    kept_entities = break_world_snapshot_test_calloc(entity_capacity, sizeof(*kept_entities));
+    component_counts = break_world_snapshot_test_calloc(entity_capacity,
+                                                        sizeof(*component_counts));
+    kept_components = break_world_snapshot_test_calloc(total_components ? total_components : 1u,
+                                                       sizeof(*kept_components));
+    if (!component_offsets || !kept_entities || !component_counts || !kept_components) goto fail;
+    for (usize i = 0u; i < snapshot->entity_count; ++i) {
+        const SnapshotEntity *entity = &snapshot->entities[i];
+        component_offsets[i] = i == 0u ? 0u
+                                       : component_offsets[i - 1u] +
+                                             snapshot->entities[i - 1u].component_count;
+        if (filter->keep_entity &&
+            !filter->keep_entity(filter->user, snapshot, entity->entity)) {
+            continue;
+        }
+        kept_entities[i] = true;
+        ++kept_count;
+        for (u32 j = 0u; j < entity->component_count; ++j) {
+            const SnapshotComponent *component = &entity->components[j];
+            const usize admission_index = component_offsets[i] + j;
+            if (filter->keep_component &&
+                !filter->keep_component(filter->user, snapshot, entity->entity,
+                                        component->component)) {
+                continue;
+            }
+            kept_components[admission_index] = true;
+            component_counts[i]++;
+            byte_count += component->size;
+        }
     }
+
+    view = break_world_snapshot_test_calloc(1u, sizeof(*view));
+    if (!view) goto fail;
     atomic_init(&view->references, 1u);
     view->tick = snapshot->tick;
     view->schema_hash = snapshot->schema_hash;
@@ -224,40 +256,55 @@ BreakWorldSnapshot *break_world_snapshot_filter(const BreakWorldSnapshot *snapsh
     view->entities = break_world_snapshot_test_calloc(kept_count ? kept_count : 1u,
                                                       sizeof(*view->entities));
     view->bytes = break_world_snapshot_test_malloc(byte_count ? byte_count : 1u);
-    if (!view->entities || !view->bytes) {
-        free(kept);
-        snapshot_destroy(view);
-        return NULL;
-    }
+    if (!view->entities || !view->bytes) goto fail;
 
     usize slot = 0u;
     usize byte_offset = 0u;
     for (usize i = 0u; i < snapshot->entity_count; ++i) {
         const SnapshotEntity *source = &snapshot->entities[i];
-        if (!kept[i]) continue;
+        if (!kept_entities[i]) continue;
         SnapshotEntity *stored = &view->entities[slot++];
         stored->entity = source->entity;
-        if (source->component_count == 0u) continue;
+        stored->component_count = component_counts[i];
+        if (stored->component_count == 0u) continue;
         stored->components = break_world_snapshot_test_malloc(
-            source->component_count * sizeof(*stored->components));
-        if (!stored->components) {
-            free(kept);
-            snapshot_destroy(view);
-            return NULL;
-        }
-        stored->component_count = source->component_count;
+            stored->component_count * sizeof(*stored->components));
+        if (!stored->components) goto fail;
+        u32 output_component = 0u;
         for (u32 j = 0u; j < source->component_count; ++j) {
             const SnapshotComponent *component = &source->components[j];
-            stored->components[j] =
+            if (!kept_components[component_offsets[i] + j]) continue;
+            stored->components[output_component++] =
                 (SnapshotComponent){component->component, byte_offset, component->size};
             memcpy(view->bytes + byte_offset, snapshot->bytes + component->offset,
                    component->size);
             byte_offset += component->size;
         }
     }
-    free(kept);
+    free(component_offsets);
+    free(kept_entities);
+    free(component_counts);
+    free(kept_components);
     snapshot_seal(view);
     return view;
+
+fail:
+    free(component_offsets);
+    free(kept_entities);
+    free(component_counts);
+    free(kept_components);
+    snapshot_destroy(view);
+    return NULL;
+}
+
+BreakWorldSnapshot *break_world_snapshot_filter(const BreakWorldSnapshot *snapshot,
+                                                BreakWorldSnapshotEntityFilter keep,
+                                                void *user) {
+    BreakWorldSnapshotViewFilter filter = {0};
+    if (!keep) return NULL;
+    filter.keep_entity = keep;
+    filter.user = user;
+    return break_world_snapshot_filter_view(snapshot, &filter);
 }
 
 void break_world_snapshot_retain(BreakWorldSnapshot *snapshot) {

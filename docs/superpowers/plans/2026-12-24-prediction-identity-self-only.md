@@ -50,7 +50,7 @@
 - Consumes: 既有 `BreakWorldSnapshotEntityFilter`、snapshot 深拷贝和 `snapshot_seal`。
 - Produces: `BreakWorldSnapshotComponentFilter`、`BreakWorldSnapshotViewFilter`、`break_world_snapshot_filter_view`。
 
-- [ ] **Step 1: 配置独立构建并写失败测试**
+- [x] **Step 1: 配置独立构建并写失败测试**
 
 在隔离工作树中配置，随后确认 pin：
 
@@ -147,7 +147,7 @@ TEST(view_filters_components_without_culling_entities) {
 
 把四个测试加入 `TEST_MAIN_BEGIN` 的 `RUN_TEST` 列表。
 
-- [ ] **Step 2: 运行并取得编译 RED**
+- [x] **Step 2: 运行并取得编译 RED**
 
 ```bash
 cmake --build build-prediction-identity --target test_world_snapshot_filter -j16
@@ -155,7 +155,7 @@ cmake --build build-prediction-identity --target test_world_snapshot_filter -j16
 
 预期：编译失败，错误包含 `BreakWorldSnapshotViewFilter` 未声明或 `break_world_snapshot_filter_view` 未定义；不得先加生产声明来掩盖这个 RED。
 
-- [ ] **Step 3: 实现联合视图和兼容包装**
+- [x] **Step 3: 实现联合视图和兼容包装**
 
 在 `world_snapshot.h` 添加：
 
@@ -214,7 +214,7 @@ for (usize i = 0u; i < snapshot->entity_count; ++i) {
 - 所有失败路径释放四个临时数组及半成品视图；成功路径继承 tick/schema，设置精确 `entity_count/byte_count`，调用 `snapshot_seal`。
 - 旧 `break_world_snapshot_filter` 构造 `.keep_entity = keep, .user = user` 并调用新入口；旧 NULL keep 仍返回 NULL。
 
-- [ ] **Step 4: 运行 GREEN 和旧回归**
+- [x] **Step 4: 运行 GREEN 和旧回归**
 
 ```bash
 cmake --build build-prediction-identity --target \
@@ -225,7 +225,7 @@ ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error 
 
 预期：两项 PASS；`test_world_snapshot_filter` 为 **10/10**，旧 `test_world_session_recovery` 全绿。
 
-- [ ] **Step 5: 变异验证并提交**
+- [x] **Step 5: 变异验证并提交**
 
 逐一临时变异，构建并重跑 `test_world_snapshot_filter`，要求 RED 后精确恢复：
 

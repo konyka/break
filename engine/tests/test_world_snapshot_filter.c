@@ -10,6 +10,24 @@
 #include <string.h>
 
 #define COMP_POSITION 11u
+#define COMP_IDENTITY 10u
+
+static bool keep_not_identity(void *user, const BreakWorldSnapshot *snapshot,
+                              Entity entity, ComponentType component) {
+    (void)user;
+    (void)snapshot;
+    (void)entity;
+    return component != COMP_IDENTITY;
+}
+
+static bool keep_no_components(void *user, const BreakWorldSnapshot *snapshot,
+                               Entity entity, ComponentType component) {
+    (void)user;
+    (void)snapshot;
+    (void)entity;
+    (void)component;
+    return false;
+}
 
 typedef struct {
     float x;
@@ -330,6 +348,210 @@ TEST(filter_and_build_survive_every_allocation_failure) {
     break_schema_registry_destroy(schemas);
 }
 
+static bool register_identity(BreakComponentSchemaRegistry *schemas) {
+    BreakComponentSchema schema = {
+        .component_id = COMP_IDENTITY,
+        .version = 1u,
+        .size = sizeof(u64),
+        .alignment = _Alignof(u64),
+        .flags = BREAK_SCHEMA_FLAG_DETERMINISTIC_POD | BREAK_SCHEMA_FLAG_RAW_BYTES};
+    return break_schema_register(schemas, &schema) == BREAK_SCHEMA_OK;
+}
+
+static void add_identity(World *world, Entity entity, u64 value) {
+    u64 *identity = (u64 *)world_add_component(world, entity, COMP_IDENTITY);
+    ASSERT_NOT_NULL(identity);
+    *identity = value;
+}
+
+TEST(view_filters_components_without_culling_entities) {
+    BreakComponentSchemaRegistry *schemas = make_schemas();
+    World *world = world_create();
+    World *direct_world = world_create();
+    Entity entity;
+    BreakWorldSnapshot *full;
+    BreakWorldSnapshot *view;
+    BreakWorldSnapshot *direct;
+    BreakWorldSnapshotViewFilter filter = {0};
+    const void *bytes = NULL;
+    usize size = 0u;
+    ASSERT_NOT_NULL(schemas);
+    ASSERT_NOT_NULL(world);
+    ASSERT_NOT_NULL(direct_world);
+    ASSERT_TRUE(register_identity(schemas));
+    world_register_component(world, COMP_POSITION, sizeof(Position));
+    world_register_component(world, COMP_IDENTITY, sizeof(u64));
+    world_register_component(direct_world, COMP_POSITION, sizeof(Position));
+    entity = spawn(world, 3.0f);
+    (void)spawn(direct_world, 3.0f);
+    add_identity(world, entity, UINT64_C(0x0123456789abcdef));
+    full = break_world_snapshot_build(world, schemas, 9u);
+    direct = break_world_snapshot_build(direct_world, schemas, 9u);
+    ASSERT_NOT_NULL(full);
+    ASSERT_NOT_NULL(direct);
+    filter.keep_component = keep_not_identity;
+    view = break_world_snapshot_filter_view(full, &filter);
+    ASSERT_NOT_NULL(view);
+    ASSERT_TRUE(break_world_snapshot_has_entity(view, entity));
+    ASSERT_EQ(break_world_snapshot_entity_count(view), 1u);
+    ASSERT_FLOAT_EQ(x_of(view, entity), 3.0f, 1e-6f);
+    ASSERT_FALSE(break_world_snapshot_component_bytes(view, entity, COMP_IDENTITY, &bytes, &size));
+    ASSERT_EQ(break_world_snapshot_tick(view), 9u);
+    ASSERT_EQ(break_world_snapshot_schema_hash(view), break_world_snapshot_schema_hash(full));
+    ASSERT_EQ(break_world_snapshot_id(view), break_world_snapshot_id(direct));
+    ASSERT_EQ(break_world_snapshot_hash(view), break_world_snapshot_hash(direct));
+    break_world_snapshot_release(full);
+    ASSERT_FLOAT_EQ(x_of(view, entity), 3.0f, 1e-6f);
+    break_world_snapshot_release(view);
+    break_world_snapshot_release(direct);
+    world_destroy(direct_world);
+    world_destroy(world);
+    break_schema_registry_destroy(schemas);
+}
+
+typedef struct {
+    Entity kept;
+    u32 entity_calls;
+    u32 component_calls;
+    bool saw_identity;
+} ViewProbe;
+
+static bool probe_entity(void *user, const BreakWorldSnapshot *snapshot, Entity entity) {
+    ViewProbe *probe = (ViewProbe *)user;
+    const void *bytes = NULL;
+    usize size = 0u;
+    probe->entity_calls++;
+    if (break_world_snapshot_component_bytes(snapshot, entity, COMP_IDENTITY, &bytes, &size) &&
+        size == sizeof(u64)) {
+        probe->saw_identity = true;
+    }
+    return entity.index == probe->kept.index && entity.generation == probe->kept.generation;
+}
+
+static bool probe_component(void *user, const BreakWorldSnapshot *snapshot,
+                            Entity entity, ComponentType component) {
+    ViewProbe *probe = (ViewProbe *)user;
+    (void)snapshot;
+    (void)entity;
+    probe->component_calls++;
+    return component != COMP_IDENTITY;
+}
+
+TEST(view_component_predicate_runs_after_entity_and_only_once) {
+    BreakComponentSchemaRegistry *schemas = make_schemas();
+    World *world = world_create();
+    Entity first;
+    Entity second;
+    BreakWorldSnapshot *full;
+    BreakWorldSnapshot *view;
+    ViewProbe probe;
+    BreakWorldSnapshotViewFilter filter = {0};
+    ASSERT_NOT_NULL(schemas);
+    ASSERT_NOT_NULL(world);
+    ASSERT_TRUE(register_identity(schemas));
+    world_register_component(world, COMP_POSITION, sizeof(Position));
+    world_register_component(world, COMP_IDENTITY, sizeof(u64));
+    first = spawn(world, 1.0f);
+    second = spawn(world, 2.0f);
+    add_identity(world, first, 11u);
+    add_identity(world, second, 22u);
+    full = break_world_snapshot_build(world, schemas, 4u);
+    ASSERT_NOT_NULL(full);
+    memset(&probe, 0, sizeof(probe));
+    probe.kept = first;
+    filter.keep_entity = probe_entity;
+    filter.keep_component = probe_component;
+    filter.user = &probe;
+    view = break_world_snapshot_filter_view(full, &filter);
+    ASSERT_NOT_NULL(view);
+    ASSERT_EQ(probe.entity_calls, 2u);
+    ASSERT_EQ(probe.component_calls, 2u);
+    ASSERT_TRUE(probe.saw_identity);
+    ASSERT_EQ(break_world_snapshot_entity_count(view), 1u);
+    ASSERT_FLOAT_EQ(x_of(view, first), 1.0f, 1e-6f);
+    ASSERT_FALSE(break_world_snapshot_has_entity(view, second));
+    break_world_snapshot_release(view);
+    break_world_snapshot_release(full);
+    world_destroy(world);
+    break_schema_registry_destroy(schemas);
+}
+
+TEST(view_rejects_missing_predicates_and_keeps_componentless_entity) {
+    BreakComponentSchemaRegistry *schemas = make_schemas();
+    World *world = world_create();
+    Entity entity;
+    BreakWorldSnapshot *full;
+    BreakWorldSnapshot *view;
+    BreakWorldSnapshotViewFilter filter = {0};
+    const void *bytes = NULL;
+    usize size = 0u;
+    ASSERT_NOT_NULL(schemas);
+    ASSERT_NOT_NULL(world);
+    ASSERT_TRUE(register_identity(schemas));
+    world_register_component(world, COMP_POSITION, sizeof(Position));
+    world_register_component(world, COMP_IDENTITY, sizeof(u64));
+    entity = spawn(world, 5.0f);
+    add_identity(world, entity, 33u);
+    full = break_world_snapshot_build(world, schemas, 2u);
+    ASSERT_NOT_NULL(full);
+    ASSERT_TRUE(break_world_snapshot_filter_view(NULL, &filter) == NULL);
+    ASSERT_TRUE(break_world_snapshot_filter_view(full, NULL) == NULL);
+    ASSERT_TRUE(break_world_snapshot_filter_view(full, &filter) == NULL);
+    filter.keep_component = keep_no_components;
+    view = break_world_snapshot_filter_view(full, &filter);
+    ASSERT_NOT_NULL(view);
+    ASSERT_EQ(break_world_snapshot_entity_count(view), 1u);
+    ASSERT_TRUE(break_world_snapshot_has_entity(view, entity));
+    ASSERT_FALSE(break_world_snapshot_component_bytes(view, entity, COMP_POSITION, &bytes, &size));
+    ASSERT_FALSE(break_world_snapshot_component_bytes(view, entity, COMP_IDENTITY, &bytes, &size));
+    break_world_snapshot_release(view);
+    break_world_snapshot_release(full);
+    world_destroy(world);
+    break_schema_registry_destroy(schemas);
+}
+
+TEST(view_allocation_failures_are_atomic) {
+    BreakComponentSchemaRegistry *schemas = make_schemas();
+    World *world = world_create();
+    Entity entity;
+    BreakWorldSnapshot *full;
+    BreakWorldSnapshotViewFilter filter = {0};
+    bool saw_failure = false;
+    bool saw_success = false;
+    ASSERT_NOT_NULL(schemas);
+    ASSERT_NOT_NULL(world);
+    ASSERT_TRUE(register_identity(schemas));
+    world_register_component(world, COMP_POSITION, sizeof(Position));
+    world_register_component(world, COMP_IDENTITY, sizeof(u64));
+    entity = spawn(world, 3.0f);
+    add_identity(world, entity, 44u);
+    full = break_world_snapshot_build(world, schemas, 9u);
+    ASSERT_NOT_NULL(full);
+    filter.keep_component = keep_not_identity;
+    for (u64 budget = 0u; budget < 16u; ++budget) {
+        BreakWorldSnapshot *view;
+        const void *bytes = NULL;
+        usize size = 0u;
+        break_world_snapshot_test_set_alloc_budget(budget);
+        view = break_world_snapshot_filter_view(full, &filter);
+        break_world_snapshot_test_set_alloc_budget(BREAK_WORLD_SNAPSHOT_TEST_ALLOC_DISABLED);
+        if (!view) {
+            saw_failure = true;
+            continue;
+        }
+        saw_success = true;
+        ASSERT_EQ(break_world_snapshot_entity_count(view), 1u);
+        ASSERT_FLOAT_EQ(x_of(view, entity), 3.0f, 1e-6f);
+        ASSERT_FALSE(break_world_snapshot_component_bytes(view, entity, COMP_IDENTITY, &bytes, &size));
+        break_world_snapshot_release(view);
+    }
+    ASSERT_TRUE(saw_failure);
+    ASSERT_TRUE(saw_success);
+    break_world_snapshot_release(full);
+    world_destroy(world);
+    break_schema_registry_destroy(schemas);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(filter_keeps_only_admitted_entities_and_their_bytes);
     RUN_TEST(filter_hash_matches_a_snapshot_built_from_the_same_entities);
@@ -337,4 +559,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(an_aoi_scope_drives_the_filter);
     RUN_TEST(empty_views_and_bad_arguments);
     RUN_TEST(filter_and_build_survive_every_allocation_failure);
+    RUN_TEST(view_filters_components_without_culling_entities);
+    RUN_TEST(view_component_predicate_runs_after_entity_and_only_once);
+    RUN_TEST(view_rejects_missing_predicates_and_keeps_componentless_entity);
+    RUN_TEST(view_allocation_failures_are_atomic);
 TEST_MAIN_END()

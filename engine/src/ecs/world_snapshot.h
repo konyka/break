@@ -31,6 +31,18 @@ bool break_world_snapshot_component_bytes(const BreakWorldSnapshot *snapshot,
 typedef bool (*BreakWorldSnapshotEntityFilter)(void *user, const BreakWorldSnapshot *snapshot,
                                                Entity entity);
 
+/* Returns true to keep `component` of an admitted entity. Called once per
+ * candidate component, after the entity predicate, on the calling thread. */
+typedef bool (*BreakWorldSnapshotComponentFilter)(
+    void *user, const BreakWorldSnapshot *snapshot,
+    Entity entity, ComponentType component);
+
+typedef struct BreakWorldSnapshotViewFilter {
+    BreakWorldSnapshotEntityFilter keep_entity;
+    BreakWorldSnapshotComponentFilter keep_component;
+    void *user;
+} BreakWorldSnapshotViewFilter;
+
 /* Builds a new immutable snapshot holding only the entities `keep` admits,
  * with their component bytes copied (the view does not reference `snapshot`,
  * which may be released first). Tick and schema hash are inherited; hash and
@@ -42,6 +54,14 @@ typedef bool (*BreakWorldSnapshotEntityFilter)(void *user, const BreakWorldSnaps
 BreakWorldSnapshot *break_world_snapshot_filter(const BreakWorldSnapshot *snapshot,
                                                 BreakWorldSnapshotEntityFilter keep,
                                                 void *user);
+
+/* As break_world_snapshot_filter, with independent entity and component
+ * predicates. Either predicate may be NULL (admit all in that dimension), but
+ * at least one must be set. Entities remain present when all their components
+ * are filtered out. Each predicate is evaluated at most once per candidate. */
+BreakWorldSnapshot *break_world_snapshot_filter_view(
+    const BreakWorldSnapshot *snapshot,
+    const BreakWorldSnapshotViewFilter *filter);
 
 #ifdef __cplusplus
 }
