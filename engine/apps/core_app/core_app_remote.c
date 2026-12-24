@@ -52,6 +52,7 @@ struct CoreAppRemoteClient {
     CoreAppRemoteStats stats;
     SnowSocket *socket;
     SnowPoller *poller;
+    u32 poller_events;
     SnowSslCtx *tls_context;
     SnowSsl *tls;
     SnowNetworkBuffer *plain;
@@ -69,6 +70,7 @@ struct CoreAppRemoteClient {
     u64 voice_server_rejected;
     u64 voice_tone_frame;
     u32 voice_next_sequence;
+    bool voice_capture_active;
     BreakSessionManager *projectile_manager;
     BreakProjectileSession *projectile_receiver;
     CoreAppRemoteCombatMirror combat;
@@ -267,16 +269,23 @@ bool core_app_remote_parse_endpoint(const char *text, char *host,
 }
 
 static BreakRuntimeError remote_wait_for(SnowSocket *socket, SnowPoller *poller,
-                                         bool write, int timeout_ms,
-                                         bool *out_terminal) {
+                                         bool write, int timeout_ms, bool *out_terminal,
+                                         u32 *registered_events) {
     SnowPollEvent events[4];
     uint32_t wanted = write ? kSnowPollWrite : kSnowPollRead;
     u64 deadline = timeout_ms < 0 ? UINT64_MAX : remote_deadline((u32)timeout_ms);
     bool first = true;
     if (out_terminal) *out_terminal = false;
-    if (!socket || !poller ||
-        SnowPollerMod(poller, SnowSocketGetFd(socket), wanted, 0u) != SNOW_OK) {
-        return BREAK_RUNTIME_INVALID;
+    if (!socket || !poller) return BREAK_RUNTIME_INVALID;
+    if (!registered_events) {
+        if (SnowPollerMod(poller, SnowSocketGetFd(socket), wanted, 0u) != SNOW_OK) {
+            return BREAK_RUNTIME_INVALID;
+        }
+    } else if (*registered_events != wanted) {
+        if (remote_poller_mod(poller, SnowSocketGetFd(socket), wanted, 0u) != SNOW_OK) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        *registered_events = wanted;
     }
     for (;;) {
         usize count = 0u;
@@ -319,7 +328,7 @@ static BreakRuntimeError remote_try_address(CoreAppRemoteClient *client,
             SnowPollerAdd(poller, SnowSocketGetFd(socket), kSnowPollWrite, 0u) != SNOW_OK) {
             goto done;
         }
-        result = remote_wait_for(socket, poller, true, remote_remaining_ms(deadline), NULL);
+        result = remote_wait_for(socket, poller, true, remote_remaining_ms(deadline), NULL, NULL);
         if (result != BREAK_RUNTIME_OK) goto done;
         status = SnowSocketConnectCheck(socket);
     }
@@ -336,6 +345,7 @@ static BreakRuntimeError remote_try_address(CoreAppRemoteClient *client,
     if (status != SNOW_OK) goto done;
     client->socket = socket;
     client->poller = poller;
+    client->poller_events = kSnowPollRead;
     socket = NULL;
     poller = NULL;
     result = BREAK_RUNTIME_OK;
@@ -404,7 +414,8 @@ static BreakRuntimeError remote_flush(CoreAppRemoteClient *client,
         if (status != SNOW_ERR_AGAIN) {
             bool terminal = false;
             BreakRuntimeError probe = remote_wait_for(client->socket, client->poller,
-                                                      false, 0, &terminal);
+                                                      false, 0, &terminal,
+                                                      &client->poller_events);
             if (status == SNOW_ERR_IO && (terminal || probe == BREAK_RUNTIME_CLOSED)) {
                 result = BREAK_RUNTIME_CLOSED;
             } else if (status == SNOW_ERR_IO && probe == BREAK_RUNTIME_OK) {
@@ -418,7 +429,8 @@ static BreakRuntimeError remote_flush(CoreAppRemoteClient *client,
             goto done;
         }
         result = remote_wait_for(client->socket, client->poller, true,
-                                 remote_remaining_ms(deadline), NULL);
+                                 remote_remaining_ms(deadline), NULL,
+                                 &client->poller_events);
         if (result != BREAK_RUNTIME_OK) goto done;
     }
     SnowNetworkBufferClear(out);
@@ -507,6 +519,16 @@ static BreakRuntimeError remote_outbound_pop(CoreAppRemoteClient *client) {
     return result;
 }
 
+static BreakRuntimeError remote_outbound_start(CoreAppRemoteClient *client) {
+    if (!client->config.voice_capture || client->voice_capture_active) return BREAK_RUNTIME_OK;
+    const BreakRuntimeError result =
+        client->config.voice_capture_threaded
+            ? core_app_voice_start_threaded(client->config.voice_capture)
+            : core_app_voice_start(client->config.voice_capture);
+    if (result == BREAK_RUNTIME_OK) client->voice_capture_active = true;
+    return result;
+}
+
 static BreakRuntimeError remote_outbound_tick(CoreAppRemoteClient *client) {
     if (!client->config.voice_capture) return BREAK_RUNTIME_OK;
     if (client->config.voice_capture_threaded) {
@@ -554,8 +576,9 @@ static BreakRuntimeError remote_outbound_tick(CoreAppRemoteClient *client) {
 }
 
 static BreakRuntimeError remote_outbound_stop(CoreAppRemoteClient *client, bool drain) {
-    if (!client->config.voice_capture) return BREAK_RUNTIME_OK;
+    if (!client->config.voice_capture || !client->voice_capture_active) return BREAK_RUNTIME_OK;
     const BreakRuntimeError stopped = core_app_voice_stop(client->config.voice_capture);
+    client->voice_capture_active = false;
     remote_outbound_refresh_stats(client);
     if (stopped != BREAK_RUNTIME_OK || !drain) return stopped;
     return remote_outbound_pop(client);
@@ -1786,7 +1809,8 @@ static BreakRuntimeError remote_read_packet(CoreAppRemoteClient *client,
     bool terminal = false;
     SnowStatus status;
     BreakRuntimeError result = remote_wait_for(client->socket, client->poller, false,
-                                               remote_remaining_ms(deadline), &terminal);
+                                               remote_remaining_ms(deadline), &terminal,
+                                               &client->poller_events);
     if (result != BREAK_RUNTIME_OK) return result;
     status = SnowSocketRecv(client->socket, bytes, sizeof(bytes), 0, &received);
     if (status == SNOW_ERR_AGAIN) return BREAK_RUNTIME_OK;
@@ -3448,12 +3472,8 @@ BreakRuntimeError core_app_remote_connect(CoreAppRemoteClient *client) {
     }
     client->stats.welcomes = 1u;
     client->connected = true;
-    if (client->config.voice_capture) {
-        result = client->config.voice_capture_threaded
-                     ? core_app_voice_start_threaded(client->config.voice_capture)
-                     : core_app_voice_start(client->config.voice_capture);
-        if (result != BREAK_RUNTIME_OK) goto failed;
-    }
+    result = remote_outbound_start(client);
+    if (result != BREAK_RUNTIME_OK) goto failed;
     return BREAK_RUNTIME_OK;
 
 failed:
@@ -3471,6 +3491,11 @@ BreakRuntimeError core_app_remote_step(CoreAppRemoteClient *client) {
     if (!client) return BREAK_RUNTIME_INVALID;
     if (client->failed) return BREAK_RUNTIME_FAILED;
     if (!client->connected) return BREAK_RUNTIME_INVALID;
+    result = remote_outbound_start(client);
+    if (result != BREAK_RUNTIME_OK) {
+        client->failed = true;
+        return result;
+    }
     result = remote_read_frame(client, &envelope, remote_deadline(timeout));
     dispatch = result == BREAK_RUNTIME_OK;
     if (result == BREAK_RUNTIME_TIMEOUT) {
@@ -3507,6 +3532,10 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
         result = BREAK_RUNTIME_FAILED;
     } else if (!client->connected) {
         result = core_app_remote_connect(client);
+    }
+    if (result == BREAK_RUNTIME_OK) {
+        result = remote_outbound_start(client);
+        if (result != BREAK_RUNTIME_OK) client->failed = true;
     }
     while (result == BREAK_RUNTIME_OK &&
            (target_packets == 0u || client->stats.applied_packets < target_packets)) {
@@ -3761,7 +3790,10 @@ void core_app_remote_stats(const CoreAppRemoteClient *client, CoreAppRemoteStats
 
 void core_app_remote_destroy(CoreAppRemoteClient *client) {
     if (!client) return;
-    if (client->config.voice_capture) (void)core_app_voice_stop(client->config.voice_capture);
+    if (client->config.voice_capture) {
+        (void)core_app_voice_stop(client->config.voice_capture);
+        client->voice_capture_active = false;
+    }
     core_app_remote_input_destroy(client->input);
     client->input = NULL;
     break_prediction_destroy(client->predictor);

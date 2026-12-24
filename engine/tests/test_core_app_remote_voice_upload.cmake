@@ -97,4 +97,46 @@ string(FIND "${drain_report}" "client failures=0" drain_success)
 if(drain_success LESS 0)
     message(FATAL_ERROR "voice_drain: live transport was not drained\n${drain_report}")
 endif()
+set(REMOTE_TEST_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+set(world_voice_failures "")
+foreach(mode voice_world voice_world_threaded)
+    set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+    execute_process(
+        COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
+                --assets "${REMOTE_TEST_SOURCE_DIR}/../assets/core_app"
+                --scenario "${REMOTE_TEST_SOURCE_DIR}/data/core_app_network_loopback.scenario"
+                --trace "${WORK_DIR}/${mode}-server.trace"
+                --network --bind 127.0.0.1:0 --world-replication --voice-relay
+                --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+                --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/${mode}.port"
+                --net-poll-ms 1
+        COMMAND "${CMAKE_COMMAND}" -E env "CORE_APP_TEST_PSK=${good_psk}"
+                "${REMOTE_CLIENT}" "${WORK_DIR}/${mode}.port"
+                "${WORK_DIR}/${mode}.report" "${mode}" --ca "${TLS_CERT}"
+        RESULTS_VARIABLE world_results OUTPUT_VARIABLE world_out ERROR_VARIABLE world_err
+        TIMEOUT 120)
+    unset(ENV{CORE_APP_TEST_PSK})
+    list(GET world_results 0 world_server_rc)
+    list(GET world_results 1 world_client_rc)
+    set(world_report "")
+    if(EXISTS "${WORK_DIR}/${mode}.report")
+        file(READ "${WORK_DIR}/${mode}.report" world_report)
+    endif()
+    if(NOT world_server_rc EQUAL 0 OR NOT world_client_rc EQUAL 0)
+        string(APPEND world_voice_failures
+            "${mode}: server=${world_server_rc} client=${world_client_rc}\n${world_out}\n${world_err}\n${world_report}\n")
+    endif()
+    string(FIND "${world_report}" "client failures=0" world_success)
+    if(world_success LESS 0)
+        string(APPEND world_voice_failures
+            "${mode}: segmented capture/upload contract failed\n${world_report}\n")
+    endif()
+    if(EXISTS "${WORK_DIR}/${mode}.port")
+        string(APPEND world_voice_failures "${mode}: server left its port file\n")
+    endif()
+endforeach()
+if(NOT world_voice_failures STREQUAL "")
+    message(FATAL_ERROR "${world_voice_failures}")
+endif()
 message(STATUS "production remote client uploaded real CoreAppVoice BRV2 frames with a worker")
+message(STATUS "segmented World runs resumed manual and threaded voice capture")

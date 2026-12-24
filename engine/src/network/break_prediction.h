@@ -16,10 +16,11 @@
  * false fails the call that ran it and leaves the predictor unchanged.
  *
  * Ticks: the predictor starts at a confirmed (tick, state). apply_input takes
- * exactly the next tick. A snapshot older than the confirmed tick is STALE.
- * A snapshot past the last predicted tick (the server ran ticks the client
- * has no input for) is a resync: every pending input is dropped and
- * prediction continues from the snapshot.
+ * exactly the next tick. Logical ticks never wrap: UINT64_MAX is valid, but an
+ * apply or insert past it is INVALID before any step callback. A snapshot older
+ * than the confirmed tick is STALE. A snapshot past the last predicted tick
+ * (the server ran ticks the client has no input for) is a resync: every pending
+ * input is dropped and prediction continues from the snapshot.
  *
  * Pure C, one allocation at create, no locking (one owner thread). Not a
  * wire format: framing, acknowledgement and transport stay with the caller.
@@ -89,18 +90,21 @@ BreakPredictionResult break_prediction_create(const BreakPredictionConfig *cfg,
                                               BreakPrediction **out);
 void break_prediction_destroy(BreakPrediction *p);
 
-/* Runs `input` for `tick`, which must be predicted_tick + 1 (INVALID
- * otherwise), and keeps the input until a snapshot covers it. FULL when
- * `capacity` inputs are pending; nothing changes on any failure. */
+/* Runs `input` for `tick`, which must be predicted_tick + 1 without wrapping
+ * past UINT64_MAX (INVALID otherwise), and keeps the input until a snapshot
+ * covers it. UINT64_MAX itself is valid. FULL when `capacity` inputs are
+ * pending; nothing changes on any failure. */
 BreakPredictionResult break_prediction_apply_input(BreakPrediction *p, u64 tick,
                                                    const void *input);
 
 /* Inserts `count` copies of `input` before pending entry `index` and shifts
- * existing entries upward. INVALID on NULL, zero count, or an index past the
- * pending count; FULL on insufficient capacity; FAILED on a step failure.
- * Every failure is atomic. `input` may alias pending-input storage; its bytes
- * are preserved before any ring movement. Inserted repeats are included in
- * pending-input enumeration, while stats.inputs remains the real apply_input count. */
+ * existing entries upward. INVALID on NULL, zero count, an index past the
+ * pending count, or any resulting logical tick past UINT64_MAX; UINT64_MAX
+ * itself is valid. Tick-range validation runs before any step callback.
+ * FULL on insufficient capacity; FAILED on a step failure. Every failure is
+ * atomic. `input` may alias pending-input storage; its bytes are preserved
+ * before any ring movement. Inserted repeats are included in pending-input
+ * enumeration, while stats.inputs remains the real apply_input count. */
 BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 index,
                                                     u32 count, const void *input);
 

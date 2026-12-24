@@ -288,7 +288,7 @@ def parse_rows(text):
             section = line[3:].strip()
             continue
         match = ROW.match(line)
-        if match:
+        if match and section in ('交付', '已交付'):
             delivered.append((section, match.group(1), match.group(2), match.group(3),
                               match.group(4), match.group(5)))
             continue
@@ -375,6 +375,10 @@ PARSE_TESTS = (
      '## 已交付\n| 能力 | 提交 | 锚点文件 | 锚点文本 | 测试 |\n|---|---|---|---|---|\n'
      '| x | `8183f552` | `a.c` | `sym` | `t` |\n',
      1, 0, 0),
+    ('a row outside the delivery section is not a Delivered row',
+     '## 历史归档\n| 能力 | 提交 | 锚点文件 | 锚点文本 | 测试 |\n|---|---|---|---|---|\n'
+     '| x | `8183f552` | `a.c` | `sym` | `t` |\n',
+     0, 0, 0),
     ('a row with a short commit is not a Delivered row',
      '## 已交付\n| 能力 | 提交 | 锚点文件 | 锚点文本 | 测试 |\n|---|---|---|---|---|\n'
      '| x | `8183f55` | `a.c` | `sym` | `t` |\n',

@@ -9288,6 +9288,109 @@ TEST(level_user_interest_culls_by_physics_distance) {
     aspect_fixture_dispose(&fixture);
 }
 
+static void level_user_interest_scope_unbound_slot_culls(bool reliable) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view = {0};
+    const BreakConnectionKey keys[2] = {0x9c01u, 0x9c02u};
+    CoreAppLevelUserIntent intents[CORE_APP_LEVEL_USERS_MAX];
+    CoreAppLevelUserState states[2];
+    int slots[2] = {-1, -1};
+    u32 count = 0u;
+    bool ready, mapped = false, released_ok = false, destroyed;
+    bool before_own = false, before_other = false, after_own = false, after_other = false;
+    BreakWorldSnapshot *snapshot = NULL;
+    BreakWorldSnapshot *before = NULL;
+    BreakWorldSnapshot *after = NULL;
+    BreakNetEntityId released = 0u;
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.level_users = true;
+    fixture.config.level_user_interest_radius = 5u;
+    fixture.config.world_reliable_publish = reliable;
+    ready = world_fixture_start_with(&fixture,
+                                     reliable ? "core_app_level_scope_unbound_reliable.port"
+                                              : "core_app_level_scope_unbound_runtime.port",
+                                     true, false) &&
+            world_fixture_open(&fixture, keys[0]) &&
+            break_net_reactor_enqueue_opened_for_test(fixture.reactor, keys[1]);
+    if (ready) {
+        world_fixture_tick(&fixture);
+        for (u32 i = 0u; ready && i < 2u; ++i) {
+            ready = world_fixture_welcome(&fixture, keys[i]) &&
+                    core_app_net_transport_prediction_open_for_test(fixture.transport, keys[i]);
+            slots[i] = core_app_net_transport_world_slot_for_test(fixture.transport, keys[i]);
+            if (slots[i] < 0) ready = false;
+        }
+    }
+    if (ready) {
+        count = fixture.hooks.level_user_intents(fixture.hooks.user, 1u, intents,
+                                                 CORE_APP_LEVEL_USERS_MAX);
+        ready = count == 2u;
+    }
+    if (ready) {
+        memset(states, 0, sizeof(states));
+        for (u32 i = 0u; i < 2u; ++i) {
+            states[i].slot = intents[i].slot;
+            states[i].session = intents[i].session;
+            states[i].flags = CORE_APP_LEVEL_USER_LIVE | CORE_APP_LEVEL_USER_GROUNDED;
+        }
+        states[1].x = 3.0f;
+        states[1].z = 4.0f;
+        fixture.hooks.level_user_states(fixture.hooks.user, 1u, 1u, states, 2u);
+        core_app_net_transport_world_prediction_sync_for_test(fixture.transport);
+        ready = core_app_net_transport_world_for_test(fixture.transport, &view) && view.created &&
+                view.reliable == reliable;
+    }
+    if (ready) {
+        snapshot = break_world_snapshot_build(view.authoritative, view.schemas, fixture.tick + 1u);
+    }
+    if (snapshot) {
+        before = core_app_net_transport_world_prediction_view_for_test(fixture.transport, keys[0],
+                                                                       snapshot);
+        if (before) {
+            before_own = break_world_snapshot_has_entity(before, view.prediction_slots[slots[0]]);
+            before_other = break_world_snapshot_has_entity(before,
+                view.prediction_slots[slots[1]]);
+        }
+        mapped = break_net_entity_map_id(view.prediction_ids, 1u,
+                                         view.prediction_slots[slots[1]],
+                                         &released) == BREAK_NET_ENTITY_OK;
+        released_ok = mapped &&
+            break_net_entity_map_release(view.prediction_ids, released) == BREAK_NET_ENTITY_OK;
+        after = core_app_net_transport_world_prediction_view_for_test(fixture.transport, keys[0],
+                                                                      snapshot);
+        if (after) {
+            after_own = break_world_snapshot_has_entity(after, view.prediction_slots[slots[0]]);
+            after_other = break_world_snapshot_has_entity(after, view.prediction_slots[slots[1]]);
+        }
+    }
+    break_world_snapshot_release(before);
+    break_world_snapshot_release(after);
+    break_world_snapshot_release(snapshot);
+    destroyed = transport_fixture_destroy(&fixture);
+    aspect_fixture_dispose(&fixture);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(count, 2u);
+    ASSERT_NOT_NULL(snapshot);
+    ASSERT_NOT_NULL(before);
+    ASSERT_TRUE(before_own);
+    ASSERT_TRUE(before_other);
+    ASSERT_TRUE(mapped);
+    ASSERT_TRUE(released_ok);
+    ASSERT_NOT_NULL(after);
+    ASSERT_TRUE(after_own);
+    ASSERT_FALSE(after_other);
+    ASSERT_TRUE(destroyed);
+}
+
+TEST(level_user_interest_scope_unbound_slot_is_culled) {
+    level_user_interest_scope_unbound_slot_culls(false);
+}
+
+TEST(level_user_interest_scope_unbound_slot_is_culled_reliable) {
+    level_user_interest_scope_unbound_slot_culls(true);
+}
+
 TEST(level_user_interest_requires_level_users) {
     CoreAppNetTransportConfig config;
     memset(&config, 0, sizeof(config));
@@ -12525,6 +12628,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_anonymous_requires_world_replication_and_prediction);
     RUN_TEST(level_user_interest_culls_by_physics_distance);
     RUN_TEST(level_user_interest_zero_radius_does_not_cull_by_physics);
+    RUN_TEST(level_user_interest_scope_unbound_slot_is_culled);
+    RUN_TEST(level_user_interest_scope_unbound_slot_is_culled_reliable);
     RUN_TEST(level_user_interest_requires_level_users);
     RUN_TEST(interest_cull_fixed_objects_drops_distant_diagnostic_objects);
     RUN_TEST(interest_cull_fixed_objects_requires_a_physical_radius);

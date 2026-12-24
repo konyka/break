@@ -992,7 +992,7 @@ Controller 随后在 clean committed HEAD `4757c8a4` 完整构建并运行未过
 
 TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 server received/relayed=0 和 fake 未带 relay 未明确拒绝。真实 peer 独立解码 20 帧并覆盖 fake threaded worker；真实三进程 sender→server→receiver 验证至少 20 帧、发送端无 echo、接收端非零 PCM 和完整 playback 计数。普通与 ASan+UBSan focused 均 **13/13 PASS**，两个上传回路各连续 20 次通过。去掉启动、fake 注入或实际发送、失败计成功、runner 不创建 capture 均判红；提前销毁 capture/AudioSystem 在 ASan 下精确报 use-after-free。
 
-`test_core_app_network_remote_voice_upload` 和 `test_core_app_network_remote_voice_uplink` 已加入 Snowflake 选择，当前选择数为 71，只是配置，不是远端执行证据。真实麦克风、扬声器、听测、跨机、Opus 和空间化仍 NOT RUN。完整 CTest、最终合同与远端结果以 `Implementation_Status.md` 的实际记录为准。
+`test_core_app_network_remote_voice_upload` 和 `test_core_app_network_remote_voice_uplink` 已加入 Snowflake 选择，当前选择数为 75，只是配置，不是远端执行证据。真实麦克风、扬声器、听测、跨机、Opus 和空间化仍 NOT RUN。完整 CTest、最终合同与远端结果以 `Implementation_Status.md` 的实际记录为准。
 
 
 ## 补充（2026-12-24）：语音上行评审边界修正
@@ -1010,8 +1010,11 @@ TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 serv
 
 这是 Break 新增的按连接隐私边界，不宣称参考引擎具有同名选项或字段，也不是任意组件/用户的通用 ACL。真实测试 `test_core_app_network_world_prediction_identity_self_only` 与 `test_core_app_network_world_reliable_prediction_identity_self_only` 使用两个不同设备身份经固定 Snowflake TLS/AUTH-v2 连接，A/B 对称检查自己的非零身份和 foreign identity=0，并保留 AOI 进出、full/delta、ACK/恢复及协议错误断言。B 的每次实际 attempt 应用都执行身份检查，首次看到自己的身份后的缺失、重复或错槽也会失败，不会被后续正确快照掩盖。恢复后的两项 **2/2 PASS**，加上默认公开、匿名和 interest 的兼容选择 **7/7 PASS**。
 
-三项生产变异取得区分性证据：组件谓词全部保留使两项均 RED；adapter 不安装组件谓词使两项均 RED；仅 reliable log 漏接时 publication GREEN、reliable RED。每项精确恢复并重跑 GREEN。CI 的固定 Snowflake 执行选择现为 **73** 个唯一测试名，名称与执行语义合同已复核；本地 label 数为 95，二者不是同一口径。
+三项生产变异取得区分性证据：组件谓词全部保留使两项均 RED；adapter 不安装组件谓词使两项均 RED；仅 reliable log 漏接时 publication GREEN、reliable RED。每项精确恢复并重跑 GREEN。CI 的固定 Snowflake 执行选择现为 **75** 个唯一测试名，名称与执行语义合同已复核；本地 label 数为 95，二者不是同一口径。
 
 这些证据仅为本机 Linux loopback。跨机、公网、原生 Windows/macOS、实体设备、远端 Snowflake、通用访问控制和完整 CryENGINE parity 均未因此交付；CI 实际结果不预写。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+后续审查补充分段恢复：客户端显式记录 capture active，connect、公开 step 和每次 run 都按需幂等启动，stop 后清状态。同一客户端先 `run(...,1)` 再 `run(...,2)`，手动与 threaded 均返回 OK，第二个 World 包被应用且发送帧数增长，不再因 capture 只在首次 connect 启动而停止上行。`test_core_app_network_remote_voice_upload` 新增 `voice_world`/`voice_world_threaded` 两个真实服务端场景；本轮还把漏出 CI 的 `test_core_app_remote_voice_playback_unit`、`test_core_app_remote_voice_options` 纳入 Snowflake 选择。
+
+生产弹丸回路补充两项关闭稳定性约束：`test_core_app_remote_server_launch.cmake` 等 `fire.report` 与 `production.ready` 都存在后才启动服务端，两个客户端因此已在等待端口，不会错过服务端退出前删除的端口文件。保留原始 stdin 管道，fire 仍等待生产接收端 clock-offset 后连接，生产端保持 session 1、fire 保持 session 2，`launcher_eof` 语义不变。客户端记录 poller 当前读写掩码，只有方向变化才调用 `SnowPollerMod`，避免 kqueue 在每次等待前递增注册代次、丢弃两次等待之间排队的 EOF。原 `.scenario` 不延长，避免改变重力和角色轨迹。最终方案单发真实回路连续 **100/100**，临时 close 记录确认两个 accepted fd 均关闭成功。

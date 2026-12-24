@@ -584,3 +584,7 @@ CryENGINE v3.1.2 `CItem::PickUp` 以 `pickerId` 找 Actor 并调用其背包 `Ad
 确定性 replay 要求 slot 0 `34→65`、slot 1 `47→78`，slot 2 在 60 发起事件、80 换 session 时取消一项且两代都不获得物品；真实 Snowflake 生产客户端最终让服务端产生一条 `level_user_item count=1`，本地 `event=item` 为 0。八项 focused 与四项 CI/命名/配置/编码合同通过，普通 post、禁用触发、跳过取消和本地效果串线的变异均判红。
 
 本段只证明背包归属、延迟、取消与真实网络服务端结果。完整 `CItem::PickUp`、武器/附件选择、物品实体移除/respawn、拾取音效/RMI、客户端背包复制/渲染/存档未交付；sanitizer、完整 CTest 和远端工作流结果不在本段预写。
+
+## 补充（2026-12-24）：散布调度历史的独立有效标志
+
+`last_spread_update_tick` 不再以 `UINT32_MAX` 兼任“从未调度”哨兵，因为该值也是合法 tick。`BreakKernelActor.last_spread_update_tick_valid` 单独表示历史是否存在，清装备/武器时置 false，成功调度后置 true，仅“历史有效且同 tick”才跳过。时钟到达 `UINT32_MAX` 后首次开火仍会执行一次散布更新并清 pending，同 tick 第二次不重复。`test_break_kernel_weapons` **30/30**；只把哨兵改成 `now_tick-1` 的候选修复会留下同类缺陷，未采用。

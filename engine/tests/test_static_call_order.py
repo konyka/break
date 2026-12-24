@@ -30,7 +30,6 @@ KEYWORDS = frozenset({
 })
 TOKEN = re.compile(r'[A-Za-z_]\w*|[{};=()]|\S')
 IDENTIFIER = re.compile(r'[A-Za-z_]\w*\Z')
-NAME_THEN_PAREN = re.compile(r'^\s*[A-Za-z_]\w*\s*\(')
 ROOTS = ('engine/src', 'engine/apps')
 EXTENSIONS = ('.c', '.h', '.m', '.cpp', '.hpp')
 EXCLUDED_DIR_PREFIXES = ('build',)
@@ -65,6 +64,14 @@ SELF_TESTS = (
      'int use(int x) { return helper(x); }\n'
      'static ATTR int\n'
      'helper(int x) { return x + 1; }\n', 1),
+    ('storage class on its own line',
+     'int use(int x) { return helper(x); }\n'
+     'static\n'
+     'int helper(int x) { return x + 1; }\n', 1),
+    ('declarator parenthesis on the next line',
+     'int use(int x) { return helper(x); }\n'
+     'static int helper\n'
+     '(int x) { return x + 1; }\n', 1),
     ('member access',
      'struct ctx { int (*helper)(int); };\n'
      'int use(struct ctx *c, struct ctx d) {\n'
@@ -191,7 +198,7 @@ def scan(text):
             skip_continuation = raw.rstrip().endswith('\\')
             continue
         if pending is not None:
-            continuing = depth > 0 or (not seen_paren and NAME_THEN_PAREN.match(line))
+            continuing = depth > 0 or not seen_paren
         else:
             continuing = False
         if not continuing and line[:1] not in ('', ' ', '\t') and line.strip():

@@ -36,7 +36,15 @@ def main(argv):
     if git(root, 'rev-parse', '--is-shallow-repository').stdout.strip() == 'true':
         print('repository is shallow; the Git half cannot be verified here')
         return 2
-    rows = [m.groups() for m in (ROW.match(line) for line in ledger.split('\n')) if m]
+    rows = []
+    section = ''
+    for line in ledger.split('\n'):
+        if line.startswith('## '):
+            section = line[3:].strip()
+            continue
+        match = ROW.match(line)
+        if match and section in ('交付', '已交付'):
+            rows.append(match.groups())
     findings = []
     for capability, commit, anchor_file, literal, _test in rows:
         if git(root, 'merge-base', '--is-ancestor', commit, 'HEAD').returncode != 0:

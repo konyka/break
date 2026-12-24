@@ -14,6 +14,17 @@ __declspec(dllexport) const char *D3D12SDKPath = ".\\";
 #include <rhi/rhi_d3d12.h>
 #include <rhi/rhi_blend.h>
 
+static inline void rhi_d3d12_explicit_viewport_y(u32 color_target_count,
+                                                 bool depth_target_valid,
+                                                 f32 y, f32 h,
+                                                 f32 *out_top, f32 *out_height) {
+    /* Colour FBO/MRT binds record a DSV; the swapchain does not. Depth-only
+     * targets keep their existing top-left orientation. */
+    const bool offscreen = color_target_count != 0u && depth_target_valid;
+    *out_top = offscreen ? y + h : y;
+    *out_height = offscreen ? -h : h;
+}
+
 #if defined(_WIN32)
 
 #include <rhi/rhi.h>
@@ -4665,12 +4676,12 @@ void rhi_cmd_set_viewport(RHICmdBuffer *cmd, f32 x, f32 y, f32 w, f32 h,
     /* Match the target's row convention, as on VK and Metal. Colour targets
      * with a DSV are offscreen/MRT passes: NDC y=-1 stays in memory row 0.
      * The swapchain keeps NDC +Y at the top, and depth-only targets keep the
-     * non-flipped form. */
-    const bool offscreen = ctx->bound_rtv_count > 0u && ctx->bound_dsv_valid != 0u;
+     * non-flipped form. The helper keeps this policy testable off Windows. */
     vp.TopLeftX = x;
-    vp.TopLeftY = offscreen ? y + h : y;
+    rhi_d3d12_explicit_viewport_y(ctx->bound_rtv_count,
+                                  ctx->bound_dsv_valid != 0u, y, h,
+                                  &vp.TopLeftY, &vp.Height);
     vp.Width = w;
-    vp.Height = offscreen ? -h : h;
     vp.MinDepth = min_depth;
     vp.MaxDepth = max_depth;
     ID3D12GraphicsCommandList_RSSetViewports(list, 1u, &vp);

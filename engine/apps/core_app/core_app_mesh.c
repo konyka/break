@@ -32,14 +32,16 @@ Vec3 core_app_mesh_transform_normal(Quat rotation, Vec3 scale, Vec3 normal) {
         fabsf(scale.e[2]) < 1e-8f) {
         return normal;
     }
+    const Vec3 scaled = {{
+        normal.e[0] / scale.e[0],
+        normal.e[1] / scale.e[1],
+        normal.e[2] / scale.e[2]
+    }};
     const Mat4 m = mat4_from_quat(rotation);
     Vec3 out = {{
-        (m.e[0][0] * normal.e[0] + m.e[1][0] * normal.e[1] + m.e[2][0] * normal.e[2]) /
-            scale.e[0],
-        (m.e[0][1] * normal.e[0] + m.e[1][1] * normal.e[1] + m.e[2][1] * normal.e[2]) /
-            scale.e[1],
-        (m.e[0][2] * normal.e[0] + m.e[1][2] * normal.e[1] + m.e[2][2] * normal.e[2]) /
-            scale.e[2]
+        m.e[0][0] * scaled.e[0] + m.e[1][0] * scaled.e[1] + m.e[2][0] * scaled.e[2],
+        m.e[0][1] * scaled.e[0] + m.e[1][1] * scaled.e[1] + m.e[2][1] * scaled.e[2],
+        m.e[0][2] * scaled.e[0] + m.e[1][2] * scaled.e[1] + m.e[2][2] * scaled.e[2]
     }};
     return vec3_dot(out, out) > 1e-12f ? vec3_normalize(out) : normal;
 }

@@ -14,10 +14,12 @@ typedef struct FontImage {
     u32 height;
 } FontImage;
 
-/* Blends every quad in order. The reference blend factors supported are
- * zero, one, src alpha and one minus src alpha for source and destination;
- * others leave the pixel. Pixel centres at +0.5; a pixel is covered when
- * its centre is inside [x0, x1) x [y0, y1). Coordinates of any size clamp
- * to the image and the texture. */
+/* Blends every quad in order. Source factors are zero, one, destination
+ * colour, one minus destination colour, source alpha, one minus source alpha,
+ * destination alpha and one minus destination alpha. Destination factors are
+ * zero, one, source colour, one minus source colour, and those same four alpha
+ * factors. An unknown source or destination value leaves the pixel unchanged.
+ * Pixel centres at +0.5; a pixel is covered when its centre is inside
+ * [x0, x1) x [y0, y1). Coordinates of any size clamp to the image and texture. */
 void font_raster_quads(FontImage *image, const u8 *texture, u32 texture_width,
                        u32 texture_height, const FontQuad *quads, u32 count);

@@ -11,6 +11,7 @@
 #include <core/platform_thread.h>
 #include <script/break_lua.h>
 
+#include <float.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -478,7 +479,8 @@ static void console_apply_set(BreakEditorLuaConsole *c,
         }
     } else switch ((BreakLuaEcsValueKind)rec->value_type) {
     case BREAK_LUA_ECS_VALUE_NUMBER:
-        if (!isfinite(rec->value.n)) {
+        if (!isfinite(rec->value.n) ||
+            fabs(rec->value.n) >= (double)FLT_MAX + 0x1p103) {
             console_log(c, "error: ecs.set: non-finite value");
             return;
         }

@@ -185,15 +185,16 @@ endif()
 
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
-    COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
-        --assets "${ASSET_DIR}" --scenario "${fire_scenario}"
-        --trace "${WORK_DIR}/server.trace"
-        --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
-        --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
-        --net-poll-ms 1 --world-replication --aspect-replication --combat --combat-projectile
+    COMMAND "${CMAKE_COMMAND}"
+        -DCORE_APP=${CORE_APP} -DASSET_DIR=${ASSET_DIR} -DSCENARIO=${fire_scenario}
+        -DTRACE_FILE=${WORK_DIR}/server.trace -DPORT_FILE=${WORK_DIR}/server.port
+        -DTLS_CERT=${TLS_CERT} -DTLS_KEY=${TLS_KEY}
+        -DFIRE_REPORT=${WORK_DIR}/fire.report -DPRODUCTION_READY=${WORK_DIR}/production.ready
+        -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_server_launch.cmake
     COMMAND "${CMAKE_COMMAND}"
         -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
         -DCA_FILE=${TLS_CERT} -DTRACE_FILE=${WORK_DIR}/production.trace
+        -DSERVER_READY_FILE=${WORK_DIR}/production.ready
         -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
     COMMAND "${CMAKE_COMMAND}" -E env "CORE_APP_TEST_PSK=${good_psk}"
         "CORE_APP_TEST_REMOTE_COMBAT_TRACE=${WORK_DIR}/production.trace"

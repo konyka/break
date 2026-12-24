@@ -1,5 +1,6 @@
 #include "test_framework.h"
 
+#include <float.h>
 #include <math.h>
 #include <movie/movie_camera_math.h>
 
@@ -103,6 +104,35 @@ TEST(matrix_quat_roundtrip_preserves_orientation_columns) {
     ASSERT_FLOAT_EQ(q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z, 1.0f, 2e-5f);
 }
 
+TEST(quat_normalize_safe_handles_large_finite_components) {
+    MovieQuat q = movie_camera_quat_normalize_safe((MovieQuat){FLT_MAX, 0.0f, 0.0f, 0.0f});
+    ASSERT_TRUE(isfinite(q.w) && isfinite(q.x) && isfinite(q.y) && isfinite(q.z));
+    ASSERT_FLOAT_EQ(q.w, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(q.x, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(q.y, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(q.z, 0.0f, 0.0f);
+    q = movie_camera_quat_normalize_safe(
+        (MovieQuat){FLT_MAX, -FLT_MAX, FLT_MAX, 0.0f});
+    ASSERT_TRUE(isfinite(q.w) && isfinite(q.x) && isfinite(q.y) && isfinite(q.z));
+    const f32 expected = 0.5773502691896258f;
+    ASSERT_FLOAT_EQ(q.w, expected, 2e-6f);
+    ASSERT_FLOAT_EQ(q.x, -expected, 2e-6f);
+    ASSERT_FLOAT_EQ(q.y, expected, 2e-6f);
+    ASSERT_FLOAT_EQ(q.z, 0.0f, 0.0f);
+    const double norm2 = (double)q.w * q.w + (double)q.x * q.x +
+                         (double)q.y * q.y + (double)q.z * q.z;
+    ASSERT_FLOAT_EQ(norm2, 1.0, 2e-6);
+}
+
+TEST(quat_normalize_safe_preserves_regular_and_tiny_paths) {
+    MovieQuat q = movie_camera_quat_normalize_safe((MovieQuat){2.0f, 0.0f, 0.0f, 0.0f});
+    ASSERT_FLOAT_EQ(q.w, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(q.x, 0.0f, 0.0f);
+    q = movie_camera_quat_normalize_safe((MovieQuat){1e-5f, 0.0f, 0.0f, 0.0f});
+    ASSERT_FLOAT_EQ(q.w, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(q.x, 0.0f, 0.0f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(orientation_and_viewdir_match_the_reference_matrix);
     RUN_TEST(axis_conventions_and_vertical_viewdir_follow_yaw_pitch_roll);
@@ -110,4 +140,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(direction_planar_length_uses_the_threshold_and_preserves_roll);
     RUN_TEST(quat_from_matrix_covers_the_reference_four_branches);
     RUN_TEST(matrix_quat_roundtrip_preserves_orientation_columns);
+    RUN_TEST(quat_normalize_safe_handles_large_finite_components);
+    RUN_TEST(quat_normalize_safe_preserves_regular_and_tiny_paths);
 TEST_MAIN_END()

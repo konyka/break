@@ -50,10 +50,16 @@
 #include "core_app_test_hooks.h"
 
 static CoreAppTestLuaHooks g_core_app_test_lua_hooks;
+static CoreAppTestGpuHooks g_core_app_test_gpu_hooks;
 
 void core_app_test_lua_hooks_set(const CoreAppTestLuaHooks *hooks) {
     if (hooks) g_core_app_test_lua_hooks = *hooks;
     else memset(&g_core_app_test_lua_hooks, 0, sizeof(g_core_app_test_lua_hooks));
+}
+
+void core_app_test_gpu_hooks_set(const CoreAppTestGpuHooks *hooks) {
+    if (hooks) g_core_app_test_gpu_hooks = *hooks;
+    else memset(&g_core_app_test_gpu_hooks, 0, sizeof(g_core_app_test_gpu_hooks));
 }
 #endif
 
@@ -394,6 +400,48 @@ struct CoreApp {
     CoreAppLevelUserLogEntry level_users_replay_pending;
     bool level_users_replay_pending_valid;
 };
+
+static bool app_gpu_upload_live(const CoreApp *app) {
+#if defined(CORE_APP_TESTING)
+    if (g_core_app_test_gpu_hooks.upload_mesh) return true;
+#endif
+    return app->gpu.live;
+}
+
+static RHIDevice *app_gpu_mesh_device(CoreApp *app) {
+#if defined(CORE_APP_TESTING)
+    if (g_core_app_test_gpu_hooks.upload_mesh) {
+        return (RHIDevice *)(void *)&g_core_app_test_gpu_hooks;
+    }
+#endif
+    return app->gpu.device;
+}
+
+static BreakRuntimeError app_upload_mesh(CoreApp *app, const u8 *vertices, u32 vertex_count,
+                                         const u32 *indices, u32 index_count, MeshGpu *out_gpu,
+                                         MeshDrawDesc *out_draw) {
+#if defined(CORE_APP_TESTING)
+    if (g_core_app_test_gpu_hooks.upload_mesh) {
+        return g_core_app_test_gpu_hooks.upload_mesh(g_core_app_test_gpu_hooks.user, vertices,
+                                                     vertex_count, indices, index_count, out_gpu,
+                                                     out_draw);
+    }
+#endif
+    return core_app_gpu_upload_mesh(&app->gpu, vertices, vertex_count, indices, index_count,
+                                    out_gpu, out_draw);
+}
+
+static void app_level_mesh_destroy(CoreLevel *level, MeshGpu *gpu) {
+#if defined(CORE_APP_TESTING)
+    if (level->mesh_device == (RHIDevice *)(void *)&g_core_app_test_gpu_hooks &&
+        g_core_app_test_gpu_hooks.destroy_mesh) {
+        g_core_app_test_gpu_hooks.destroy_mesh(g_core_app_test_gpu_hooks.user, gpu);
+        memset(gpu, 0, sizeof(*gpu));
+        return;
+    }
+#endif
+    mesh_gpu_destroy(level->mesh_device, gpu);
+}
 
 static void app_diagnostics_publish(CoreApp *app) {
     const CoreAppDiagnosticsHooks *hooks = app->config.diagnostics;
@@ -767,12 +815,12 @@ static void core_app_level_destroy(CoreLevel *level) {
         for (u32 i = 0u; i < level->world_object_count; ++i) {
             if (rhi_handle_valid(level->gpu_meshes[i].vertex) ||
                 rhi_handle_valid(level->gpu_meshes[i].index)) {
-                mesh_gpu_destroy(level->mesh_device, &level->gpu_meshes[i]);
+                app_level_mesh_destroy(level, &level->gpu_meshes[i]);
             }
         }
     }
     if (level->vegetation_prototype_gpu_live && level->mesh_device) {
-        mesh_gpu_destroy(level->mesh_device, &level->vegetation_prototype_gpu);
+        app_level_mesh_destroy(level, &level->vegetation_prototype_gpu);
     }
     level->vegetation_prototype_gpu_live = false;
     memset(level->gpu_meshes, 0, sizeof(level->gpu_meshes));
@@ -1275,6 +1323,10 @@ static BreakRuntimeError app_shake_properties(CoreLevel *candidate,
         candidate->environment_shake.shake = config->environment_shake_amount;
         static const char *const functions[] = {"get_radius", "get_shake"};
         for (u32 i = 0u; i < 2u; ++i) {
+            if ((i == 0u && config->environment_shake_radius_override) ||
+                (i == 1u && config->environment_shake_amount_override)) {
+                continue;
+            }
             BreakLuaValue result;
             memset(&result, 0, sizeof(result));
             BreakLuaError error = break_lua_runtime_call(candidate->lua, "shake", functions[i],
@@ -2591,7 +2643,9 @@ static BreakRuntimeError core_app_level_commit(CoreApp *app, CoreLevel *candidat
     /* Upload the candidate's visible meshes before it becomes live, so the
      * first frame of a new level already draws real geometry. Record mode has
      * no device and skips this entirely. */
-    if (app->gpu.live) {
+    if (app_gpu_upload_live(app)) {
+        candidate->gpu_meshes_live = true;
+        candidate->mesh_device = app_gpu_mesh_device(app);
         for (u32 i = 0u; i < candidate->world_object_count; ++i) {
             WorldObject *object = &candidate->world_objects[i];
             if (object->stream) continue;
@@ -2605,9 +2659,8 @@ static BreakRuntimeError core_app_level_commit(CoreApp *app, CoreLevel *candidat
             MeshDrawDesc draw;
             memset(&gpu_mesh, 0, sizeof(gpu_mesh));
             memset(&draw, 0, sizeof(draw));
-            result = core_app_gpu_upload_mesh(&app->gpu, mesh->vertices, mesh->vertex_count,
-                                              mesh->indices, mesh->index_count, &gpu_mesh,
-                                              &draw);
+            result = app_upload_mesh(app, mesh->vertices, mesh->vertex_count,
+                                     mesh->indices, mesh->index_count, &gpu_mesh, &draw);
             if (result != BREAK_RUNTIME_OK) {
                 *failed_stage = "gpu_upload";
                 return result;
@@ -2624,9 +2677,8 @@ static BreakRuntimeError core_app_level_commit(CoreApp *app, CoreLevel *candidat
             MeshDrawDesc proto_draw;
             memset(&proto_gpu, 0, sizeof(proto_gpu));
             memset(&proto_draw, 0, sizeof(proto_draw));
-            result = core_app_gpu_upload_mesh(&app->gpu, proto->vertices,
-                                              proto->vertex_count, proto->indices,
-                                              proto->index_count, &proto_gpu, &proto_draw);
+            result = app_upload_mesh(app, proto->vertices, proto->vertex_count, proto->indices,
+                                     proto->index_count, &proto_gpu, &proto_draw);
             if (result != BREAK_RUNTIME_OK) {
                 *failed_stage = "gpu_upload_prototype";
                 return result;
@@ -2637,8 +2689,6 @@ static BreakRuntimeError core_app_level_commit(CoreApp *app, CoreLevel *candidat
             candidate->vegetation_prototype.draws[0] = proto_draw;
             candidate->vegetation_prototype_gpu_live = true;
         }
-        candidate->gpu_meshes_live = true;
-        candidate->mesh_device = app->gpu.device;
     }
     CoreLevel *previous = app->level;
     app->retired_level = previous;
@@ -2705,8 +2755,10 @@ static BreakRuntimeError core_app_level_load(CoreApp *app, const char *asset_roo
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_START, generation, 0u);
     BreakRuntimeError result = core_app_level_stage(app, &source, failed_stage,
                                                     out_runtime_fatal, &candidate);
-    if (result == BREAK_RUNTIME_OK)
+    if (result == BREAK_RUNTIME_OK) {
         result = core_app_level_commit(app, candidate, failed_stage, out_committed);
+        if (result != BREAK_RUNTIME_OK && !*out_committed) core_app_level_destroy(candidate);
+    }
     app_event(app, BREAK_SYSTEM_EVENT_LEVEL_LOAD_END, generation,
               result == BREAK_RUNTIME_OK ? 1u : 0u);
     return result;

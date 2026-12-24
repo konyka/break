@@ -29,6 +29,7 @@
 
 #include <core/platform_thread.h>
 
+#include <float.h>
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
@@ -613,6 +614,54 @@ TEST(set_unknown_component_field_never_partial) {
 
     ASSERT_EQ(break_editor_lua_pending_records(f.console), 0u);
     ASSERT_FALSE(f.sink.overlong);
+    fixture_close(&f);
+}
+
+TEST(set_record_rejects_f32_rounding_overflow_atomically) {
+    Fixture f;
+    BreakEditorEntityId id;
+    const char *name = NULL;
+    f32 value = 0.0f;
+    const double boundary = (double)FLT_MAX + 0x1p103;
+    const double below = nextafter(boundary, 0.0);
+    char script[512];
+    ASSERT_TRUE(fixture_open(&f));
+
+    ASSERT_TRUE(break_editor_lua_eval(
+        f.console, "brk.ecs.spawn(); brk.ecs.set('Transform', 'pos.x', 1e300)"));
+    ASSERT_TRUE(break_editor_doc_entity_at(f.doc, 0u, &id, &name));
+    ASSERT_FALSE(break_editor_doc_has_component(
+        f.doc, id, BREAK_EDITOR_COMPONENT_TRANSFORM));
+    ASSERT_TRUE(break_editor_lua_eval(
+        f.console, "brk.ecs.spawn(); brk.ecs.set('Transform', 'pos.x', -1e300)"));
+    ASSERT_TRUE(break_editor_doc_entity_at(f.doc, 1u, &id, &name));
+    ASSERT_FALSE(break_editor_doc_has_component(
+        f.doc, id, BREAK_EDITOR_COMPONENT_TRANSFORM));
+
+    ASSERT_TRUE(break_editor_lua_eval(
+        f.console,
+        "brk.ecs.spawn()\n"
+        "brk.ecs.set('Transform', 'pos.x', 7)\n"
+        "brk.ecs.set('Transform', 'pos.x', 1e300)\n"
+        "brk.ecs.set('Transform', 'pos.x', -1e300)"));
+    ASSERT_TRUE(break_editor_doc_entity_at(f.doc, 2u, &id, &name));
+    ASSERT_TRUE(break_editor_doc_get_field_f32(
+        f.doc, id, BREAK_EDITOR_COMPONENT_TRANSFORM, 0u, &value));
+    ASSERT_FLOAT_EQ(value, 7.0f, 0.0f);
+
+    ASSERT_TRUE(snprintf(script, sizeof(script),
+                         "brk.ecs.spawn()\n"
+                         "brk.ecs.set('Transform', 'pos.x', %.17g)\n"
+                         "brk.ecs.set('Transform', 'pos.y', %.17g)",
+                         below, -below) > 0);
+    ASSERT_TRUE(break_editor_lua_eval(f.console, script));
+    ASSERT_TRUE(break_editor_doc_entity_at(f.doc, 3u, &id, &name));
+    ASSERT_TRUE(break_editor_doc_get_field_f32(
+        f.doc, id, BREAK_EDITOR_COMPONENT_TRANSFORM, 0u, &value));
+    ASSERT_FLOAT_EQ(value, FLT_MAX, 0.0f);
+    ASSERT_TRUE(break_editor_doc_get_field_f32(
+        f.doc, id, BREAK_EDITOR_COMPONENT_TRANSFORM, 1u, &value));
+    ASSERT_FLOAT_EQ(value, -FLT_MAX, 0.0f);
     fixture_close(&f);
 }
 
@@ -1355,6 +1404,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(set_record_writes_a_bool_field);
     RUN_TEST(set_record_existing_component_single_command);
     RUN_TEST(set_unknown_component_field_never_partial);
+    RUN_TEST(set_record_rejects_f32_rounding_overflow_atomically);
     RUN_TEST(failed_eval_discards_records);
     RUN_TEST(batch_full_is_script_visible_and_bounded);
     RUN_TEST(input_length_bound);

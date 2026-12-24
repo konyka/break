@@ -147,6 +147,9 @@ file(WRITE "${shake_scenario}" "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 
 set(shake_common
     --assets "${engine_source_dir}/assets/core_app" --scenario "${shake_scenario}"
     --render record --audio record --fixed-step)
+expect_exit(environment_shake_script_default 0 ${shake_common}
+    --trace "${CONTRACT_BUILD_ROOT}/shake-script-default.trace"
+    --environment-shake 0,0,0)
 expect_exit(environment_shake_before 0 ${shake_common}
     --trace "${CONTRACT_BUILD_ROOT}/shake-before.trace"
     --environment-shake-radius 15 --environment-shake 0,0,0)
@@ -156,12 +159,29 @@ expect_exit(environment_shake_after 0 ${shake_common}
 expect_exit(environment_shake_standalone 0 ${shake_common}
     --trace "${CONTRACT_BUILD_ROOT}/shake-standalone.trace"
     --environment-shake-radius 15)
-if(EXISTS "${CONTRACT_BUILD_ROOT}/shake-before.trace" AND
+expect_exit(environment_shake_amount 0 ${shake_common}
+    --trace "${CONTRACT_BUILD_ROOT}/shake-amount.trace"
+    --environment-shake 0,0,0 --environment-shake-amount 0.2)
+expect_exit(environment_shake_zero_radius 0 ${shake_common}
+    --trace "${CONTRACT_BUILD_ROOT}/shake-zero-radius.trace"
+    --environment-shake 0,0,0 --environment-shake-radius 0)
+expect_exit(environment_shake_zero_amount 0 ${shake_common}
+    --trace "${CONTRACT_BUILD_ROOT}/shake-zero-amount.trace"
+    --environment-shake 0,0,0 --environment-shake-amount 0)
+if(EXISTS "${CONTRACT_BUILD_ROOT}/shake-script-default.trace" AND
+   EXISTS "${CONTRACT_BUILD_ROOT}/shake-before.trace" AND
    EXISTS "${CONTRACT_BUILD_ROOT}/shake-after.trace" AND
-   EXISTS "${CONTRACT_BUILD_ROOT}/shake-standalone.trace")
+   EXISTS "${CONTRACT_BUILD_ROOT}/shake-standalone.trace" AND
+   EXISTS "${CONTRACT_BUILD_ROOT}/shake-amount.trace" AND
+   EXISTS "${CONTRACT_BUILD_ROOT}/shake-zero-radius.trace" AND
+   EXISTS "${CONTRACT_BUILD_ROOT}/shake-zero-amount.trace")
+    file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-script-default.trace" shake_default_views REGEX "event=view ")
     file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-before.trace" shake_before_views REGEX "event=view ")
     file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-after.trace" shake_after_views REGEX "event=view ")
     file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-standalone.trace" shake_standalone_views REGEX "event=view ")
+    file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-amount.trace" shake_amount_views REGEX "event=view ")
+    file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-zero-radius.trace" shake_zero_radius_views REGEX "event=view ")
+    file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-zero-amount.trace" shake_zero_amount_views REGEX "event=view ")
     list(LENGTH shake_before_views shake_before_count)
     if(NOT shake_before_count EQUAL 11)
         record_error("environment shake did not produce 11 view records: ${shake_before_count}")
@@ -171,6 +191,21 @@ if(EXISTS "${CONTRACT_BUILD_ROOT}/shake-before.trace" AND
     endif()
     if(NOT "${shake_before_views}" STREQUAL "${shake_standalone_views}")
         record_error("environment shake standalone radius does not use the origin")
+    endif()
+    if("${shake_before_views}" STREQUAL "${shake_default_views}")
+        record_error("environment shake CLI radius 15 was overwritten by the script default")
+    endif()
+    if("${shake_amount_views}" STREQUAL "${shake_default_views}")
+        record_error("environment shake CLI amount 0.2 was overwritten by the script default")
+    endif()
+    if("${shake_zero_radius_views}" STREQUAL "${shake_default_views}")
+        record_error("environment shake explicit zero radius was overwritten by the script default")
+    endif()
+    if("${shake_zero_amount_views}" STREQUAL "${shake_default_views}")
+        record_error("environment shake explicit zero amount was overwritten by the script default")
+    endif()
+    if(NOT "${shake_zero_radius_views}" STREQUAL "${shake_zero_amount_views}")
+        record_error("environment shake zero radius does not match the zero-amount trajectory")
     endif()
 else()
     record_error("environment shake traces were not created")
