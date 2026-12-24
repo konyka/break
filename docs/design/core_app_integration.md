@@ -3560,3 +3560,13 @@ Whole-slice review（2026-12-20）返回 **With fixes**，无 Critical。Importa
 - **证据**：普通 focused **10/10 PASS**，Clang ASan+UBSan/LSan 同样 **10/10 PASS**。`f2e6912b` 把三项新测试加入 Snowflake 选择；独立审查后按真实 CTest 集合把实际执行合同修正为 69 项，不能把配置数写成远端通过数。
 
 生产客户端采集上行、Opus、空间化、真实听测与声卡仍开放。完整 CTest、最终文档 HEAD 与远端结果不在本段预写；长期完整 CryENGINE parity 继续 active。
+
+
+## 补充（2026-12-24）：生产客户端语音上行
+
+- **共享与所有权**：`core_app_voice_default_config` 统一普通 core_app 和 remote 的语音处理参数。`CoreAppRemoteConfig` 借用 `voice_capture`、`voice_reference` 和 `voice_capture_threaded`，生产 runner 拥有这些对象。fake 使用独立 FAKE reference，device 复用真实输出作为参考并启动 worker；默认 off 不创建任何上行对象。
+- **协议与统计**：welcome 后才启动 capture，PCM 经现有处理链后编码 BRV2，以 `0x4006`/v1 发送。`voice_capture_frames` 取 produced，`voice_frames_sent` 仅计成功发送，另记 sequence gaps 与 send failures。编码失败、实际发送失败和正常 CLOSED 分开处理，失败不增加 sent，停止时仅 OK 才 drain。
+- **CLI**：`--voice=fake|device` 必须同时指定 `--voice-relay`，否则连接前明确拒绝。真实采集名称或 Null 后端失败，不静默退回 fake；显式 fake/null 输入仅用于确定性验证。
+- **TDD 与证据**：真实 peer 验证 threaded worker 和独立 BRV2 解码，真实三进程验证 sender→server relay→receiver 的完整生产路径。发送端 capture/sent、服务端 received/relayed、接收端 relays/mixed/playback/peak 均直接断言，发送端 relays=0。普通与 ASan+UBSan focused **13/13 PASS**，真实上传回路各 20 次连续通过。runner 不建 capture、跳过启动/注入/发送、失败计成功、提前销毁 capture/输出均分别 RED；恢复后通过。
+
+真实麦克风/扬声器、听测、跨机、Opus 与空间化仍开放。完整 CTest 和远端结果以 `Implementation_Status.md` 的实际记录为准，长期完整 CryENGINE parity 继续 active。

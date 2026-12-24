@@ -13,7 +13,7 @@
 #if CORE_APP_NET_TRANSPORT
 #include "core_app_net_transport.h"
 #include "core_app_remote.h"
-#include "core_app_voice.h"
+#include "core_app_remote_voice.h"
 
 #include <signal.h>
 #endif
@@ -369,11 +369,6 @@ static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
         config->voice_playback = playback;
     }
     if (app_config->voice_mode != CORE_APP_VOICE_OFF) {
-        AudioBackend capture_backend = app_config->voice_mode == CORE_APP_VOICE_FAKE
-                                           ? AUDIO_BACKEND_FAKE
-                                           : app_config->voice_null_capture
-                                                 ? AUDIO_BACKEND_NULL
-                                                 : AUDIO_BACKEND_DEFAULT;
         AudioSystem *voice_reference = playback;
         if (app_config->voice_mode == CORE_APP_VOICE_FAKE) {
             reference = audio_system_create_ex(AUDIO_BACKEND_FAKE);
@@ -383,21 +378,7 @@ static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
             result = BREAK_RUNTIME_UNAVAILABLE;
             goto done;
         }
-        CoreAppVoiceConfig voice_config =
-            core_app_voice_default_config(voice_reference, capture_backend);
-        voice_config.aligner_sinc = app_config->voice_aligner_sinc;
-        voice_config.aligner_crossfade_frames = app_config->voice_aligner_crossfade_frames;
-        voice_config.processor.bypass_stages = app_config->voice_bypass_stages;
-        if (app_config->voice_mode == CORE_APP_VOICE_DEVICE) {
-            voice_config.reopen_interval_ms = 100u;
-            voice_config.max_reopen_failures = 50u;
-            voice_config.capture_device_name = app_config->voice_capture_device_name;
-        }
-        result = core_app_voice_create(&voice_config, &capture);
-        if (result == BREAK_RUNTIME_OK && app_config->voice_mode == CORE_APP_VOICE_DEVICE &&
-            strcmp(core_app_voice_capture_backend(capture), "Null") == 0) {
-            result = BREAK_RUNTIME_UNAVAILABLE;
-        }
+        result = core_app_remote_capture_create(app_config, voice_reference, &capture);
         if (result != BREAK_RUNTIME_OK) {
             fprintf(stderr, "core_app: remote voice capture unavailable\n");
             goto done;

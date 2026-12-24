@@ -70,6 +70,7 @@
 | 生产 prediction slot 持久身份 scope 校验 | `81234a93` | `engine/apps/core_app/core_app_net_transport.c` | `break_net_entity_scope_keep(&interest->scope` | `test_core_app_net_transport` |
 | 生产客户端对端语音 PCM 播放 | `f536d925` | `engine/apps/core_app/main.c` | `config->voice_playback = playback` | `test_core_app_network_remote_voice_playback` |
 | 生产客户端接收服务端原生语音并播放 | `5ec11149` | `engine/apps/core_app/core_app_remote.c` | `client->voice_server_stream` | `test_core_app_network_remote_voice_server_null` |
+| 生产客户端采集处理并上行语音 | `c181bc60` | `engine/apps/core_app/main.c` | `config->voice_capture = capture` | `test_core_app_network_remote_voice_uplink` |
 
 ## 仍开放
 
@@ -84,7 +85,6 @@
 | 多副本目录服务与跨实例状态交接 | `docs/cross_engine/missing_capabilities.md:1511`、`:1514` |
 | 按连接选择性公开 `key_id` | `docs/Implementation_Status.md:15653`、`docs/cross_engine/missing_capabilities.md:1467` |
 | 对端语音真实听测与声卡验收 | `docs/cross_engine/missing_capabilities.md:208`、`:538` |
-| 生产客户端麦克风采集与语音上行 | `docs/design/online_session_network.md:984` |
 | 服务端读取合并的视角组件 19/20（交互与视线） | `docs/design/ecs_snapshot_replication_aoi.md:750` |
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
 | break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app） | `docs/cross_engine/missing_capabilities.md:82` |

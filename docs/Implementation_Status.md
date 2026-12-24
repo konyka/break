@@ -17811,3 +17811,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **首轮推送与远端收据**：`55fa31d7..b111457e` 普通 fast-forward 推送后 `ls-remote` 与本地一致。主 CI run `51363605698` 为 **completed/failure**，共 **22 success + 3 skipped + 3 cancelled，0 个产品失败作业**；Windows Clang ASan 与 MinGW GCC 均 success。取消项为 iOS Metal build-only、macOS Cocoa + MoltenVK、macOS Snowflake，均 `steps=0`、`runnerName=null`，注解为 `The job was not acquired by Runner of type hosted even after multiple attempts` 并附 macOS arm64 容量提示，不能记为完整矩阵通过或产品失败。
 - **Windows/Proton/QUIC/Snowflake**：`windows-d3d12` run `51363606242`、`proton-d3d12` run `51367161438`（含 `proton-compat`）及 `QUIC Weak Network` run `51363605692` 均 **completed/success**；QUIC 的四个独立场景实际执行成功。macOS Snowflake job `158689999289` 零步骤取消，远端 Snowflake 网络验收 **NOT RUN**，本机真实 loopback 不提升为远端验收。WARP 不是独立显卡证据。
 - **边界**：客户端采集上行、Opus、空间化、真实听测、跨机和实体声卡均未交付或 NOT RUN。FAKE/null 不是听测或真实设备证据。`agent-949` 已完成初审和 scoped 复审；状态文档中先前“reviewer 未运行”的过时句子已按该 Minor 意见更正。七项仓库/CI 合同已实测 **7/7 PASS（219.88 秒）**，Git 台账 **62 rows，0 findings**；首轮推送与远端结果已记录；本状态提交须重新完整复验后再推送；`#326` 未复现、未归因，长期完整 CryENGINE parity 继续 active。
+
+
+## 生产客户端语音采集与上行（2026-12-24）
+
+- **交付**：`fb183758`/`c43cbb32` 设计与计划；`b9f4d678` 复用 `CoreAppVoice` 完成 welcome 后启动、fake/reference、手动/worker 上行、BRV2 发送和停止处理；`c181bc60` 接入生产 CLI 与 capture/reference 所有权。`core_app_voice_default_config` 共享生产参数，默认 off 不改变旧客户端。Snowflake 源码、wire、ADPCM 和 relay 规则未改。
+- **TDD 第一阶段**：真实 peer 在旧实现上约三秒收不到 `0x4006`，客户端 capture/sent=0，取得有效 RED。实现后 peer 独立解码至少 20 帧，fake threaded worker 正常 join。测试按 message id 精确让第三帧发送失败，避免 World ACK 与语音交错造成 socket 调用序号误判。
+- **失败语义修正**：故障注入发现 run 已 FAILED 后仍继续 drain，第四帧可能成功。改为只有 OK 才 drain，FAILED/CLOSED 都停止且不重试失败帧。生产三进程还发现正常服务端 CLOSED 被计为 send failure，现按 `send_terminal` 恢复 CLOSED 语义，真实编码/I/O 失败仍计失败。
+- **生产 RED/GREEN**：旧 runner 下两客户端完成认证，server received/relayed 全零；fake 未带 relay 未明确拒绝。实现后发送端至少 20 帧、发送端 relays=0，服务端 received/relayed>=20，另一端 relays/mixed/playback/peak 非零且 playback 样本为 480×帧数。`--voice=fake|device` 未带 relay 在连接前明确拒绝。
+- **普通与压力验证**：focused **13/13 PASS（16.85 秒）**，真实 peer 与三进程回路各连续 **20/20 PASS（15.93 秒）**。不启动 capture、跳过 fake 注入、跳过实际发送、把失败计成功、runner 不创建 capture 均分别 RED 并恢复。跳过实际发送时 peer 失败而本地虚报 sent=288，证明不是只查计数。
+- **Sanitizer 与生命周期**：Clang 23.1.6 ASan+UBSan focused **13/13 PASS（51.44 秒）**，启用 leak detection 和 UBSan halt，无 sanitizer/leak 诊断。提前销毁 capture 与输出 AudioSystem 均精确报 heap-use-after-free。提前销毁 fake reference 的变异没有报错，因为 run 已先停止参考采集，未把它误记为缺陷；正确 client→capture→reference→playback 顺序已恢复。
+- **CI 与边界**：Snowflake 选择由 69 增至 71，`test_ci_execution_semantics` 与命名合同通过；配置数不冒充远端执行。真实麦克风、扬声器、真实听测、跨机、Opus 和空间化仍 NOT RUN。台账目标为 **63 delivered + 15 open + 32 kept**；完整 CTest、七项合同、最终 HEAD 与远端结果在实际取得前仍为 PENDING。`#326` 未复现、未归因，长期完整 CryENGINE parity 继续 active。

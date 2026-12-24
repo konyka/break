@@ -53,4 +53,48 @@ string(FIND "${failure_report}" "client failures=0" failure_success)
 if(failure_success LESS 0)
     message(FATAL_ERROR "voice_upload_send_failure: wrong failure accounting\n${failure_report}")
 endif()
+set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+execute_process(
+    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/voice_upload_loss.port"
+            "${TLS_CERT}" "${TLS_KEY}" voice_upload
+    COMMAND "${REMOTE_CLIENT}" "${WORK_DIR}/voice_upload_loss.port"
+            "${WORK_DIR}/voice-upload-loss.report" voice_upload_device_lost --ca "${TLS_CERT}"
+    RESULTS_VARIABLE loss_results OUTPUT_VARIABLE loss_out ERROR_VARIABLE loss_err TIMEOUT 120)
+unset(ENV{CORE_APP_TEST_PSK})
+list(GET loss_results 0 loss_peer_rc)
+list(GET loss_results 1 loss_client_rc)
+set(loss_report "")
+if(EXISTS "${WORK_DIR}/voice-upload-loss.report")
+    file(READ "${WORK_DIR}/voice-upload-loss.report" loss_report)
+endif()
+if(loss_peer_rc EQUAL 0 OR NOT loss_client_rc EQUAL 0)
+    message(FATAL_ERROR
+        "voice_upload_device_lost: peer=${loss_peer_rc} client=${loss_client_rc}\n${loss_out}\n${loss_err}\n${loss_report}")
+endif()
+string(FIND "${loss_report}" "client failures=0" loss_success)
+if(loss_success LESS 0)
+    message(FATAL_ERROR "voice_upload_device_lost: worker error was masked\n${loss_report}")
+endif()
+set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+execute_process(
+    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/voice_drain.port"
+            "${TLS_CERT}" "${TLS_KEY}" voice_drain
+    COMMAND "${REMOTE_CLIENT}" "${WORK_DIR}/voice_drain.port"
+            "${WORK_DIR}/voice-drain.report" voice_drain --ca "${TLS_CERT}"
+    RESULTS_VARIABLE drain_results OUTPUT_VARIABLE drain_out ERROR_VARIABLE drain_err TIMEOUT 120)
+unset(ENV{CORE_APP_TEST_PSK})
+list(GET drain_results 0 drain_peer_rc)
+list(GET drain_results 1 drain_client_rc)
+set(drain_report "")
+if(EXISTS "${WORK_DIR}/voice-drain.report")
+    file(READ "${WORK_DIR}/voice-drain.report" drain_report)
+endif()
+if(NOT drain_peer_rc EQUAL 0 OR NOT drain_client_rc EQUAL 0)
+    message(FATAL_ERROR
+        "voice_drain: peer=${drain_peer_rc} client=${drain_client_rc}\n${drain_out}\n${drain_err}\n${drain_report}")
+endif()
+string(FIND "${drain_report}" "client failures=0" drain_success)
+if(drain_success LESS 0)
+    message(FATAL_ERROR "voice_drain: live transport was not drained\n${drain_report}")
+endif()
 message(STATUS "production remote client uploaded real CoreAppVoice BRV2 frames with a worker")

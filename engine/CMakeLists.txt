@@ -2008,6 +2008,12 @@ target_include_directories(core_app_input PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
 target_link_libraries(core_app_input PUBLIC engine break_kernel)
 
+add_library(core_app_remote_voice STATIC apps/core_app/core_app_remote_voice.c)
+set_property(TARGET core_app_remote_voice PROPERTY C_STANDARD 11)
+target_include_directories(core_app_remote_voice PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
+target_link_libraries(core_app_remote_voice PUBLIC engine)
+
 add_library(core_app_runtime STATIC
     apps/core_app/core_app.c
     apps/core_app/core_app_audio.c
@@ -2068,7 +2074,8 @@ target_link_libraries(core_app_runtime PUBLIC
 target_link_libraries(core_app_runtime PUBLIC core_app_movie)
 add_executable(core_app apps/core_app/main.c apps/core_app/core_app_gpu.c
     apps/core_app/core_app_mesh.c)
-target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context m)
+target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context
+    core_app_remote_voice m)
 if(TARGET break_crash)
     target_link_libraries(core_app PRIVATE core_app_diagnostics)
     target_compile_definitions(core_app PRIVATE CORE_APP_CRASH_CONTEXT=1)
@@ -6752,7 +6759,7 @@ endif()
         target_link_libraries(core_app_remote_test PUBLIC
             break_net break_ecs_replication break_projectile_session core_app_network engine
             core_app_input core_app_remote_combat core_app_remote_aspect break_online
-            core_app_character_prediction)
+            core_app_character_prediction core_app_remote_voice)
         target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)

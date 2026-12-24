@@ -152,6 +152,14 @@ void core_app_remote_set_message_send_for_test(CoreAppRemoteMessageSendForTest c
     remote_message_send_for_test = callback;
     remote_message_send_for_test_user = user;
 }
+void core_app_remote_set_voice_capture_for_test(CoreAppRemoteClient *client,
+                                                struct CoreAppVoice *capture,
+                                                AudioSystem *reference, bool threaded) {
+    if (!client) return;
+    client->config.voice_capture = capture;
+    client->config.voice_reference = reference;
+    client->config.voice_capture_threaded = threaded;
+}
 void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callback,
                                              void *user) {
     remote_poller_mod_for_test = callback;
@@ -501,6 +509,11 @@ static BreakRuntimeError remote_outbound_pop(CoreAppRemoteClient *client) {
 
 static BreakRuntimeError remote_outbound_tick(CoreAppRemoteClient *client) {
     if (!client->config.voice_capture) return BREAK_RUNTIME_OK;
+    if (client->config.voice_capture_threaded) {
+        const BreakRuntimeError worker =
+            core_app_voice_worker_error(client->config.voice_capture);
+        if (worker != BREAK_RUNTIME_OK) return worker;
+    }
     if (client->config.voice_reference) {
         f32 capture[CORE_APP_VOICE_FRAME_FRAMES];
         f32 rendered[CORE_APP_VOICE_FRAME_FRAMES * 2u];
@@ -511,9 +524,21 @@ static BreakRuntimeError remote_outbound_tick(CoreAppRemoteClient *client) {
         client->voice_tone_frame += CORE_APP_VOICE_FRAME_FRAMES;
         BreakRuntimeError result = core_app_voice_inject(
             client->config.voice_capture, capture, CORE_APP_VOICE_FRAME_FRAMES);
-        if (result != BREAK_RUNTIME_OK) return result;
+        if (result != BREAK_RUNTIME_OK) {
+            if (client->config.voice_capture_threaded) {
+                const BreakRuntimeError worker =
+                    core_app_voice_worker_error(client->config.voice_capture);
+                if (worker != BREAK_RUNTIME_OK) return worker;
+            }
+            return result;
+        }
         if (audio_system_render(client->config.voice_reference, rendered,
                                 CORE_APP_VOICE_FRAME_FRAMES) != AUDIO_OK) {
+            if (client->config.voice_capture_threaded) {
+                const BreakRuntimeError worker =
+                    core_app_voice_worker_error(client->config.voice_capture);
+                if (worker != BREAK_RUNTIME_OK) return worker;
+            }
             return BREAK_RUNTIME_FAILED;
         }
     }
@@ -3021,6 +3046,60 @@ done:
     free(client);
     return ok;
 }
+
+static BreakRuntimeError remote_voice_test_fill(CoreAppVoice *capture, AudioSystem *reference) {
+    f32 samples[CORE_APP_VOICE_FRAME_FRAMES] = {0};
+    f32 rendered[CORE_APP_VOICE_FRAME_FRAMES * 2u];
+    BreakRuntimeError result = core_app_voice_inject(capture, samples,
+                                                     CORE_APP_VOICE_FRAME_FRAMES);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (audio_system_render(reference, rendered, CORE_APP_VOICE_FRAME_FRAMES) != AUDIO_OK) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    return core_app_voice_pump(capture, 1u);
+}
+
+static bool remote_voice_close_for_test(u16 message_id, const void *payload, usize size,
+                                        void *user) {
+    CoreAppRemoteClient *client = (CoreAppRemoteClient *)user;
+    (void)message_id;
+    (void)payload;
+    (void)size;
+    (void)remote_voice_test_fill(client->config.voice_capture, client->config.voice_reference);
+    return false;
+}
+
+bool core_app_remote_voice_close_boundary_self_test(void) {
+    bool ok = false;
+    AudioSystem *reference = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    CoreAppVoice *capture = NULL;
+    CoreAppRemoteClient *client = (CoreAppRemoteClient *)calloc(1u, sizeof(*client));
+    if (!reference || !client) goto done;
+    const CoreAppVoiceConfig config = core_app_voice_default_config(reference,
+                                                                     AUDIO_BACKEND_FAKE);
+    if (core_app_voice_create(&config, &capture) != BREAK_RUNTIME_OK) goto done;
+    client->config.voice_capture = capture;
+    client->config.voice_reference = reference;
+    client->send_terminal = true;
+    if (core_app_voice_start(capture) != BREAK_RUNTIME_OK) goto done;
+    for (u32 i = 0u; i < CORE_APP_VOICE_QUEUE_CAPACITY; ++i) {
+        if (remote_voice_test_fill(capture, reference) != BREAK_RUNTIME_OK) goto done;
+    }
+    core_app_remote_set_message_send_for_test(remote_voice_close_for_test, client);
+    const BreakRuntimeError result = remote_outbound_pop(client);
+    core_app_remote_set_message_send_for_test(NULL, NULL);
+    ok = result == BREAK_RUNTIME_CLOSED && client->stats.voice_capture_frames == 17u &&
+         client->stats.voice_frames_sent == 0u && client->stats.voice_send_failures == 0u &&
+         client->stats.voice_capture_frames - client->stats.voice_frames_sent ==
+             CORE_APP_VOICE_QUEUE_CAPACITY + 1u;
+
+done:
+    core_app_remote_set_message_send_for_test(NULL, NULL);
+    core_app_voice_destroy(capture);
+    audio_system_destroy(reference);
+    free(client);
+    return ok;
+}
 #endif
 
 static BreakRuntimeError remote_server_voice_pop(CoreAppRemoteClient *client, u64 now_ms,
@@ -3454,7 +3533,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
         const BreakRuntimeError outbound_result =
             remote_outbound_stop(client, result == BREAK_RUNTIME_OK);
         if (outbound_result != BREAK_RUNTIME_OK &&
-            (result == BREAK_RUNTIME_OK || result == BREAK_RUNTIME_CLOSED)) {
+            (result == BREAK_RUNTIME_OK || result == BREAK_RUNTIME_CLOSED ||
+             result == BREAK_RUNTIME_FAILED || result == BREAK_RUNTIME_REJECTED)) {
             result = outbound_result;
             client->failed = true;
         }

@@ -225,6 +225,9 @@ typedef bool (*CoreAppRemoteMessageSendForTest)(u16 message_id, const void *payl
                                                  usize payload_size, void *user);
 void core_app_remote_set_message_send_for_test(CoreAppRemoteMessageSendForTest callback,
                                                void *user);
+void core_app_remote_set_voice_capture_for_test(CoreAppRemoteClient *client,
+                                                struct CoreAppVoice *capture,
+                                                AudioSystem *reference, bool threaded);
 typedef SnowStatus (*CoreAppRemoteSocketSendForTest)(SnowSocket *socket, const void *data,
                                                       usize size, int flags, usize *sent,
                                                       void *user);
@@ -239,6 +242,7 @@ void core_app_remote_aspect_open_local_result_for_test(BreakRuntimeError result)
 bool core_app_remote_prediction_context_self_test(void);
 bool core_app_remote_prediction_view_self_test(void);
 bool core_app_remote_voice_playback_self_test(void);
+bool core_app_remote_voice_close_boundary_self_test(void);
 #endif
 
 #ifdef __cplusplus

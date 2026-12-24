@@ -16,7 +16,7 @@ Spec: `docs/superpowers/specs/2026-12-24-remote-client-voice-uplink-design.md`.
 - Reuse `CoreAppVoice`; do not implement a second voice pump or a test-only packet generator.
 - `voice_capture == NULL` means no upload and no worker. `voice_reference == NULL` means no fake injection. `voice_capture_threaded` selects the existing worker, including fake-backend worker tests.
 - Start capture only after welcome. Stop/join before draining, socket/client teardown, capture destruction, fake-reference destruction and output-system destruction, in that order.
-- `voice_capture_frames` is `CoreAppVoiceStats.produced`, including queued frames; `voice_frames_sent` counts only successful sends. A live transport and complete drain require equality; a peer already closed permits at most `CORE_APP_VOICE_QUEUE_CAPACITY` unsent real-time frames. Gaps and send failures must remain zero in both paths.
+- `voice_capture_frames` is `CoreAppVoiceStats.produced`, including queued frames; `voice_frames_sent` counts only successful sends. A live transport and complete drain require equality; a peer already closed permits at most `CORE_APP_VOICE_QUEUE_CAPACITY + 1` unsent real-time frames: the queue plus the currently popped but unsent frame. Gaps and send failures must remain zero in both paths.
 - Do not report failed sends as successful. If the peer already closed, stop capture and leave unsent real-time frames unsent without turning normal close into a new error.
 - `--voice=off` preserves old behavior. Remote `--voice=fake|device` requires `--voice-relay`; unknown/Null real devices fail explicitly and are not replaced by fake evidence.
 - Fake tone, fake backend and null output are not real microphone, speaker, sound-card or listening evidence.
@@ -105,7 +105,7 @@ Add a driver `voice_upload` mode that:
 - obtains `CoreAppVoiceConfig` from the new shared default with FAKE capture;
 - creates `CoreAppVoice` and assigns `config.voice_capture`, `config.voice_reference`, and `config.voice_capture_threaded=true`;
 - runs the real `CoreAppRemoteClient` against that peer;
-- requires `protocol_errors=0`, `voice_capture_frames >= 20`, `voice_frames_sent >= 20`, `0 <= voice_capture_frames - voice_frames_sent <= CORE_APP_VOICE_QUEUE_CAPACITY`, `voice_sequence_gaps=0`, `voice_send_failures=0` and `voice_relays=0`; the bounded unsent tail is allowed only because the peer closes after its 20-frame contract;
+- requires `protocol_errors=0`, `voice_capture_frames >= 20`, `voice_frames_sent >= 20`, `0 <= voice_capture_frames - voice_frames_sent <= CORE_APP_VOICE_QUEUE_CAPACITY + 1`, `voice_sequence_gaps=0`, `voice_send_failures=0` and `voice_relays=0`; the bounded unsent tail is allowed only because the peer closes after its 20-frame contract;
 - destroys client, capture and reference in that order on every path.
 
 Add `apps/core_app/core_app_voice.c` to `core_app_remote_test` sources so the driver uses the real pump/worker, not a stub. Append `runtime_core engine` to the final `test_core_app_remote_driver` link libraries, matching the existing runtime-bus/profiler archive-link requirements; do not rely on a duplicate `engine` in the static library's transitive interface. Register `test_core_app_network_remote_voice_upload` with labels `network;snowflake;core_app;voice` and timeout 180. Add it to the Snowflake selection and set registration/execution counts to 70.
@@ -208,7 +208,7 @@ Create `test_core_app_remote_voice_uplink.cmake` using one `execute_process` wit
 Use `SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario` and `ASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app`. Require all three exit codes zero and port-file cleanup. Assert:
 
 ```text
-sender: errors=0, capture>=20, sent>=20, capture-sent<=16, gaps=0, send_failures=0, relays=0
+sender: errors=0, capture>=20, sent>=20, capture-sent<=17, gaps=0, send_failures=0, relays=0
 server: received>=20, relayed>=20, invalid=0
 receiver: errors=0, relays>=20, mixed/playback/peak nonzero,
           samples=480*playback_frames, write_failures=0

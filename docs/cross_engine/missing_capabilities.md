@@ -206,7 +206,7 @@
   - 没有任何听测结论，没有真实麦克风/扬声器验证（`audio_extended.md:16`、`:386`）；arm64 只有 QEMU 证据（`:453`）。
   - 语音编码只有 IMA ADPCM（BRV2），没有 Opus；多声道 AEC 与立体声参考未做（`audio_extended.md:211`、`:223`）。
   - 对端混音器自 2026-12-23 起接入生产客户端 `--connect`（`0x4007` 转发按来源进 `BreakVoiceMixer`，此前缺口见 `core_app_integration.md:1776`）；`f536d925` 已把普通与 concealment 混音帧经 AudioSystem PCM stream 播放，仍有 FAKE render 与 null 后端证据。真实听测与声卡验收未做。
-  - 2026-12-23 `b480f844`/`5ec11149` 又接入服务端原生 `0x4006`，独立 receiver 与 PCM stream 由 AudioSystem 和 relay stream 共同混音，不伪造来源 session；`254fabba` 保持未启用 `--voice-relay` 时的原生接收关闭。真实生产服务端/客户端 null 回路及三路 FAKE render 已验证；生产客户端麦克风采集与语音上行、Opus、空间化、真实听测和声卡仍开放。
+  - 2026-12-23 `b480f844`/`5ec11149` 又接入服务端原生 `0x4006`，独立 receiver 与 PCM stream 由 AudioSystem 和 relay stream 共同混音，不伪造来源 session；`254fabba` 保持未启用 `--voice-relay` 时的原生接收关闭。真实生产服务端/客户端 null 回路及三路 FAKE render 已验证。2026-12-24 `b9f4d678`/`c181bc60` 又把 `CoreAppVoice` 接入生产客户端上行，真实三进程 sender→server relay→receiver 已验证至少 20 帧与接收播放；Opus、空间化、真实听测和声卡仍开放。
   - 音频资产管线：未核实。
 
 ### 11. 资产 / 热重载

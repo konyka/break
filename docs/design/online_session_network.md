@@ -982,3 +982,14 @@ Controller 随后在 clean committed HEAD `4757c8a4` 完整构建并运行未过
 有效 RED 为 relay=42、protocol_errors=0 而 native accepted/frames/peak 全零；receiver 实现后 stats-only 通过。FAKE 播放 RED 为 native accepted=20、frames=20、concealed=1，但 playback 只有 relay 的 20 帧；真实生产服务端/客户端 RED 为 accepted=74、frames=68、concealed=70、playback=0。独立 stream 后普通 focused 与 ASan+UBSan focused 均 **10/10 PASS**。FAKE 证明原生加两路 relay 的真实混音峰值，生产 null 要求 `playback_frames = native_frames + native_concealed` 且样本为 480×帧数。移除 dispatch/pop/stream、共享 stream、跳过 concealment 均 RED 并恢复；提前销毁 AudioSystem 精确报 heap-use-after-free。
 
 生产客户端麦克风采集与语音上行仍未交付；Opus、entity 空间化、真实听测、跨机与声卡验收仍 NOT RUN。Snowflake 选择数为 69 只是配置，远端执行取决于 runner/token；本机 FAKE/null 不提升为真实设备或完整 Cry VoIP parity。完整门禁与最终远端结果以 `Implementation_Status.md` 的实际记录为准。
+
+
+## 补充（2026-12-24）：生产客户端语音采集与上行
+
+`b9f4d678` 让 `CoreAppRemoteClient` 在 welcome 后启动借用的 `CoreAppVoice`，经既有 `0x4006` 编码发送 BRV2；`c181bc60` 让生产 `run_remote_client` 按 `--voice=fake|device` 创建并拥有 capture/reference。`core_app_voice_default_config` 与普通 core_app 共享，fake reference 与输出 AudioSystem 分离，真实设备使用 worker。默认 `--voice=off` 没有 capture/worker，既有原生接收与 relay 播放不变。
+
+上行循环复用现有 fake 440 Hz 注入、reference render、手动/worker 两种泵和队列。新增 `voice_capture_frames/frames_sent/sequence_gaps/send_failures`，其中 capture 取 `CoreAppVoiceStats.produced`，包含尚未 pop 的队列项。停止时只有 run 结果为 OK 才 drain；FAILED/CLOSED 不重试失败帧。正常 socket CLOSED 不冒充 send failure，真正编码/发送失败显式传播。销毁顺序为 stop/join → client → capture → fake reference → 输出 AudioSystem。
+
+TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 server received/relayed=0 和 fake 未带 relay 未明确拒绝。真实 peer 独立解码 20 帧并覆盖 fake threaded worker；真实三进程 sender→server→receiver 验证至少 20 帧、发送端无 echo、接收端非零 PCM 和完整 playback 计数。普通与 ASan+UBSan focused 均 **13/13 PASS**，两个上传回路各连续 20 次通过。去掉启动、fake 注入或实际发送、失败计成功、runner 不创建 capture 均判红；提前销毁 capture/AudioSystem 在 ASan 下精确报 use-after-free。
+
+`test_core_app_network_remote_voice_upload` 和 `test_core_app_network_remote_voice_uplink` 已加入 Snowflake 选择，当前选择数为 71，只是配置，不是远端执行证据。真实麦克风、扬声器、听测、跨机、Opus 和空间化仍 NOT RUN。完整 CTest、最终合同与远端结果以 `Implementation_Status.md` 的实际记录为准。

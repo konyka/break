@@ -475,3 +475,12 @@ remote client 除 `0x4007` 的 `BreakVoiceMixer` 外，现还用独立 `BreakVoi
 真实 peer 夹具提供原生 1 kHz、振幅 6000 的波形，两个振幅 3000 的 relay source，以及一个缺帧和两个畸形帧。FAKE render 必须出现三路叠加，而不是只检查统计。实际生产 `--voice=fake` 服务端到 `--connect --voice-relay --audio=null` 客户端回路另验证原生 accepted/frames/concealed 与 playback 帧、样本一致。普通与 ASan+UBSan focused 均为 **10/10 PASS**；无原生输入或无播放配置的旧行为保持。
 
 这些仍是合成波形和 null/FAKE 数据路径证据，不是麦克风、扬声器、真实听测、空间化或 Opus 验收。生产客户端语音上行未在本切片交付。
+
+
+## 补充（2026-12-24）：CoreAppVoice 接入远端语音上行
+
+`CoreAppVoice` 现由 remote client 复用：fake/reference 每次提供 480 个 440 Hz 样本和 480 帧播放参考，手动或 threaded worker 产生 PCM，经既有 IMA ADPCM 编码为 `0x4006`。生产 runner 按 fake/device 管理 capture、reference 和输出系统的所有权，welcome 后才启动，停止时先 join worker。正常 OK 才排空发送；FAILED/CLOSED 只保留未发实时帧。
+
+真实 peer 用独立 `BreakVoiceReceiver` 解码至少 20 帧，三进程生产回路再由服务端 relay 给另一个客户端并播放。普通与 ASan+UBSan focused 均 **13/13 PASS**，上传回路各连续 20 次通过。测试覆盖实际发送失败计数、正常 CLOSED、无来源 echo、队列未发余量和 capture/输出销毁顺序。
+
+这些是 fake backend、合成波形与 null 输出证据，不是麦克风、扬声器、真实听测或 Opus 验收。多声道 AEC、空间化与真实设备验证仍开放。
