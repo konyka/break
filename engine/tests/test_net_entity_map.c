@@ -303,6 +303,175 @@ TEST(scope_keep_culls_unbound_entities_and_wrong_world_and_bad_args) {
     break_schema_registry_destroy(schemas);
 }
 
+TEST(clone_candidate_rolls_back_and_commits_independently) {
+    World *w = world_create();
+    BreakNetEntityMap *live = make_map(4u);
+    BreakNetEntityMap *candidate;
+    BreakNetEntityMapStats after;
+    BreakNetEntityId id = 0u, observed = 0u;
+    Entity a, b;
+    ASSERT_NOT_NULL(w);
+    ASSERT_NOT_NULL(live);
+    a = world_create_entity(w);
+    b = world_create_entity(w);
+    ASSERT_EQ(break_net_entity_map_bind_new(live, 7u, a, &id), BREAK_NET_ENTITY_OK);
+    candidate = break_net_entity_map_clone(live);
+    ASSERT_NOT_NULL(candidate);
+    ASSERT_EQ(break_net_entity_map_rebind(candidate, id, 7u, b), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_id(live, 7u, a, &observed), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(observed, id);
+    break_net_entity_map_destroy(candidate);
+    ASSERT_EQ(break_net_entity_map_id(live, 7u, a, &observed), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(observed, id);
+
+    candidate = break_net_entity_map_clone(live);
+    ASSERT_NOT_NULL(candidate);
+    ASSERT_EQ(break_net_entity_map_rebind(candidate, id, 7u, b), BREAK_NET_ENTITY_OK);
+    ASSERT_TRUE(break_net_entity_map_commit(live, &candidate));
+    ASSERT_TRUE(candidate == NULL);
+    ASSERT_EQ(break_net_entity_map_id(live, 7u, b, &observed), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(observed, id);
+    ASSERT_EQ(break_net_entity_map_id(live, 7u, a, &observed), BREAK_NET_ENTITY_NOT_FOUND);
+    ASSERT_EQ(break_net_entity_map_stats(live, &after), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(after.next_id, 2u);
+    break_net_entity_map_destroy(live);
+    world_destroy(w);
+}
+
+TEST(reset_preserves_allocator_and_rejects_invalid_commit) {
+    World *w = world_create();
+    BreakNetEntityMap *map = make_map(4u);
+    BreakNetEntityMap *candidate;
+    BreakNetEntityId id = 0u;
+    Entity entity;
+    ASSERT_NOT_NULL(w);
+    ASSERT_NOT_NULL(map);
+    entity = world_create_entity(w);
+    ASSERT_EQ(break_net_entity_map_adopt(map, 900u, 1u, entity), BREAK_NET_ENTITY_OK);
+    ASSERT_TRUE(break_net_entity_map_reset_bindings(map));
+    ASSERT_EQ(break_net_entity_map_bind_new(map, 1u, entity, &id), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(id, 901u);
+    candidate = break_net_entity_map_clone(map);
+    ASSERT_NOT_NULL(candidate);
+    ASSERT_FALSE(break_net_entity_map_commit(map, &map));
+    ASSERT_FALSE(break_net_entity_map_commit(NULL, &candidate));
+    ASSERT_NOT_NULL(candidate);
+    ASSERT_FALSE(break_net_entity_map_reset_bindings(NULL));
+    ASSERT_TRUE(break_net_entity_map_clone(NULL) == NULL);
+    break_net_entity_map_destroy(candidate);
+    break_net_entity_map_destroy(map);
+    world_destroy(w);
+}
+
+TEST(binding_hash_is_canonical_content_sensitive_and_world_key_independent) {
+    World *w = world_create();
+    BreakNetEntityMap *a = make_map(4u);
+    BreakNetEntityMap *b = make_map(4u);
+    BreakNetEntityMap *changed = make_map(4u);
+    Entity e1, e2, changed_entity;
+    u64 baseline;
+    ASSERT_NOT_NULL(w);
+    ASSERT_NOT_NULL(a);
+    ASSERT_NOT_NULL(b);
+    ASSERT_NOT_NULL(changed);
+    e1 = world_create_entity(w);
+    e2 = world_create_entity(w);
+    ASSERT_EQ(break_net_entity_map_adopt(a, 900u, 1u, e1), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(a, 100u, 1u, e2), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(b, 100u, 9u, e2), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(b, 900u, 9u, e1), BREAK_NET_ENTITY_OK);
+    baseline = break_net_entity_map_binding_hash(a);
+    ASSERT_EQ(baseline, UINT64_C(0x93bb1bd15d1064fb));
+    ASSERT_EQ(break_net_entity_map_binding_hash(b), baseline);
+    ASSERT_EQ(break_net_entity_map_adopt(changed, 901u, 1u, e1), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(changed, 100u, 1u, e2), BREAK_NET_ENTITY_OK);
+    ASSERT_TRUE(break_net_entity_map_binding_hash(changed) != baseline);
+    break_net_entity_map_destroy(changed);
+
+    changed = make_map(4u);
+    ASSERT_NOT_NULL(changed);
+    changed_entity = e1;
+    changed_entity.index += 2u;
+    ASSERT_EQ(break_net_entity_map_adopt(changed, 900u, 1u, changed_entity),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(changed, 100u, 1u, e2), BREAK_NET_ENTITY_OK);
+    ASSERT_TRUE(break_net_entity_map_binding_hash(changed) != baseline);
+    break_net_entity_map_destroy(changed);
+
+    changed = make_map(4u);
+    ASSERT_NOT_NULL(changed);
+    changed_entity = e1;
+    changed_entity.generation++;
+    ASSERT_EQ(break_net_entity_map_adopt(changed, 900u, 1u, changed_entity),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(changed, 100u, 1u, e2), BREAK_NET_ENTITY_OK);
+    ASSERT_TRUE(break_net_entity_map_binding_hash(changed) != baseline);
+    ASSERT_EQ(break_net_entity_map_binding_hash(NULL), 0u);
+    break_net_entity_map_destroy(changed);
+    break_net_entity_map_destroy(b);
+    break_net_entity_map_destroy(a);
+
+    a = make_map(2u);
+    ASSERT_NOT_NULL(a);
+    ASSERT_EQ(break_net_entity_map_binding_hash(a), UINT64_C(0xad353e14e95b3df7));
+    break_net_entity_map_destroy(a);
+    world_destroy(w);
+}
+
+TEST(allocation_failures_leave_map_and_transaction_source_unchanged) {
+    BreakNetEntityMapConfig config = {4u, 1u};
+    BreakNetEntityMap *source;
+    BreakNetEntityMap *candidate;
+    BreakNetEntityMapStats before, after;
+    u64 baseline;
+    bool create_failed = false;
+    bool clone_failed = false;
+    for (u64 budget = 0u; budget < 2u; ++budget) {
+        BreakNetEntityMap *created = (BreakNetEntityMap *)1;
+        break_net_entity_map_test_set_alloc_budget(budget);
+        bool ok = break_net_entity_map_create(&config, &created);
+        break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
+        if (!ok) {
+            create_failed = true;
+            ASSERT_TRUE(created == NULL);
+        } else {
+            ASSERT_NOT_NULL(created);
+            break_net_entity_map_destroy(created);
+        }
+    }
+    ASSERT_TRUE(create_failed);
+
+    source = make_map(4u);
+    ASSERT_NOT_NULL(source);
+    ASSERT_EQ(break_net_entity_map_adopt(source, 900u, 1u, (Entity){1u, 1u}),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_stats(source, &before), BREAK_NET_ENTITY_OK);
+    baseline = break_net_entity_map_binding_hash(source);
+    for (u64 budget = 0u; budget < 2u; ++budget) {
+        break_net_entity_map_test_set_alloc_budget(budget);
+        candidate = break_net_entity_map_clone(source);
+        break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
+        if (!candidate) {
+            clone_failed = true;
+        } else {
+            break_net_entity_map_destroy(candidate);
+        }
+        ASSERT_EQ(break_net_entity_map_stats(source, &after), BREAK_NET_ENTITY_OK);
+        ASSERT_EQ(after.bound, before.bound);
+        ASSERT_EQ(after.next_id, before.next_id);
+        ASSERT_EQ(break_net_entity_map_binding_hash(source), baseline);
+    }
+    ASSERT_TRUE(clone_failed);
+
+    break_net_entity_map_test_set_alloc_budget(0u);
+    ASSERT_EQ(break_net_entity_map_binding_hash(source), 0u);
+    break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
+    ASSERT_EQ(break_net_entity_map_binding_hash(source), baseline);
+    ASSERT_EQ(break_net_entity_map_stats(source, &after), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(after.next_id, before.next_id);
+    break_net_entity_map_destroy(source);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(create_validates_config);
     RUN_TEST(allocated_ids_are_unique_monotonic_and_never_reused);
@@ -314,4 +483,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(id_space_exhaustion_fails_closed);
     RUN_TEST(scope_keep_culls_entities_outside_the_persistent_id_set);
     RUN_TEST(scope_keep_culls_unbound_entities_and_wrong_world_and_bad_args);
+    RUN_TEST(clone_candidate_rolls_back_and_commits_independently);
+    RUN_TEST(reset_preserves_allocator_and_rejects_invalid_commit);
+    RUN_TEST(binding_hash_is_canonical_content_sensitive_and_world_key_independent);
+    RUN_TEST(allocation_failures_leave_map_and_transaction_source_unchanged);
 TEST_MAIN_END()

@@ -51,7 +51,7 @@
   - `u64 break_net_entity_map_binding_hash(const BreakNetEntityMap *map);`
   - 测试宏 `BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED` 与 `break_net_entity_map_test_set_alloc_budget(u64 budget)`。
 
-- [ ] **Step 1: 写 clone/reset/commit/hash 的编译 RED**
+- [x] **Step 1: 写 clone/reset/commit/hash 的编译 RED**
 
 在 `test_net_entity_map.c` 加入以下测试骨架和断言，并在 `TEST_MAIN_BEGIN` 注册：
 
@@ -101,7 +101,7 @@ TEST(reset_preserves_allocator_and_hash_is_canonical) {
 
 补充 hash 对 `(id,index,generation)` 各翻转一个 bit 后结果不同、空映射非零、NULL 返回 0；对 budget `0..2` 逐一执行 create/clone/hash，并在每次后恢复 `BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED`。预算测试必须分别观察到 create/clone 失败与 hash 返回 0，恢复后同一输入得到正常结果。
 
-- [ ] **Step 2: 编译并确认 RED**
+- [x] **Step 2: 编译并确认 RED**
 
 Run:
 
@@ -112,7 +112,7 @@ cmake --build /home/timeshift/opensource/break/build-brwd-identity-session-v2 \
 
 Expected: FAIL，缺少 `break_net_entity_map_clone/reset_bindings/commit/binding_hash` 声明；不得先改实现来消除 RED。
 
-- [ ] **Step 3: 实现最小映射事务**
+- [x] **Step 3: 实现最小映射事务**
 
 在公开头声明上述 API，并在 `#ifdef BREAK_WORLD_DELTA_TESTING` 下声明分配预算。实现采用：
 
@@ -123,6 +123,7 @@ bool break_net_entity_map_commit(BreakNetEntityMap *live, BreakNetEntityMap **ca
     previous = *live;
     *live = **candidate;
     **candidate = previous;
+    free((*candidate)->slots);
     free(*candidate);
     *candidate = NULL;
     return true;
@@ -139,7 +140,7 @@ if(sym MATCHES "break_net_entity_map_test_")
 endif()
 ```
 
-- [ ] **Step 4: 运行 GREEN 与变异**
+- [x] **Step 4: 运行 GREEN 与变异**
 
 Run:
 
@@ -153,7 +154,7 @@ ctest --test-dir /home/timeshift/opensource/break/build-brwd-identity-session-v2
 
 Expected: 3/3 PASS。逐一临时恢复“clone 共享 slots”“reset 同时 next_id=first_id”“hash 不排序”“commit 不交换”之一，确认相应测试 RED；精确恢复后再次 GREEN。
 
-- [ ] **Step 5: 提交 Task 1**
+- [x] **Step 5: 提交 Task 1**
 
 ```bash
 git add engine/src/ecs/net_entity_map.h engine/src/ecs/net_entity_map.c \

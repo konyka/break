@@ -8173,7 +8173,8 @@ endif()
 
     add_executable(test_net_entity_map tests/test_net_entity_map.c)
     target_include_directories(test_net_entity_map PRIVATE ${TEST_INCLUDE_DIRS})
-    target_link_libraries(test_net_entity_map PRIVATE break_ecs_replication)
+    target_compile_definitions(test_net_entity_map PRIVATE BREAK_WORLD_DELTA_TESTING=1)
+    target_link_libraries(test_net_entity_map PRIVATE break_ecs_replication_test)
     add_test(NAME test_net_entity_map COMMAND test_net_entity_map)
     set_tests_properties(test_net_entity_map PROPERTIES
         TIMEOUT 20 LABELS "headless;ecs;replication")

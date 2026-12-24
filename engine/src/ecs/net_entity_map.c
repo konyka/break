@@ -1,6 +1,36 @@
 #include <ecs/net_entity_map.h>
 
 #include <stdlib.h>
+#include <string.h>
+
+#ifdef BREAK_WORLD_DELTA_TESTING
+static u64 map_test_alloc_budget = BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED;
+
+void break_net_entity_map_test_set_alloc_budget(u64 budget) {
+    map_test_alloc_budget = budget;
+}
+
+static bool map_test_allocation_fails(void) {
+    if (map_test_alloc_budget == BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED) return false;
+    if (map_test_alloc_budget == 0u) return true;
+    map_test_alloc_budget--;
+    return false;
+}
+#endif
+
+static void *map_calloc(usize count, usize size) {
+#ifdef BREAK_WORLD_DELTA_TESTING
+    if (map_test_allocation_fails()) return NULL;
+#endif
+    return calloc(count, size);
+}
+
+static void *map_malloc(usize size) {
+#ifdef BREAK_WORLD_DELTA_TESTING
+    if (map_test_allocation_fails()) return NULL;
+#endif
+    return malloc(size);
+}
 
 /* A dense table of live bindings; release swaps the last slot in. Lookups are
  * linear, which is fine for the bounded capacity and the LogicThread-only
@@ -43,9 +73,9 @@ bool break_net_entity_map_create(const BreakNetEntityMapConfig *config, BreakNet
     if (!config || config->capacity == 0u ||
         config->capacity > BREAK_NET_ENTITY_MAP_MAX_CAPACITY || config->first_id == 0u)
         return false;
-    map = (BreakNetEntityMap *)calloc(1u, sizeof(*map));
+    map = (BreakNetEntityMap *)map_calloc(1u, sizeof(*map));
     if (!map) return false;
-    map->slots = (NetEntityBinding *)calloc(config->capacity, sizeof(*map->slots));
+    map->slots = (NetEntityBinding *)map_calloc(config->capacity, sizeof(*map->slots));
     if (!map->slots) {
         free(map);
         return false;
@@ -162,6 +192,91 @@ BreakNetEntityResult break_net_entity_map_stats(const BreakNetEntityMap *map,
     out_stats->conflicts = map->conflicts;
     out_stats->overloads = map->overloads;
     return BREAK_NET_ENTITY_OK;
+}
+
+BreakNetEntityMap *break_net_entity_map_clone(const BreakNetEntityMap *source) {
+    BreakNetEntityMap *clone;
+    if (!source) return NULL;
+    clone = (BreakNetEntityMap *)map_calloc(1u, sizeof(*clone));
+    if (!clone) return NULL;
+    *clone = *source;
+    clone->slots = (NetEntityBinding *)map_calloc(source->capacity, sizeof(*clone->slots));
+    if (!clone->slots) {
+        free(clone);
+        return NULL;
+    }
+    memcpy(clone->slots, source->slots, source->count * sizeof(*clone->slots));
+    return clone;
+}
+
+bool break_net_entity_map_reset_bindings(BreakNetEntityMap *map) {
+    if (!map) return false;
+    memset(map->slots, 0, map->count * sizeof(*map->slots));
+    map->count = 0u;
+    return true;
+}
+
+bool break_net_entity_map_commit(BreakNetEntityMap *live, BreakNetEntityMap **candidate) {
+    BreakNetEntityMap previous;
+    if (!live || !candidate || !*candidate || *candidate == live) return false;
+    previous = *live;
+    *live = **candidate;
+    **candidate = previous;
+    free((*candidate)->slots);
+    free(*candidate);
+    *candidate = NULL;
+    return true;
+}
+
+static int compare_binding_ids(const void *left, const void *right) {
+    const NetEntityBinding *a = (const NetEntityBinding *)left;
+    const NetEntityBinding *b = (const NetEntityBinding *)right;
+    if (a->id < b->id) return -1;
+    if (a->id > b->id) return 1;
+    return 0;
+}
+
+static u64 hash_bytes(u64 hash, const void *data, usize size) {
+    const u8 *bytes = (const u8 *)data;
+    for (usize i = 0u; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
+static u64 hash_u32(u64 hash, u32 value) {
+    u8 bytes[4];
+    for (u32 i = 0u; i < 4u; ++i) bytes[i] = (u8)(value >> (i * 8u));
+    return hash_bytes(hash, bytes, sizeof(bytes));
+}
+
+static u64 hash_u64(u64 hash, u64 value) {
+    u8 bytes[8];
+    for (u32 i = 0u; i < 8u; ++i) bytes[i] = (u8)(value >> (i * 8u));
+    return hash_bytes(hash, bytes, sizeof(bytes));
+}
+
+u64 break_net_entity_map_binding_hash(const BreakNetEntityMap *map) {
+    static const u8 domain[] = {'B', 'R', 'W', 'I', '2'};
+    NetEntityBinding *sorted = NULL;
+    u64 hash = UINT64_C(1469598103934665603);
+    if (!map) return 0u;
+    hash = hash_bytes(hash, domain, sizeof(domain));
+    hash = hash_u64(hash, map->count);
+    if (map->count != 0u) {
+        sorted = (NetEntityBinding *)map_malloc(map->count * sizeof(*sorted));
+        if (!sorted) return 0u;
+        memcpy(sorted, map->slots, map->count * sizeof(*sorted));
+        qsort(sorted, map->count, sizeof(*sorted), compare_binding_ids);
+        for (u32 i = 0u; i < map->count; ++i) {
+            hash = hash_u64(hash, sorted[i].id);
+            hash = hash_u32(hash, sorted[i].entity.index);
+            hash = hash_u32(hash, sorted[i].entity.generation);
+        }
+    }
+    free(sorted);
+    return hash != 0u ? hash : 1u;
 }
 
 bool break_net_entity_scope_keep(void *user, const struct BreakWorldSnapshot *snapshot,

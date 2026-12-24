@@ -85,6 +85,20 @@ BreakNetEntityResult break_net_entity_map_id(const BreakNetEntityMap *map, u32 w
 BreakNetEntityResult break_net_entity_map_stats(const BreakNetEntityMap *map,
                                                 BreakNetEntityMapStats *out_stats);
 
+BreakNetEntityMap *break_net_entity_map_clone(const BreakNetEntityMap *source);
+bool break_net_entity_map_reset_bindings(BreakNetEntityMap *map);
+/* On success, swaps live with candidate, frees the old live state and clears
+ * candidate. The commit itself cannot fail after its arguments are validated. */
+bool break_net_entity_map_commit(BreakNetEntityMap *live, BreakNetEntityMap **candidate);
+/* Zero means invalid input or allocation failure. Valid maps, including empty
+ * maps, always have a non-zero deterministic hash independent of slot order. */
+u64 break_net_entity_map_binding_hash(const BreakNetEntityMap *map);
+
+#ifdef BREAK_WORLD_DELTA_TESTING
+#define BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED UINT64_MAX
+void break_net_entity_map_test_set_alloc_budget(u64 budget);
+#endif
+
 /* AOI scope driven by persistent ids. `ids`/`count` are a connection's visible
  * BreakNetEntityId set (e.g. break_aoi_compute output); `map` resolves each
  * World Entity in `world_key` to its id. Pass a pointer to this struct as the
