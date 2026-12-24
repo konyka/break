@@ -81,6 +81,7 @@ typedef struct {
     int inactive_client_fd;
     bool active_secondary;
     bool fair_outbound_admission;
+    bool identity_receive;
     BreakRuntimeBus *bus;                   /* owned; NULL for adapter-free tests */
     BreakRuntimeWorldSession *adapter;      /* owned; NULL for adapter-free tests */
     BreakWorldSnapshotPublication *publication; /* owned; NULL disables */
@@ -272,8 +273,10 @@ static bool socket_start_with_connections(SocketFixture *fixture, bool include_d
     BreakWorldSessionConfig world_config;
     BreakSessionConfig session_config;
     bool fair_outbound_admission = fixture->fair_outbound_admission;
+    bool identity_receive = fixture->identity_receive;
     memset(fixture, 0, sizeof(*fixture));
     fixture->fair_outbound_admission = fair_outbound_admission;
+    fixture->identity_receive = identity_receive;
     fixture->client_fd = -1;
     fixture->inactive_client_fd = -1;
     memset(&schema, 0, sizeof(schema));
@@ -337,6 +340,11 @@ static bool socket_start_with_connections(SocketFixture *fixture, bool include_d
     world_config.bridge.clock = test_clock;
     world_config.bridge.clock_user = &fixture->now;
     world_config.need_full_tick_interval = 1u;
+    if (identity_receive) {
+        world_config.identity_capacity = 8u;
+        world_config.identity_first_id = 1u;
+        world_config.identity_world_key = 7u;
+    }
     fixture->session = break_world_session_create(&world_config);
     fixture->epoch = break_world_session_stream_epoch(
         TEST_PROTOCOL, break_schema_hash(fixture->schemas), TEST_LEVEL);
@@ -790,16 +798,19 @@ static bool encode_message(BreakWorldDeltaWire *message, u8 **out_wire, usize *o
     u8 *wire;
     bool ok;
     if (break_world_delta_wire_encoded_size(message, &size) != BREAK_WORLD_DELTA_WIRE_OK) {
+        free(message->identity_records);
         free(message->records);
         return false;
     }
     wire = (u8 *)malloc(size);
     if (!wire) {
+        free(message->identity_records);
         free(message->records);
         return false;
     }
     ok = break_world_delta_wire_encode(message, wire, size, &size) ==
          BREAK_WORLD_DELTA_WIRE_OK;
+    free(message->identity_records);
     free(message->records);
     if (!ok) {
         free(wire);
@@ -914,6 +925,108 @@ static bool encode_delta(const BreakWorldSnapshot *base, const BreakWorldSnapsho
                          u8 **out_wire, usize *out_size)
 {
     return encode_delta_at_level(base, target, TEST_LEVEL, out_wire, out_size);
+}
+
+typedef struct {
+    u64 id;
+    u32 snapshot_index;
+} SocketIdentitySpec;
+
+static BreakNetEntityMap *socket_identity_expected(const BreakWorldSnapshot *snapshot,
+                                                    const SocketIdentitySpec *specs,
+                                                    usize count) {
+    BreakNetEntityMapConfig config = {count != 0u ? (u32)count : 1u, 1u};
+    BreakNetEntityMap *map = NULL;
+    if (!break_net_entity_map_create(&config, &map)) return NULL;
+    for (usize i = 0u; i < count; ++i) {
+        Entity entity = break_world_snapshot_entity_at(snapshot, specs[i].snapshot_index);
+        if (break_net_entity_map_adopt(map, specs[i].id, 7u, entity) != BREAK_NET_ENTITY_OK) {
+            break_net_entity_map_destroy(map);
+            return NULL;
+        }
+    }
+    return map;
+}
+
+static BreakWorldDeltaWireIdentityRecord socket_identity_change(
+    BreakWorldDeltaWireIdentityKind kind, u64 id, const BreakWorldSnapshot *snapshot,
+    u32 snapshot_index) {
+    BreakWorldDeltaWireIdentityRecord record;
+    memset(&record, 0, sizeof(record));
+    record.kind = kind;
+    record.identity = id;
+    record.entity = break_world_snapshot_entity_at(snapshot, snapshot_index);
+    return record;
+}
+
+static bool encode_identity_from_v1(u8 *v1, usize v1_size, bool full,
+                                    const BreakNetEntityMap *expected,
+                                    const BreakWorldDeltaWireIdentityRecord *changes,
+                                    u32 change_count, u8 **out_wire, usize *out_size) {
+    BreakWorldDeltaWire message;
+    BreakNetEntityMapStats stats;
+    bool ok = false;
+    memset(&message, 0, sizeof(message));
+    if (break_world_delta_wire_decode(v1, v1_size, &message) != BREAK_WORLD_DELTA_WIRE_OK) {
+        free(v1);
+        return false;
+    }
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = break_net_entity_map_binding_hash(expected);
+    if (full) {
+        if (break_net_entity_map_stats(expected, &stats) != BREAK_NET_ENTITY_OK) goto done;
+        change_count = stats.bound;
+        if (change_count != 0u) {
+            message.identity_records = calloc(change_count, sizeof(*message.identity_records));
+            if (!message.identity_records) goto done;
+            for (u32 i = 0u; i < change_count; ++i) {
+                BreakWorldDeltaWireIdentityRecord *record = &message.identity_records[i];
+                record->kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+                if (break_net_entity_map_binding_at(expected, i, &record->identity,
+                                                    &(u32){0u}, &record->entity) !=
+                    BREAK_NET_ENTITY_OK) {
+                    goto done;
+                }
+            }
+        }
+    } else if (change_count != 0u) {
+        message.identity_records = calloc(change_count, sizeof(*message.identity_records));
+        if (!message.identity_records) goto done;
+        memcpy(message.identity_records, changes,
+               change_count * sizeof(*message.identity_records));
+    }
+    message.identity_record_count = change_count;
+    if (message.identity_hash != 0u) {
+        ok = encode_message(&message, out_wire, out_size);
+        message.records = NULL;
+        message.identity_records = NULL;
+    }
+
+done:
+    if (!ok) break_world_delta_wire_clear(&message);
+    free(v1);
+    return ok;
+}
+
+static bool encode_identity_full(const BreakWorldSnapshot *snapshot,
+                                 const BreakNetEntityMap *expected,
+                                 u8 **out_wire, usize *out_size) {
+    u8 *v1 = NULL;
+    usize v1_size = 0u;
+    if (!encode_full(snapshot, &v1, &v1_size)) return false;
+    return encode_identity_from_v1(v1, v1_size, true, expected, NULL, 0u, out_wire, out_size);
+}
+
+static bool encode_identity_delta(const BreakWorldSnapshot *base,
+                                  const BreakWorldSnapshot *target,
+                                  const BreakNetEntityMap *expected,
+                                  const BreakWorldDeltaWireIdentityRecord *changes,
+                                  u32 change_count, u8 **out_wire, usize *out_size) {
+    u8 *v1 = NULL;
+    usize v1_size = 0u;
+    if (!encode_delta(base, target, &v1, &v1_size)) return false;
+    return encode_identity_from_v1(v1, v1_size, false, expected, changes, change_count,
+                                   out_wire, out_size);
 }
 
 static bool world_matches(World *world, BreakComponentSchemaRegistry *schemas,
@@ -2318,12 +2431,243 @@ TEST(world_session_registry_without_delta_fails_then_restores)
     check_registry_control(true);
 }
 
+TEST(world_session_two_sockets_apply_independent_brwd_v2_identity)
+{
+    SocketFixture fixture;
+    BreakWorldSnapshot *first = NULL;
+    BreakWorldSnapshot *second = NULL;
+    BreakWorldSnapshot *third = NULL;
+    BreakWorldSnapshot *fourth = NULL;
+    BreakNetEntityMap *expected_a = NULL;
+    BreakNetEntityMap *expected_b = NULL;
+    SocketIdentitySpec specs_a[] = {{100u, 0u}, {200u, 1u}};
+    SocketIdentitySpec specs_b[] = {{300u, 0u}};
+    BreakWorldDeltaWireIdentityRecord changes_a[2];
+    BreakWorldDeltaWireIdentityRecord changes_b[1];
+    BreakWorldSessionControl control;
+    BreakWorldSessionStats stats;
+    BreakConnectionKey a_key = 0u;
+    BreakConnectionKey b_key = 0u;
+    Entity bound = ENTITY_NULL;
+    Value *value;
+    u8 *wire_a = NULL;
+    u8 *wire_b = NULL;
+    usize size_a = 0u;
+    usize size_b = 0u;
+
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.client_fd = -1;
+    fixture.inactive_client_fd = -1;
+    fixture.fair_outbound_admission = true;
+    fixture.identity_receive = true;
+    LOOPBACK_CHECK(socket_start_with_connections(&fixture, true, 2u));
+    LOOPBACK_CHECK(connect_authenticate(&fixture));
+    a_key = fixture.connection;
+    socket_select_peer(&fixture, true);
+    LOOPBACK_CHECK(connect_authenticate(&fixture));
+    b_key = fixture.connection;
+    LOOPBACK_CHECK(fixture.auth_calls == 2u && a_key != 0u && b_key != 0u && a_key != b_key);
+
+    LOOPBACK_CHECK(add_value(fixture.authoritative,
+                             world_create_entity(fixture.authoritative), 42u));
+    LOOPBACK_CHECK(add_value(fixture.authoritative,
+                             world_create_entity(fixture.authoritative), 43u));
+    first = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    LOOPBACK_CHECK(first != NULL);
+    expected_a = socket_identity_expected(first, specs_a, 2u);
+    expected_b = socket_identity_expected(first, specs_b, 1u);
+    LOOPBACK_CHECK(expected_a != NULL && expected_b != NULL);
+    LOOPBACK_CHECK(encode_identity_full(first, expected_a, &wire_a, &size_a));
+    LOOPBACK_CHECK(encode_identity_full(first, expected_b, &wire_b, &size_b));
+    socket_select_peer(&fixture, false);
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 100u, wire_a, size_a));
+    socket_select_peer(&fixture, true);
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 100u, wire_b, size_b));
+    LOOPBACK_CHECK(wait_completed(&fixture, 2u));
+    LOOPBACK_CHECK(break_world_entity_count(fixture.remote) == 0u);
+    LOOPBACK_CHECK(break_world_entity_count(fixture.remote_secondary) == 0u);
+    LOOPBACK_CHECK(!break_world_session_identity_entity(fixture.session, a_key, 100u, &bound));
+    LOOPBACK_CHECK(!break_world_session_identity_entity(fixture.session, b_key, 300u, &bound));
+
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, a_key, fixture.remote, 1u) == 1u);
+    LOOPBACK_CHECK(remote_matches(&fixture, 10u, break_world_snapshot_id(first)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, a_key, 100u, &bound));
+    LOOPBACK_CHECK(bound.index == 1u);
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, a_key, 200u, &bound));
+    LOOPBACK_CHECK(bound.index == 2u);
+    LOOPBACK_CHECK(!break_world_session_identity_entity(fixture.session, b_key, 100u, &bound));
+    LOOPBACK_CHECK(bound.index == 0u && bound.generation == 0u);
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, a_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_ACK && control.delta_id == 100u);
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, b_key,
+                                             fixture.remote_secondary, 1u) == 1u);
+    LOOPBACK_CHECK(world_matches(fixture.remote_secondary, fixture.schemas, 10u,
+                                 break_world_snapshot_id(first)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, b_key, 300u, &bound));
+    LOOPBACK_CHECK(bound.index == 1u);
+    LOOPBACK_CHECK(!break_world_session_identity_entity(fixture.session, b_key, 200u, &bound));
+    LOOPBACK_CHECK(!break_world_session_identity_entity(fixture.session, a_key, 300u, &bound));
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, b_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_ACK && control.delta_id == 100u);
+    free(wire_a);
+    free(wire_b);
+    wire_a = NULL;
+    wire_b = NULL;
+
+    value = (Value *)world_get_component(fixture.authoritative, (Entity){1u, 1u}, TEST_COMPONENT);
+    LOOPBACK_CHECK(value != NULL);
+    value->value = 44u;
+    second = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 20u);
+    LOOPBACK_CHECK(second != NULL);
+    break_net_entity_map_destroy(expected_a);
+    break_net_entity_map_destroy(expected_b);
+    specs_a[0] = (SocketIdentitySpec){100u, 1u};
+    specs_b[0] = (SocketIdentitySpec){300u, 1u};
+    expected_a = socket_identity_expected(second, specs_a, 1u);
+    expected_b = socket_identity_expected(second, specs_b, 1u);
+    LOOPBACK_CHECK(expected_a != NULL && expected_b != NULL);
+    changes_a[0] = socket_identity_change(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND,
+                                          100u, second, 1u);
+    changes_a[1] = socket_identity_change(BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND,
+                                          200u, first, 1u);
+    changes_b[0] = socket_identity_change(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND,
+                                          300u, second, 1u);
+    size_a = 0u;
+    size_b = 0u;
+    LOOPBACK_CHECK(encode_identity_delta(first, second, expected_a, changes_a, 2u,
+                                         &wire_a, &size_a));
+    LOOPBACK_CHECK(encode_identity_delta(first, second, expected_b, changes_b, 1u,
+                                         &wire_b, &size_b));
+    socket_select_peer(&fixture, false);
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 200u, wire_a, size_a));
+    socket_select_peer(&fixture, true);
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 200u, wire_b, size_b));
+    LOOPBACK_CHECK(wait_completed(&fixture, 4u));
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, a_key, fixture.remote, 1u) == 1u);
+    LOOPBACK_CHECK(remote_matches(&fixture, 20u, break_world_snapshot_id(second)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, a_key, 100u, &bound));
+    LOOPBACK_CHECK(bound.index == 2u);
+    LOOPBACK_CHECK(!break_world_session_identity_entity(fixture.session, a_key, 200u, &bound));
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, a_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_ACK && control.delta_id == 200u);
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, b_key,
+                                             fixture.remote_secondary, 1u) == 1u);
+    LOOPBACK_CHECK(world_matches(fixture.remote_secondary, fixture.schemas, 20u,
+                                 break_world_snapshot_id(second)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, b_key, 300u, &bound));
+    LOOPBACK_CHECK(bound.index == 2u);
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, b_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_ACK && control.delta_id == 200u);
+    free(wire_a);
+    free(wire_b);
+    wire_a = NULL;
+    wire_b = NULL;
+
+    value->value = 45u;
+    third = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 30u);
+    LOOPBACK_CHECK(third != NULL);
+    size_b = 0u;
+    LOOPBACK_CHECK(encode_identity_delta(second, third, expected_b, NULL, 0u,
+                                         &wire_b, &size_b));
+    wire_b[60] ^= 1u;
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 201u, wire_b, size_b));
+    LOOPBACK_CHECK(wait_completed(&fixture, 5u));
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, b_key,
+                                             fixture.remote_secondary, 1u) == 1u);
+    LOOPBACK_CHECK(world_matches(fixture.remote_secondary, fixture.schemas, 20u,
+                                 break_world_snapshot_id(second)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, b_key, 300u, &bound));
+    LOOPBACK_CHECK(bound.index == 2u);
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, b_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_NEED_FULL &&
+                   control.target_snapshot_id == break_world_snapshot_id(second));
+
+    size_a = 0u;
+    LOOPBACK_CHECK(encode_identity_delta(second, third, expected_a, NULL, 0u,
+                                         &wire_a, &size_a));
+    socket_select_peer(&fixture, false);
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 201u, wire_a, size_a));
+    LOOPBACK_CHECK(wait_completed(&fixture, 6u));
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, a_key, fixture.remote, 1u) == 1u);
+    LOOPBACK_CHECK(remote_matches(&fixture, 30u, break_world_snapshot_id(third)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, a_key, 100u, &bound));
+    LOOPBACK_CHECK(bound.index == 2u);
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, a_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_ACK && control.delta_id == 201u);
+    free(wire_a);
+    free(wire_b);
+    wire_a = NULL;
+    wire_b = NULL;
+
+    size_b = 0u;
+    LOOPBACK_CHECK(encode_identity_full(third, expected_b, &wire_b, &size_b));
+    socket_select_peer(&fixture, true);
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 202u, wire_b, size_b));
+    LOOPBACK_CHECK(wait_completed(&fixture, 7u));
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, b_key,
+                                             fixture.remote_secondary, 1u) == 1u);
+    LOOPBACK_CHECK(world_matches(fixture.remote_secondary, fixture.schemas, 30u,
+                                 break_world_snapshot_id(third)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, b_key, 300u, &bound));
+    LOOPBACK_CHECK(bound.index == 2u);
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, b_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_ACK && control.delta_id == 202u);
+    free(wire_b);
+    wire_b = NULL;
+
+    value->value = 46u;
+    fourth = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 40u);
+    LOOPBACK_CHECK(fourth != NULL);
+    break_net_entity_map_destroy(expected_b);
+    specs_b[0] = (SocketIdentitySpec){300u, 0u};
+    expected_b = socket_identity_expected(fourth, specs_b, 1u);
+    LOOPBACK_CHECK(expected_b != NULL);
+    changes_b[0] = socket_identity_change(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND,
+                                          300u, fourth, 0u);
+    size_b = 0u;
+    LOOPBACK_CHECK(encode_identity_delta(third, fourth, expected_b, changes_b, 1u,
+                                         &wire_b, &size_b));
+    LOOPBACK_CHECK(write_shuffled_payload(&fixture, 203u, wire_b, size_b));
+    LOOPBACK_CHECK(wait_completed(&fixture, 8u));
+    LOOPBACK_CHECK(break_world_session_drain(fixture.session, b_key,
+                                             fixture.remote_secondary, 1u) == 1u);
+    LOOPBACK_CHECK(world_matches(fixture.remote_secondary, fixture.schemas, 40u,
+                                 break_world_snapshot_id(fourth)));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, b_key, 300u, &bound));
+    LOOPBACK_CHECK(bound.index == 1u);
+    LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, b_key, &control));
+    LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_ACK && control.delta_id == 203u);
+
+    LOOPBACK_CHECK(break_world_session_close(fixture.session, b_key));
+    LOOPBACK_CHECK(break_world_session_open(fixture.session, b_key));
+    LOOPBACK_CHECK(!break_world_session_identity_entity(fixture.session, b_key, 300u, &bound));
+    LOOPBACK_CHECK(break_world_session_identity_entity(fixture.session, a_key, 100u, &bound));
+    LOOPBACK_CHECK(bound.index == 2u);
+    break_world_session_stats(fixture.session, &stats);
+    LOOPBACK_CHECK(stats.applied_packets == 7u && stats.rejected_packets == 1u &&
+                   stats.need_full_packets == 1u && stats.drained_packets == 8u &&
+                   stats.bridge.completed_packets == 8u &&
+                   stats.bridge.duplicate_fragments >= 2u);
+
+cleanup:
+    free(wire_b);
+    free(wire_a);
+    break_world_snapshot_release(fourth);
+    break_world_snapshot_release(third);
+    break_world_snapshot_release(second);
+    break_world_snapshot_release(first);
+    break_net_entity_map_destroy(expected_b);
+    break_net_entity_map_destroy(expected_a);
+    socket_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_session_real_socket_control_correlation_preserves_v1_v2_and_sequences);
     RUN_TEST(world_session_real_socket_reorders_duplicates_and_recovers_with_full);
     RUN_TEST(world_session_same_socket_rebaselines_and_rejects_late_traffic);
     RUN_TEST(world_session_default_outbound_admission_keeps_global_capacity);
     RUN_TEST(world_session_two_sockets_share_snapshots_with_independent_recovery);
+    RUN_TEST(world_session_two_sockets_apply_independent_brwd_v2_identity);
     RUN_TEST(world_session_pending_snapshot_attempt_outlives_caller_lease);
     RUN_TEST(runtime_notice_real_dual_socket_budget_and_independent_ack);
     RUN_TEST(runtime_notice_real_socket_replaces_lease_and_recovers_e1_e2);

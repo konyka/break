@@ -508,13 +508,13 @@ git commit -m "feat: isolate BRWD identity per world connection"
 - Consumes: Tasks 1–4 的公开 codec/joint apply/Session 查询。
 - Produces: 真实双 socket 证据、最终文档 HEAD 和可审阅推送提交。
 
-- [ ] **Step 1: 写真实双连接 RED**
+- [x] **Step 1: 写真实双连接 RED**
 
 在 loopback fixture 创建 Session 时启用 identity_capacity=8、world_key=7。新增 `world_session_two_sockets_apply_independent_brwd_v2_identity`，使用两个真实 socket A/B 和各自 remote World：A full 绑定 100→Entity1、200→Entity2；B full 绑定 300→Entity1。反序且重复分片到达后先断言未 drain 不变，再 drain 并查询。
 
 A delta 将 100 重绑到 Entity2、UNBIND 200；B delta 将 300 重绑到 Entity2。给 B 再注入 identity_hash 翻转的 delta，断言 B World/map/baseline 不变、need_full 增加且无该包 ACK，同时 A 的正常 ACK 和 map 不受影响。B 合法 full 恢复后再应用一个 delta，close/reopen 后 300 查询 false。用现有 `wait_completed`、`poll_control`、`remote_matches` 和 socket peer 切换，不直接调用 Session bridge 注入 completion。
 
-- [ ] **Step 2: 运行真实回路并确认 RED**
+- [x] **Step 2: 运行真实回路并确认 RED**
 
 Run:
 
@@ -523,9 +523,9 @@ cmake --build /home/timeshift/opensource/break/build-brwd-identity-session-v2 \
   --target test_world_session_loopback -j16
 ```
 
-Expected: 新测试 FAIL；若 Task 4 已覆盖全部行为但仍 RED，先查测试夹具和实际原因，不得为得到 RED 故意破坏生产代码。
+Expected: 本例作为 Task 1–4 的集成验收可以直接 PASS；若失败，先查测试夹具和实际原因，不得为得到 RED 故意破坏生产代码。另行用生产变异证明该真实回路能抓住回归。
 
-- [ ] **Step 3: 最小修正并跑 focused/ASan/LSan**
+- [x] **Step 3: 最小修正并跑 focused/ASan/LSan**
 
 若 RED 揭示真实缺陷，只做对应最小实现修正。然后运行：
 
