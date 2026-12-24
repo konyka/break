@@ -2581,6 +2581,7 @@ TEST(world_session_two_sockets_apply_independent_brwd_v2_identity)
     LOOPBACK_CHECK(break_world_session_poll_control(fixture.session, b_key, &control));
     LOOPBACK_CHECK(control.kind == BREAK_WORLD_SESSION_CONTROL_NEED_FULL &&
                    control.target_snapshot_id == break_world_snapshot_id(second));
+    LOOPBACK_CHECK(!break_world_session_poll_control(fixture.session, b_key, &control));
 
     size_a = 0u;
     LOOPBACK_CHECK(encode_identity_delta(second, third, expected_a, NULL, 0u,

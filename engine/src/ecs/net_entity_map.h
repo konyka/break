@@ -19,7 +19,7 @@
  *    generation); the map never dereferences a World.
  *  - Bounded: at most `capacity` live bindings; a full map is OVERLOAD.
  *  - Not thread-safe: owned by the thread that owns the Worlds (LogicThread).
- *    Allocation happens only at create. */
+ *    Allocation happens at create, clone, and non-empty binding hash computation. */
 
 #include <core/types.h>
 #include <ecs/ecs.h>
@@ -80,6 +80,8 @@ BreakNetEntityResult break_net_entity_map_release(BreakNetEntityMap *map, BreakN
 
 BreakNetEntityResult break_net_entity_map_entity(const BreakNetEntityMap *map, BreakNetEntityId id,
                                                  u32 *out_world_key, Entity *out_entity);
+/* Reads one binding in the map's current internal order, which is not the
+ * canonical order used by break_net_entity_map_binding_hash. */
 BreakNetEntityResult break_net_entity_map_binding_at(
     const BreakNetEntityMap *map, u32 index, BreakNetEntityId *out_id,
     u32 *out_world_key, Entity *out_entity);

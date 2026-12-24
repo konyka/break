@@ -2158,6 +2158,131 @@ TEST(world_delta_wire_v2_world_commit_fault_discards_identity_candidate) {
     fixture_destroy(&fixture);
 }
 
+TEST(world_delta_wire_v2_apply_rejects_invalid_message_before_mutation) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakWorldDeltaWire message;
+    BreakWorldDeltaWireIdentityRecord records[2];
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.full_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = break_net_entity_map_binding_hash(live);
+    message.identity_record_count = 1u;
+    message.identity_records = records;
+    memset(records, 0, sizeof(records));
+    records[0].kind = (BreakWorldDeltaWireIdentityKind)99;
+    records[0].identity = 100u;
+    records[0].entity = break_world_snapshot_entity_at(fixture.base, 0u);
+    check_joint_apply_rejection(&fixture, &message, live, BREAK_WORLD_DELTA_WIRE_INVALID);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.full_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_record_count = 1u;
+    message.identity_records = records;
+    records[0].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND;
+    records[0].identity = 100u;
+    records[0].entity = break_world_snapshot_entity_at(fixture.base, 0u);
+    message.identity_hash = 1u;
+    check_joint_apply_rejection(&fixture, &message, live, BREAK_WORLD_DELTA_WIRE_INVALID);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.full_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = 0u;
+    message.identity_record_count = 1u;
+    message.identity_records = records;
+    records[0].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+    check_joint_apply_rejection(&fixture, &message, live, BREAK_WORLD_DELTA_WIRE_INVALID);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.full_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = 1u;
+    message.identity_record_count = 2u;
+    message.identity_records = records;
+    records[0].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+    records[0].identity = 100u;
+    records[0].entity = break_world_snapshot_entity_at(fixture.base, 0u);
+    records[1] = records[0];
+    records[1].entity = break_world_snapshot_entity_at(fixture.base, 1u);
+    check_joint_apply_rejection(&fixture, &message, live, BREAK_WORLD_DELTA_WIRE_INVALID);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_apply_rejects_null_identity_records) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakWorldDeltaWire message;
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.full_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = 1u;
+    message.identity_record_count = 1u;
+    message.identity_records = NULL;
+    check_joint_apply_rejection(&fixture, &message, live, BREAK_WORLD_DELTA_WIRE_INVALID);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_apply_rejects_over_limit_identity_count) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakWorldDeltaWire message;
+    BreakWorldDeltaWireIdentityRecord record;
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.full_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = 1u;
+    message.identity_record_count = BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT + 1u;
+    message.identity_records = &record;
+    memset(&record, 0, sizeof(record));
+    record.kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+    record.identity = 100u;
+    record.entity = break_world_snapshot_entity_at(fixture.base, 0u);
+    check_joint_apply_rejection(&fixture, &message, live, BREAK_WORLD_DELTA_WIRE_OVER_LIMIT);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_golden_full_layout_and_round_trip);
     RUN_TEST(world_delta_wire_unaligned_decode_borrows_input);
@@ -2200,4 +2325,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_v2_full_hash_mismatch_rolls_back_world_and_map);
     RUN_TEST(world_delta_wire_v2_rejects_bad_unbind_missing_entity_destroy_and_capacity);
     RUN_TEST(world_delta_wire_v2_world_commit_fault_discards_identity_candidate);
+    RUN_TEST(world_delta_wire_v2_apply_rejects_invalid_message_before_mutation);
+    RUN_TEST(world_delta_wire_v2_apply_rejects_null_identity_records);
+    RUN_TEST(world_delta_wire_v2_apply_rejects_over_limit_identity_count);
 TEST_MAIN_END()

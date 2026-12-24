@@ -804,6 +804,8 @@ BreakWorldDeltaWireResult break_world_delta_wire_apply_identity(
         wire_version(message) != BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
         return BREAK_WORLD_DELTA_WIRE_INVALID;
     }
+    result = validate_message(message, NULL);
+    if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
     world_message = world_records_only(message);
     result = break_world_delta_wire_rebuild(&world_message, world, base, schemas,
                                             level_generation, &target);

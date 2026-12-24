@@ -1310,6 +1310,7 @@ TEST(world_session_identity_rejection_preserves_last_good_and_recovers)
     ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
     ASSERT_TRUE(break_world_session_poll_control(fixture.session, 11u, &control));
     ASSERT_EQ(control.kind, BREAK_WORLD_SESSION_CONTROL_NEED_FULL);
+    ASSERT_FALSE(break_world_session_poll_control(fixture.session, 11u, &control));
     free(wire);
     wire = NULL;
 
@@ -1409,6 +1410,7 @@ TEST(world_session_identity_disabled_rejects_v2_without_ack)
     ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
     ASSERT_TRUE(break_world_session_poll_control(fixture.session, 11u, &control));
     ASSERT_EQ(control.kind, BREAK_WORLD_SESSION_CONTROL_NEED_FULL);
+    ASSERT_FALSE(break_world_session_poll_control(fixture.session, 11u, &control));
     break_world_snapshot_release(snapshot);
     break_net_entity_map_destroy(expected);
     free(wire);
