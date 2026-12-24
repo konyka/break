@@ -5809,6 +5809,72 @@ TEST(swapchain_draws_put_ndc_up_at_the_top_of_the_screen) {
     ASSERT_EQ(explicit_vp, 1);
 }
 
+TEST(offscreen_explicit_viewport_keeps_gl_row_order) {
+    static const float quad[6 * 3] = {
+        -1, 0,0,  1, 0,0,  1, 1,0,  -1, 0,0,  1, 1,0,  -1, 1,0
+    };
+    static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    static unsigned char px[64 * 64 * 4];
+    RHIOffscreenFBODesc fbo_desc;
+    RHIOffscreenFBO fbo;
+    RHIShader vs, fs;
+    RHIPipelineDesc pdesc;
+    RHIPipeline pipe;
+    RHIBufferDesc bdesc;
+    RHIBuffer vbo;
+    RHICmdBuffer *cmd;
+    int y, bottom = 1;
+    memset(&fbo_desc, 0, sizeof(fbo_desc));
+    fbo_desc.width = 64u;
+    fbo_desc.height = 64u;
+    fbo_desc.color_format = RHI_FORMAT_R8G8B8A8_UNORM;
+    fbo_desc.sample_count = 1u;
+    fbo = rhi_offscreen_fbo_create_desc(g_dev, &fbo_desc);
+    vs = rhi_shader_create(g_dev, "probe_vb_hlsl.vert", 0, false);
+    fs = rhi_shader_create(g_dev, "probe_vb_hlsl.frag", 0, true);
+    memset(&pdesc, 0, sizeof(pdesc));
+    pdesc.vert = vs;
+    pdesc.frag = fs;
+    pdesc.vertex_stride = 12u;
+    pdesc.disable_culling = true;
+    pdesc.color_format = RHI_FORMAT_R8G8B8A8_UNORM;
+    pipe = rhi_pipeline_create(g_dev, &pdesc);
+    memset(&bdesc, 0, sizeof(bdesc));
+    bdesc.usage = RHI_BUFFER_USAGE_VERTEX;
+    bdesc.size = sizeof(quad);
+    bdesc.initial_data = quad;
+    vbo = rhi_buffer_create(g_dev, &bdesc);
+    ASSERT_TRUE(rhi_handle_valid(fbo.fb) && rhi_handle_valid(pipe) && rhi_handle_valid(vbo));
+
+    rhi_offscreen_fbo_set_clear_color(g_dev, &fbo, 0.0f, 0.0f, 0.0f, 1.0f);
+    cmd = rhi_frame_begin(g_dev);
+    ASSERT_TRUE(cmd != NULL);
+    rhi_offscreen_fbo_bind(cmd, &fbo);
+    rhi_cmd_set_viewport(cmd, 0.0f, 0.0f, 64.0f, 64.0f, 0.0f, 1.0f);
+    rhi_cmd_bind_pipeline(cmd, pipe);
+    rhi_cmd_push_constants(cmd, 0u, identity, sizeof(identity));
+    rhi_cmd_bind_vertex_buffer(cmd, vbo, 0u);
+    rhi_cmd_draw(cmd, 6u, 1u);
+    rhi_offscreen_fbo_unbind(cmd, 64u, 64u);
+    ASSERT_EQ(rhi_frame_end_ex(g_dev), RHI_RESULT_OK);
+    memset(px, 0, sizeof(px));
+    ASSERT_TRUE(rhi_texture_read_pixels(g_dev, fbo.color_tex, px, sizeof(px)));
+    for (y = 0; y < 64; ++y) {
+        int green = px[(y * 64 + 32) * 4 + 1] > 200;
+        if (green != (y >= 32)) bottom = 0;
+    }
+    printf("  offscreen explicit viewport: row 0 green=%d, row 63 green=%d\n",
+           px[(0 * 64 + 32) * 4 + 1] > 200, px[(63 * 64 + 32) * 4 + 1] > 200);
+    ASSERT_EQ(rhi_present_ex(g_dev), RHI_RESULT_OK);
+    ASSERT_TRUE(bottom);
+
+    rhi_buffer_destroy(g_dev, vbo);
+    rhi_pipeline_destroy(g_dev, pipe);
+    rhi_shader_destroy(g_dev, vs);
+    rhi_shader_destroy(g_dev, fs);
+    rhi_offscreen_fbo_destroy(g_dev, &fbo);
+}
+
 /* R638: the demo's whole route for scene orientation. A quad over NDC
  * y > 0 is drawn into an offscreen FBO (as the forward pass does, under the
  * FBO's default viewport), then copied to the back buffer with
@@ -12047,6 +12113,7 @@ int main(void) {
     RUN_TEST(tonemap_and_luminance_sidecars_match_the_aces_formula);
     RUN_TEST(offscreen_fbo_budget_covers_the_demo_post_chain);
     RUN_TEST(swapchain_draws_put_ndc_up_at_the_top_of_the_screen);
+    RUN_TEST(offscreen_explicit_viewport_keeps_gl_row_order);
     RUN_TEST(scene_through_offscreen_and_final_blit_keeps_ndc_up_on_top);
     RUN_TEST(engine_camera_puts_world_up_at_the_top_of_the_screen);
     RUN_TEST(graphics_push_constants_survive_a_compute_pass_and_rebind);
