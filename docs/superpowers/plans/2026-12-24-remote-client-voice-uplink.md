@@ -278,7 +278,7 @@ git commit -m "core_app: enable remote voice upload"
 - Modify: `docs/superpowers/plans/2026-12-24-remote-client-voice-uplink.md`
 - Modify: `engine/tests/test_status_ledger.py`
 
-- [ ] **Step 1: Update behavior and ledger**
+- [x] **Step 1: Update behavior and ledger**
 
 Document borrowed ownership, welcome-gated start, fake/reference split, shared defaults, BRV2 send/drain, fake worker and actual three-process evidence. Keep real devices/listening and Opus/spatialization open.
 
@@ -289,7 +289,7 @@ python3 engine/tests/test_status_ledger.py .
 python3 engine/tests/verify_status_ledger.py .
 ```
 
-- [ ] **Step 2: Run focused ASan+UBSan and ownership mutations**
+- [x] **Step 2: Run focused ASan+UBSan and ownership mutations**
 
 ```bash
 cmake -S engine -B build-voice-uplink-asan -DCMAKE_BUILD_TYPE=Debug \

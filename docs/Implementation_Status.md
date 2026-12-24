@@ -17822,3 +17822,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **普通与压力验证**：focused **13/13 PASS（16.85 秒）**，真实 peer 与三进程回路各连续 **20/20 PASS（15.93 秒）**。不启动 capture、跳过 fake 注入、跳过实际发送、把失败计成功、runner 不创建 capture 均分别 RED 并恢复。跳过实际发送时 peer 失败而本地虚报 sent=288，证明不是只查计数。
 - **Sanitizer 与生命周期**：Clang 23.1.6 ASan+UBSan focused **13/13 PASS（51.44 秒）**，启用 leak detection 和 UBSan halt，无 sanitizer/leak 诊断。提前销毁 capture 与输出 AudioSystem 均精确报 heap-use-after-free。提前销毁 fake reference 的变异没有报错，因为 run 已先停止参考采集，未把它误记为缺陷；正确 client→capture→reference→playback 顺序已恢复。
 - **CI 与边界**：Snowflake 选择由 69 增至 71，`test_ci_execution_semantics` 与命名合同通过；配置数不冒充远端执行。真实麦克风、扬声器、真实听测、跨机、Opus 和空间化仍 NOT RUN。台账目标为 **63 delivered + 15 open + 32 kept**；完整 CTest、七项合同、最终 HEAD 与远端结果在实际取得前仍为 PENDING。`#326` 未复现、未归因，长期完整 CryENGINE parity 继续 active。
+
+
+## 语音上行独立审查与边界补强（2026-12-24）
+
+- **独立评审**：`agent-950` 初审提出三个 Important：关闭时未发上限少算已弹出一帧、worker 原始错误被 fake 注入掩盖、没有 live transport 正向 drain 证据；另有采集选项覆盖 Minor。修复提交为 `d5ef8b97`，默认 Null fallback 覆盖提交为 `9d6a7a53`，最终 scoped 复审 **Ready to merge: Yes**，无剩余 Critical/Important/Minor。
+- **未发边界**：统计口径统一为 `CORE_APP_VOICE_QUEUE_CAPACITY + 1`（当前 17），包含 16 个 SPSC 队列项和 1 个已弹出但未发送的当前帧。`core_app_remote_voice_close_boundary_self_test` 用真实队列先填 16 帧，发送当前帧时补第 17 帧并模拟 CLOSED，精确断言 produced=17、sent=0、send_failures=0、差值 17。
+- **worker 错误**：threaded tick 在 fake inject 前检查原始 worker error，inject/render 失败时再次保留真实错误；run 结束允许 stop 的 UNAVAILABLE 覆盖 generic FAILED/REJECTED。设备丢失测试在第三帧后注入故障并等待 worker UNAVAILABLE，连续 **20/20 PASS**，不再被 generic FAILED 或 REJECTED 替代。
+- **正向 drain**：`voice_drain` 先完成一个 World 包，再在 peer 保持连接时预填 8 帧，第二个 run 得到 produced=sent=8、gaps=0、send_failures=0。临时删除 stop 中 `remote_outbound_pop` 后得到 capture=8、sent=0 且 peer 失败，已恢复。真实 peer 独立接收并解码这些帧，不是测试 hook 伪造发送成功。
+- **采集选项**：`core_app_remote_capture_create` 直接消费生产 `CoreAppConfig`。自测先证明显式 `--voice-null-capture` 被旧行为拒绝（RED），修正后显式 Null 允许，未知名采集设备 REJECTED，未显式 null capture 时默认 Null fallback 为 UNAVAILABLE 且输出为空。后端 override 仅存在于 `CORE_APP_REMOTE_TESTING`，生产配置路径不变。删除 fallback 检查的变异也已 RED 并恢复。
+- **复验**：边界修复后的普通 focused **13/13 PASS（17.48 秒）**，ASan+UBSan focused **13/13 PASS（52.06 秒）**，无 sanitizer/leak 诊断。最终 normal focused 再次 **13/13 PASS（17.48 秒）**。CI 静态复算仍为 71 个唯一名称，全部有注册项。
+- **首轮完整门禁**：代码 HEAD `c181bc60` 的默认全部目标与 29 个显式 fuzz 目标构建成功，完整 CTest **724 = 720 PASS + 4 SKIP + 0 FAIL（433.27 秒）**，七项合同 **7/7 PASS（222.74 秒）**。该轮发生在上述评审修复之前，不能冒充最终 HEAD；最终文档 HEAD 和合并结果须重新完整复验。真实设备、听测和远端 Snowflake 仍 NOT RUN。
