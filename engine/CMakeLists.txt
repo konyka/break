@@ -2074,8 +2074,8 @@ target_link_libraries(core_app_runtime PUBLIC
 target_link_libraries(core_app_runtime PUBLIC core_app_movie)
 add_executable(core_app apps/core_app/main.c apps/core_app/core_app_gpu.c
     apps/core_app/core_app_mesh.c)
-target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context
-    core_app_remote_voice m)
+target_link_libraries(core_app PRIVATE core_app_runtime core_app_network core_app_prediction_context m)
+target_link_libraries(core_app PRIVATE core_app_remote_voice)
 if(TARGET break_crash)
     target_link_libraries(core_app PRIVATE core_app_diagnostics)
     target_compile_definitions(core_app PRIVATE CORE_APP_CRASH_CONTEXT=1)
