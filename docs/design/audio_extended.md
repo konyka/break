@@ -484,3 +484,10 @@ remote client 除 `0x4007` 的 `BreakVoiceMixer` 外，现还用独立 `BreakVoi
 真实 peer 用独立 `BreakVoiceReceiver` 解码至少 20 帧，三进程生产回路再由服务端 relay 给另一个客户端并播放。普通与 ASan+UBSan focused 均 **13/13 PASS**，上传回路各连续 20 次通过。测试覆盖实际发送失败计数、正常 CLOSED、无来源 echo、队列未发余量和 capture/输出销毁顺序。
 
 这些是 fake backend、合成波形与 null 输出证据，不是麦克风、扬声器、真实听测或 Opus 验收。多声道 AEC、空间化与真实设备验证仍开放。
+
+
+## 补充（2026-12-24）：上行关闭与采集后端边界
+
+停止发送时区分 OK drain、FAILED/CLOSED 保留未发帧和 worker 原始错误。未发帧允许队列容量加一，因为当前弹出帧也可能未发送；这不是新增缓冲。正常 OK 的 live transport drain 由真实 peer 验证 produced=sent=8，设备丢失则保留 worker UNAVAILABLE。
+
+显式 `--voice-null-capture` 提供合法静音输入；默认后端退回 Null 而未显式选择时返回 UNAVAILABLE，未知名称返回 REJECTED。所有 backend override 仅用于测试，不能将这些结果提升为真实设备、听测或空间化证据。

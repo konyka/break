@@ -17833,3 +17833,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **采集选项**：`core_app_remote_capture_create` 直接消费生产 `CoreAppConfig`。自测先证明显式 `--voice-null-capture` 被旧行为拒绝（RED），修正后显式 Null 允许，未知名采集设备 REJECTED，未显式 null capture 时默认 Null fallback 为 UNAVAILABLE 且输出为空。后端 override 仅存在于 `CORE_APP_REMOTE_TESTING`，生产配置路径不变。删除 fallback 检查的变异也已 RED 并恢复。
 - **复验**：边界修复后的普通 focused **13/13 PASS（17.48 秒）**，ASan+UBSan focused **13/13 PASS（52.06 秒）**，无 sanitizer/leak 诊断。最终 normal focused 再次 **13/13 PASS（17.48 秒）**。CI 静态复算仍为 71 个唯一名称，全部有注册项。
 - **首轮完整门禁**：代码 HEAD `c181bc60` 的默认全部目标与 29 个显式 fuzz 目标构建成功，完整 CTest **724 = 720 PASS + 4 SKIP + 0 FAIL（433.27 秒）**，七项合同 **7/7 PASS（222.74 秒）**。该轮发生在上述评审修复之前，不能冒充最终 HEAD；最终文档 HEAD 和合并结果须重新完整复验。真实设备、听测和远端 Snowflake 仍 NOT RUN。
+
+
+## 语音上行最终门禁与远端收据（2026-12-24）
+
+- **构建合同修正**：最终隔离 HEAD `f8ec70dc` 的完整 CTest **724 = 720 PASS + 4 SKIP + 0 FAIL（425.25 秒）**，七项合同 **7/7（222.25 秒）**。此前 `core_app` 单行链接声明被新增依赖拆开，命名合同失败；恢复原行并单独追加 `core_app_remote_voice` 后，命名与 CTest 配置合同通过。未放宽合同或删除依赖。
+- **主工作树复验**：同一提交 fast-forward 后首次完整 CTest 的既有 `test_core_app_network_remote_level_user_move` 失败；同一主工作树同一提交单独连续 **20/20 PASS**，未复现产品缺陷或归因给本切片。按门禁重新运行完整 CTest，最终 **724 = 720 PASS + 4 SKIP + 0 FAIL（427.66 秒）**，七项合同 **7/7 PASS（218.37 秒）**。四个既有条件 SKIP 不计通过，fuzz label 为 **37**，Git 台账 **63 rows，0 findings**。
+- **首轮推送**：`b674b9b6..f8ec70dc` 普通 fast-forward 推送，`ls-remote` 与本地一致，未强推或创建合并提交。主 CI run `51540217569` 为 **completed/failure**，共 **22 success + 3 skipped + 3 cancelled，0 个产品失败作业**；Windows MinGW GCC 为 success。取消项为 macOS Redis、macOS native Metal 和 iOS Metal build-only，均零步骤且注解为 hosted runner 多次未接收并附 arm64 容量提示，不记为产品失败或完整矩阵通过。
+- **Windows/Proton/QUIC**：`windows-d3d12` run `51540217582` 为 **completed/success**；`proton-d3d12` run `51543412412` 与 `proton-compat` 均 **completed/success**。一次 Windows watch 因 GitHub API EOF 失败，但 run 本身最终 success，未误记为产品失败。QUIC run `51540217536` 的 macOS 作业零步骤取消，故 **NOT RUN**。
+- **Snowflake 边界**：job `159287074199` 为 success，但仅 checkout、read-access 检查和 unavailable receipt 成功；私有 Snowflake checkout、Configure、Build、全部网络合同和 fuzz 均 skipped。远端 Snowflake 网络验收仍 **NOT RUN**，本机真实 peer 与三进程证据不提升为远端验收。
+- **最终边界**：`agent-950` 已给出 Ready to merge: Yes，三个 Important 和剩余 Minor 均 ADDRESSED。真实麦克风、扬声器、听测、跨机、Opus、空间化和完整 CryENGINE parity 仍未完成。`#326` 未复现、未归因，长期目标继续 active。最终状态提交须重新完整复验后再推送，不预写其自身 SHA 或 CI 结果。

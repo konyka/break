@@ -993,3 +993,10 @@ Controller 随后在 clean committed HEAD `4757c8a4` 完整构建并运行未过
 TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 server received/relayed=0 和 fake 未带 relay 未明确拒绝。真实 peer 独立解码 20 帧并覆盖 fake threaded worker；真实三进程 sender→server→receiver 验证至少 20 帧、发送端无 echo、接收端非零 PCM 和完整 playback 计数。普通与 ASan+UBSan focused 均 **13/13 PASS**，两个上传回路各连续 20 次通过。去掉启动、fake 注入或实际发送、失败计成功、runner 不创建 capture 均判红；提前销毁 capture/AudioSystem 在 ASan 下精确报 use-after-free。
 
 `test_core_app_network_remote_voice_upload` 和 `test_core_app_network_remote_voice_uplink` 已加入 Snowflake 选择，当前选择数为 71，只是配置，不是远端执行证据。真实麦克风、扬声器、听测、跨机、Opus 和空间化仍 NOT RUN。完整 CTest、最终合同与远端结果以 `Implementation_Status.md` 的实际记录为准。
+
+
+## 补充（2026-12-24）：语音上行评审边界修正
+
+独立审查后，未发帧口径改为队列容量加一（当前 17）：16 个 SPSC 项加当前已弹出未发项，边界自测精确产生 produced=17、sent=0、send_failures=0。threaded worker 原始错误先于 fake inject 返回，stop 的 UNAVAILABLE 可覆盖 generic FAILED/REJECTED。`voice_drain` 在 peer 保持连接时验证 produced=sent=8，删除 stop 中 pop 会同时使客户端和 peer 失败。
+
+`core_app_remote_capture_create` 直接消费生产配置：显式 `--voice-null-capture` 允许 Null 输入，未知名采集设备 REJECTED，未显式 Null 时默认 Null fallback 为 UNAVAILABLE 且输出为空。后端 override 只在测试构建中启用，生产路径不变。`agent-950` 最终 Ready to merge: Yes，无剩余 Critical/Important/Minor。

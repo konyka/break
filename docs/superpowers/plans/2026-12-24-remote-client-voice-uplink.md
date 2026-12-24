@@ -62,7 +62,7 @@ Spec: `docs/superpowers/specs/2026-12-24-remote-client-voice-uplink-design.md`.
 - Produces: `core_app_voice_default_config(playback,capture)`, borrowed `voice_capture`, `voice_reference`, `voice_capture_threaded`, four upload stats, and threaded `0x4006` upload.
 - Deliberately deferred: production CLI object creation, so Task 2 gets a real zero-upload RED.
 
-- [ ] **Step 1: Configure isolation, share defaults and append zero-compatible scaffolding**
+- [x] **Step 1: Configure isolation, share defaults and append zero-compatible scaffolding**
 
 Create an isolated worktree after the committed design/plan. Configure:
 
@@ -95,7 +95,7 @@ bool voice_capture_threaded;
 
 Add zero assertions to the existing stats-only `voice_mix` contract. Run the existing voice_mix, native receiver/playback, self-test, `test_core_app_voice` and voice receiver/mixer tests as the baseline.
 
-- [ ] **Step 2: Add the real-peer threaded upload test**
+- [x] **Step 2: Add the real-peer threaded upload test**
 
 Add a `voice_upload` peer mode. It must use the existing snapshot/full/ACK prelude, then read 20 envelopes with `BREAK_NET_MESSAGE_ID_CORE_VOICE`/v1. Push each payload into a real `BreakVoiceReceiver` configured for 48 kHz mono/480 samples/40 ms jitter. Require exactly 20 accepted frames, no invalid frames and non-silent decoded output after a bounded flush. Set `peer.bounded_reads=true` for this mode so the old client fails in about three seconds rather than hanging.
 
@@ -110,7 +110,7 @@ Add a driver `voice_upload` mode that:
 
 Add `apps/core_app/core_app_voice.c` to `core_app_remote_test` sources so the driver uses the real pump/worker, not a stub. Append `runtime_core engine` to the final `test_core_app_remote_driver` link libraries, matching the existing runtime-bus/profiler archive-link requirements; do not rely on a duplicate `engine` in the static library's transitive interface. Register `test_core_app_network_remote_voice_upload` with labels `network;snowflake;core_app;voice` and timeout 180. Add it to the Snowflake selection and set registration/execution counts to 70.
 
-- [ ] **Step 3: Observe real upload RED**
+- [x] **Step 3: Observe real upload RED**
 
 ```bash
 cmake --build build-voice-uplink --target \
@@ -121,7 +121,7 @@ ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error \
 
 Expected: peer times out waiting for `0x4006`, client has zero capture/sent stats because current remote code never starts or pumps capture. This is the qualifying RED; do not return fake success from the driver.
 
-- [ ] **Step 4: Implement remote upload lifecycle**
+- [x] **Step 4: Implement remote upload lifecycle**
 
 Confirm the Step 1 shared `core_app_voice_default_config` preserves every aligner/drift/processor value and that both production callers use it; do not introduce a second parameter set.
 
@@ -153,7 +153,7 @@ Implement fake 480-frame 440 Hz injection and 480-frame reference render on ever
 
 At run end, stop capture and join worker before draining. Drain only when the run result is `BREAK_RUNTIME_OK`; FAILED or CLOSED must stop without retrying failed frames or sending later queued frames. Preserve a genuine stop/worker error. Normalize ordinary CLOSED only after this stop handling, then perform the existing inbound flush and final stats. `core_app_remote_destroy` must stop a non-NULL borrowed capture on failed/unentered-run paths, but never destroy it.
 
-- [ ] **Step 5: Run GREEN and existing voice regressions**
+- [x] **Step 5: Run GREEN and existing voice regressions**
 
 ```bash
 cmake --build build-voice-uplink --target \
@@ -165,7 +165,7 @@ ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error \
 
 Expected: 12/12 PASS, including both legacy relay playback regressions. Real peer independently decodes 20 frames and fake worker joins cleanly. Old no-upload configs retain zero new fields.
 
-- [ ] **Step 6: Run mutations and commit**
+- [x] **Step 6: Run mutations and commit**
 
 Independently verify and restore: do not start capture after welcome; skip fake injection/render; do not call `remote_send_envelope`; count failed sends as success; do not stop/join before draining. Require the real-peer test or a lifecycle/ASan check to fail for each, restore, and rerun Task 1 Step 5. Then commit:
 
@@ -195,7 +195,7 @@ git commit -m "core_app: upload remote client voice"
 - Consumes: Task 1 config/start/pump/send/stop implementation.
 - Produces: `--connect --voice-relay --voice=fake|device` with production ownership and validation; default off remains unchanged.
 
-- [ ] **Step 1: Add the production three-process test and option rejection**
+- [x] **Step 1: Add the production three-process test and option rejection**
 
 Extend `test_core_app_remote_launch.cmake` with optional `CLIENT_VOICE` and `CLIENT_VOICE_CAPTURE_DEVICE` forwarding.
 
@@ -218,7 +218,7 @@ Register `test_core_app_network_remote_voice_uplink` and include both new tests 
 
 Extend `test_core_app_remote_voice_options.cmake` with remote `--voice=fake --audio=null` but no `--voice-relay`; require exit 2 and an explicit `--voice=fake|device requires --voice-relay` diagnostic before connecting. Preserve record, unknown output and Null-output assertions.
 
-- [ ] **Step 2: Observe production CLI RED**
+- [x] **Step 2: Observe production CLI RED**
 
 ```bash
 cmake --build build-voice-uplink --target core_app -j16
@@ -228,7 +228,7 @@ ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error \
 
 Expected: the three processes run, but sender capture/sent, server received/relayed and receiver relays remain zero because the runner never creates `CoreAppVoice`. The no-relay fake invocation lacks the new explicit rejection. These are two independent RED contracts.
 
-- [ ] **Step 3: Implement CLI validation and object ownership**
+- [x] **Step 3: Implement CLI validation and object ownership**
 
 Inside remote validation, reject non-off `voice_mode` without `voice_relay`. Change `run_remote_client` to accept the existing `const CoreAppConfig *app_config`, using its `audio_mode`, `audio_device_name`, voice mode and voice processing options instead of disconnected parameters.
 
@@ -241,7 +241,7 @@ After creating the optional playback system:
 
 Use one cleanup path that stops/destroys client before `core_app_voice_destroy(capture)`, fake reference and output AudioSystem. Early playback failures occur before capture allocation; every later error uses full cleanup. Leave all fields NULL/false when voice mode is off.
 
-- [ ] **Step 4: Run production GREEN and compatibility regressions**
+- [x] **Step 4: Run production GREEN and compatibility regressions**
 
 ```bash
 cmake --build build-voice-uplink --target \
@@ -253,7 +253,7 @@ ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error \
 
 Expected: 13/13 PASS, including both legacy relay playback regressions. Sender generates at least 20 real BRV2 frames, server relays them only to the other client, receiver plays non-silent PCM, and source client gets no echo.
 
-- [ ] **Step 5: Verify ownership mutations and commit**
+- [x] **Step 5: Verify ownership mutations and commit**
 
 Independently verify and restore: runner does not create capture; capture destroyed before remote client; fake reference destroyed before client; output AudioSystem destroyed before client. The first must reproduce the production RED, and the lifetime mutations must fail under ASan in Task 3. Restore and rerun normal focused tests, then commit:
 
@@ -308,7 +308,7 @@ ctest --test-dir build-voice-uplink-asan --output-on-failure --no-tests=error \
 
 Expected: 13/13 PASS, no sanitizer/leak diagnostics. Record each premature capture/reference/output destruction diagnostic, restore and rerun this full set. Do not call fake threaded evidence a real microphone test.
 
-- [ ] **Step 3: Build all targets/fuzz and run full CTest**
+- [x] **Step 3: Build all targets/fuzz and run full CTest**
 
 ```bash
 cmake --build build-voice-uplink -j16
@@ -329,7 +329,7 @@ ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error -j3
 
 Expected: **724** registrations after two new tests, only four established conditional skips. Record actual results and fuzz label 37; do not hide failures behind focused reruns.
 
-- [ ] **Step 4: Run seven contracts and commit documentation**
+- [x] **Step 4: Run seven contracts and commit documentation**
 
 ```bash
 ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error \
@@ -340,11 +340,11 @@ git diff --check origin/master...HEAD
 
 Expected: 7/7 PASS and 63 Git rows with zero findings. Record exact RED/GREEN, mutations, sanitizer and full-suite results in `Implementation_Status.md`, update spec status and plan checkboxes, and commit with `docs: record remote voice uplink`.
 
-- [ ] **Step 5: Reverify final documentation HEAD and merge result**
+- [x] **Step 5: Reverify final documentation HEAD and merge result**
 
 Require a clean isolated worktree and rerun default/fuzz builds, full CTest and seven contracts on the exact documentation HEAD. Fast-forward `master` to that SHA and repeat on merged result. Request independent review before merge; fix Critical/Important findings and verify their resolution. Then remove only this slice's worktree and branch after all pushes. Do not force-push or create a merge commit.
 
-- [ ] **Step 6: Push and inspect actual remote jobs**
+- [x] **Step 6: Push and inspect actual remote jobs**
 
 ```bash
 git fetch origin
