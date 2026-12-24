@@ -558,14 +558,9 @@ void deferred_begin_gbuffer(DeferredSystem *sys, RHIDevice *dev, RHICmdBuffer *c
     rhi_cmd_clear_depth(cmd);
     /* R644: no rhi_cmd_set_viewport here. The MRT bind already installs the
      * full-target OFFSCREEN viewport (memory row 0 = NDC y -1, the convention
-     * every other offscreen pass and the lighting pass's uv rely on).
-     * rhi_cmd_set_viewport is the RHI's swapchain-oriented +Y-up viewport:
-     * on D3D12 it is the opposite height sign of the offscreen default
-     * (Vulkan now keeps the offscreen convention for it on offscreen
-     * targets, see rhi_vk.c), so it stored the G-Buffer upside down relative to the
-     * lighting pass and mirrored the winding -- D3D12 culled the whole
-     * scene, Vulkan lit it from a flipped G-Buffer. GL sets the same
-     * viewport in the bind (gl_set_fbo_pass_state), so it is unaffected. */
+     * every other offscreen pass and the lighting pass's uv rely on). The
+     * explicit entry follows the bound target's row convention on every
+     * backend, so no additional viewport call is needed. */
 
     rhi_cmd_bind_pipeline(cmd, sys->gbuffer_pipeline);
 }
