@@ -381,7 +381,7 @@ git commit -m "ecs: publish component-filtered world views"
 - Consumes: Task 2 的两个 Session 联合视图入口。
 - Produces: `BreakRuntimeWorldSessionConfig.publish_keep_component`，与既有 `publish_keep` 共用每连接上下文。
 
-- [ ] **Step 1: 写 Runtime 行为 RED**
+- [x] **Step 1: 写 Runtime 行为 RED**
 
 复用 `ScopeCut`、`g_scope_below/g_scope_above` 和 `scope_user_for_key`，新增：
 
@@ -422,7 +422,7 @@ config.publish_keep_user_for = scope_user_for_key;
 3. `runtime_component_resume_keeps_attempt_and_does_not_refilter`：复用现有 full-queue OVERLOAD 方法；adapter resolver 可以按旧合同执行，但实体/组件谓词次数在 resume 前后不变，attempt target id 不变。
 4. `runtime_component_filter_requires_source_and_any_predicate`：无 publication/log 且 `publish_keep_component` 非空时 create 返回 NULL；无两个谓词但只有 resolver 时也返回 NULL；只有组件谓词且有 log 时成功。
 
-- [ ] **Step 2: 运行并取得 RED**
+- [x] **Step 2: 运行并取得 RED**
 
 ```bash
 cmake --build build-prediction-identity --target test_runtime_world_session -j16
@@ -430,7 +430,7 @@ cmake --build build-prediction-identity --target test_runtime_world_session -j16
 
 预期：`publish_keep_component` 不是 `BreakRuntimeWorldSessionConfig` 成员的编译错误。
 
-- [ ] **Step 3: 接入 Runtime 配置和两条发布路径**
+- [x] **Step 3: 接入 Runtime 配置和两条发布路径**
 
 在 public config 和私有 adapter 同名字段添加：
 
@@ -468,7 +468,7 @@ filter.user = keep_user;
 
 publication 调用 `break_world_session_publish_snapshot_view_id(adapter->session, connection->key, lease->snapshot, lease->level_generation, &filter, &target_id, &target_tick)`；log 调用 `break_world_session_publish_from_log_view(adapter->session, connection->key, adapter->log, connection->reader, level, &filter, NULL)`。两个谓词都为空时继续原来的 NULL-filter 调用。不得移动现有 resume、epoch 记账、ACK gate 或 continuation 代码。
 
-- [ ] **Step 4: 运行 Runtime GREEN 与 Session 回归**
+- [x] **Step 4: 运行 Runtime GREEN 与 Session 回归**
 
 ```bash
 cmake --build build-prediction-identity --target \
@@ -479,7 +479,7 @@ ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error 
 
 预期：四项 PASS，四个新测试执行成功。
 
-- [ ] **Step 5: 变异验证并提交**
+- [x] **Step 5: 变异验证并提交**
 
 验证只接 publication、只接 log、误用全局上下文、resume 重滤和无数据源接受组件谓词均 RED；恢复后重跑 Step 4。
 

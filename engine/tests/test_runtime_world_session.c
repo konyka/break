@@ -201,6 +201,49 @@ static void *scope_user_for_key(void *ctx, u64 connection_key)
     return connection_key == KEY_A ? (void *)&g_scope_below : (void *)&g_scope_above;
 }
 
+static u32 g_component_calls;
+
+static bool scope_keep_component(void *user, const BreakWorldSnapshot *snapshot,
+                                 Entity entity, ComponentType component)
+{
+    const ScopeCut *cut = (const ScopeCut *)user;
+    (void)snapshot;
+    (void)entity;
+    (void)component;
+    g_component_calls++;
+    return cut && cut->below ? false : true;
+}
+
+static BreakWorldSnapshot *component_view_for_key(const BreakWorldSnapshot *target, u64 key)
+{
+    BreakWorldSnapshotViewFilter filter = {0};
+    filter.keep_component = scope_keep_component;
+    filter.user = scope_user_for_key(NULL, key);
+    return break_world_snapshot_filter_view(target, &filter);
+}
+
+static bool snapshot_has_component(const BreakWorldSnapshot *snapshot, Entity entity)
+{
+    const void *bytes = NULL;
+    usize size = 0u;
+    return break_world_snapshot_component_bytes(snapshot, entity, TEST_COMPONENT, &bytes, &size);
+}
+
+static bool fixture_attach_publication_component(
+    Fixture *fixture, u32 max_connections, BreakWorldSnapshotPublication *publication)
+{
+    BreakRuntimeWorldSessionConfig config;
+    memset(&config, 0, sizeof(config));
+    config.session = fixture->session;
+    config.bus = fixture->bus;
+    config.max_connections = max_connections;
+    config.publication = publication;
+    config.publish_keep_component = scope_keep_component;
+    config.publish_keep_user_for = scope_user_for_key;
+    fixture->adapter = break_runtime_world_session_create(&config);
+    return fixture->adapter != NULL;
+}
+
 static bool fixture_attach_publication_keep(Fixture *fixture, u32 max_connections,
                                             BreakWorldSnapshotPublication *publication,
                                             BreakWorldSnapshotEntityFilter keep,
@@ -5219,6 +5262,33 @@ static bool fixture_init_log_keep(Fixture *fixture, u64 level, u32 max_connectio
     return fixture->adapter != NULL;
 }
 
+static bool fixture_init_log_component(Fixture *fixture, u64 level, u32 max_connections,
+                                       u32 budget, u32 log_capacity, bool requires_ready,
+                                       u32 max_unacked)
+{
+    BreakWorldSnapshotLogConfig log_config;
+    BreakRuntimeWorldSessionConfig config;
+    if (!fixture_init_without_adapter(fixture, level)) return false;
+    memset(&log_config, 0, sizeof(log_config));
+    log_config.schema_hash = break_schema_hash(fixture->schemas);
+    log_config.capacity = log_capacity;
+    log_config.max_readers = 8u;
+    fixture->log = break_world_snapshot_log_create(&log_config);
+    if (!fixture->log) return false;
+    memset(&config, 0, sizeof(config));
+    config.session = fixture->session;
+    config.bus = fixture->bus;
+    config.max_connections = max_connections;
+    config.log = fixture->log;
+    config.publish_connection_budget = budget;
+    config.publish_requires_ready = requires_ready;
+    config.publish_log_max_unacked = max_unacked;
+    config.publish_keep_component = scope_keep_component;
+    config.publish_keep_user_for = scope_user_for_key;
+    fixture->adapter = break_runtime_world_session_create(&config);
+    return fixture->adapter != NULL;
+}
+
 static bool fixture_init_log_gated(Fixture *fixture, u64 level, u32 max_connections,
                                    u32 budget, u32 log_capacity, bool requires_ready,
                                    u32 max_unacked)
@@ -6230,6 +6300,225 @@ TEST(publish_log_keep_resolves_the_user_for_every_epoch_of_one_drain)
     fixture_dispose(&fixture);
 }
 
+TEST(runtime_publication_component_filter_scopes_each_connection)
+{
+    Fixture fixture;
+    BreakWorldSnapshotPublicationConfig publication_config;
+    BreakWorldSnapshot *target;
+    BreakWorldSnapshot *a_view;
+    BreakWorldSnapshot *b_view;
+    BreakWorldSessionSenderState a_state;
+    BreakWorldSessionSenderState b_state;
+    Entity first;
+    Entity second;
+    Value *component;
+    u64 a_epoch = 0u;
+    u64 b_epoch = 0u;
+    usize drained = 0u;
+
+    ASSERT_TRUE(fixture_init_without_adapter(&fixture, 7u));
+    memset(&publication_config, 0, sizeof(publication_config));
+    publication_config.schema_hash = break_schema_hash(fixture.schemas);
+    publication_config.level_generation = 7u;
+    fixture.publication = break_world_snapshot_publication_create(&publication_config);
+    ASSERT_NOT_NULL(fixture.publication);
+    ASSERT_TRUE(fixture_attach_publication_component(&fixture, 2u, fixture.publication));
+    first = world_create_entity(fixture.world);
+    second = world_create_entity(fixture.world);
+    component = (Value *)world_add_component(fixture.world, first, TEST_COMPONENT);
+    ASSERT_NOT_NULL(component);
+    component->value = 10u;
+    component = (Value *)world_add_component(fixture.world, second, TEST_COMPONENT);
+    ASSERT_NOT_NULL(component);
+    component->value = 200u;
+    target = break_world_snapshot_build(fixture.world, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(target);
+    a_view = component_view_for_key(target, KEY_A);
+    b_view = component_view_for_key(target, KEY_B);
+    ASSERT_NOT_NULL(a_view);
+    ASSERT_NOT_NULL(b_view);
+    ASSERT_EQ(break_world_snapshot_entity_count(a_view), 2u);
+    ASSERT_EQ(break_world_snapshot_entity_count(b_view), 2u);
+    ASSERT_FALSE(snapshot_has_component(a_view, first));
+    ASSERT_FALSE(snapshot_has_component(a_view, second));
+    ASSERT_TRUE(snapshot_has_component(b_view, first));
+    ASSERT_TRUE(snapshot_has_component(b_view, second));
+
+    ASSERT_TRUE(open_connection(&fixture, KEY_A, 7u, &a_epoch));
+    ASSERT_TRUE(open_connection(&fixture, KEY_B, 7u, &b_epoch));
+    ASSERT_TRUE(break_world_snapshot_publication_publish(fixture.publication, target, 7u));
+    ASSERT_EQ(submit_current(&fixture, 7u, 0u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_runtime_world_session_drain(fixture.adapter, 1u, &drained),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_A, &a_state));
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_B, &b_state));
+    ASSERT_TRUE(control_via_adapter(&fixture, BREAK_RUNTIME_WORLD_COMMAND_ACK, KEY_A, a_epoch,
+                                    7u, a_state.next_delta_id - 1u, a_view, 0u));
+    ASSERT_TRUE(control_via_adapter(&fixture, BREAK_RUNTIME_WORLD_COMMAND_ACK, KEY_B, b_epoch,
+                                    7u, b_state.next_delta_id - 1u, b_view, 0u));
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_A, &a_state));
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_B, &b_state));
+    ASSERT_EQ(a_state.confirmed_snapshot_id, break_world_snapshot_id(a_view));
+    ASSERT_EQ(b_state.confirmed_snapshot_id, break_world_snapshot_id(b_view));
+    ASSERT_NEQ(a_state.confirmed_snapshot_id, break_world_snapshot_id(target));
+
+    break_world_snapshot_release(b_view);
+    break_world_snapshot_release(a_view);
+    break_world_snapshot_release(target);
+    fixture_dispose(&fixture);
+}
+
+static BreakWorldSnapshot *log_publish_component_pair(Fixture *fixture, LogKeepPair *pair,
+                                                      u32 low_value, u32 high_value, u64 tick)
+{
+    Value *low = (Value *)world_get_component(fixture->world, pair->low, TEST_COMPONENT);
+    Value *high = (Value *)world_get_component(fixture->world, pair->high, TEST_COMPONENT);
+    BreakWorldSnapshot *target;
+    if (!low || !high) return NULL;
+    low->value = low_value;
+    high->value = high_value;
+    target = break_world_snapshot_build(fixture->world, fixture->schemas, tick);
+    if (!target) return NULL;
+    if (break_world_snapshot_log_publish(fixture->log, target, NULL) !=
+        BREAK_WORLD_SNAPSHOT_LOG_OK) {
+        break_world_snapshot_release(target);
+        return NULL;
+    }
+    return target;
+}
+
+TEST(runtime_log_component_filter_scopes_every_epoch)
+{
+    Fixture fixture;
+    LogKeepPair pair;
+    BreakWorldSessionStats world;
+    u64 a_epoch = 0u;
+    u64 b_epoch = 0u;
+
+    ASSERT_TRUE(fixture_init_log_component(&fixture, 7u, 2u, 0u, 8u, false, 0u));
+    ASSERT_TRUE(log_keep_pair_create(&fixture, &pair));
+    ASSERT_TRUE(open_connection(&fixture, KEY_A, 7u, &a_epoch));
+    ASSERT_TRUE(open_connection(&fixture, KEY_B, 7u, &b_epoch));
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakWorldSnapshot *target = log_publish_component_pair(&fixture, &pair,
+                                                                 10u + i, 200u + i, 10u + i);
+        BreakWorldSnapshot *a_view = target ? component_view_for_key(target, KEY_A) : NULL;
+        BreakWorldSnapshot *b_view = target ? component_view_for_key(target, KEY_B) : NULL;
+        ASSERT_NOT_NULL(target);
+        ASSERT_NOT_NULL(a_view);
+        ASSERT_NOT_NULL(b_view);
+        ASSERT_EQ(break_world_snapshot_entity_count(a_view), 2u);
+        ASSERT_EQ(break_world_snapshot_entity_count(b_view), 2u);
+        ASSERT_TRUE(log_notice_drain(&fixture));
+        ASSERT_TRUE(log_ack_view(&fixture, KEY_A, a_epoch, 7u, a_view));
+        ASSERT_TRUE(log_ack_view(&fixture, KEY_B, b_epoch, 7u, b_view));
+        break_world_snapshot_release(b_view);
+        break_world_snapshot_release(a_view);
+        break_world_snapshot_release(target);
+    }
+    break_world_session_stats(fixture.session, &world);
+    ASSERT_EQ(world.published_full_packets, 2u);
+    ASSERT_EQ(world.published_delta_packets, 2u);
+    ASSERT_EQ(world.need_full_packets, 0u);
+    ASSERT_EQ(world.rejected_packets, 0u);
+    ASSERT_EQ(break_runtime_world_session_pending(fixture.adapter), 0u);
+    fixture_dispose(&fixture);
+}
+
+TEST(runtime_component_resume_keeps_attempt_and_does_not_refilter)
+{
+    Fixture fixture;
+    BreakWorldSnapshotPublicationConfig publication_config;
+    BreakWorldSnapshot *target;
+    BreakWorldSnapshot *expected;
+    BreakWorldSessionSenderState state;
+    Entity entity;
+    Value *component;
+    u64 epoch = 0u;
+    usize drained = 0u;
+    u32 calls_after_overload;
+
+    ASSERT_TRUE(fixture_init_without_adapter(&fixture, 7u));
+    memset(&publication_config, 0, sizeof(publication_config));
+    publication_config.schema_hash = break_schema_hash(fixture.schemas);
+    publication_config.level_generation = 7u;
+    fixture.publication = break_world_snapshot_publication_create(&publication_config);
+    ASSERT_NOT_NULL(fixture.publication);
+    ASSERT_TRUE(fixture_attach_publication_component(&fixture, 1u, fixture.publication));
+    entity = world_create_entity(fixture.world);
+    component = (Value *)world_add_component(fixture.world, entity, TEST_COMPONENT);
+    ASSERT_NOT_NULL(component);
+    component->value = 10u;
+    target = break_world_snapshot_build(fixture.world, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(target);
+    expected = component_view_for_key(target, KEY_A);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_TRUE(open_connection(&fixture, KEY_A, 7u, &epoch));
+    ASSERT_TRUE(break_world_snapshot_publication_publish(fixture.publication, target, 7u));
+    for (u32 i = 0u; i < BREAK_NET_OUTBOUND_QUEUE_CAPACITY; ++i) {
+        ASSERT_EQ(break_net_reactor_send(fixture.reactor, KEY_A, BREAK_NET_MESSAGE_ID_PING, 1u,
+                                         "x", 1u),
+                  BREAK_NET_SEND_OK);
+    }
+    g_component_calls = 0u;
+    ASSERT_EQ(submit_current(&fixture, 7u, 0u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_runtime_world_session_drain(fixture.adapter, 1u, &drained),
+              BREAK_RUNTIME_OVERLOAD);
+    ASSERT_TRUE(g_component_calls > 0u);
+    calls_after_overload = g_component_calls;
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_A, &state));
+    ASSERT_TRUE(state.attempt_pending);
+    ASSERT_EQ(state.attempt_target_snapshot_id, break_world_snapshot_id(expected));
+
+    g_scope_below.below = false;
+    clear_outbound(&fixture);
+    ASSERT_EQ(submit_current(&fixture, 7u, 0u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_runtime_world_session_drain(fixture.adapter, 1u, &drained),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(g_component_calls, calls_after_overload);
+    ASSERT_TRUE(break_world_session_sender_state(fixture.session, KEY_A, &state));
+    ASSERT_FALSE(state.attempt_pending);
+    g_scope_below.below = true;
+    break_world_snapshot_release(expected);
+    break_world_snapshot_release(target);
+    fixture_dispose(&fixture);
+}
+
+TEST(runtime_component_filter_requires_source_and_any_predicate)
+{
+    Fixture fixture;
+    BreakRuntimeWorldSessionConfig config;
+    BreakWorldSnapshotLogConfig log_config;
+    BreakRuntimeWorldSession *adapter;
+
+    ASSERT_TRUE(fixture_init_without_adapter(&fixture, 7u));
+    memset(&config, 0, sizeof(config));
+    config.session = fixture.session;
+    config.bus = fixture.bus;
+    config.publish_keep_component = scope_keep_component;
+    ASSERT_TRUE(break_runtime_world_session_create(&config) == NULL);
+
+    memset(&config, 0, sizeof(config));
+    config.session = fixture.session;
+    config.bus = fixture.bus;
+    config.publish_keep_user_for = scope_user_for_key;
+    ASSERT_TRUE(break_runtime_world_session_create(&config) == NULL);
+
+    memset(&log_config, 0, sizeof(log_config));
+    log_config.schema_hash = break_schema_hash(fixture.schemas);
+    log_config.capacity = 4u;
+    log_config.max_readers = 4u;
+    fixture.log = break_world_snapshot_log_create(&log_config);
+    ASSERT_NOT_NULL(fixture.log);
+    config.log = fixture.log;
+    ASSERT_TRUE(break_runtime_world_session_create(&config) == NULL);
+    config.publish_keep_component = scope_keep_component;
+    adapter = break_runtime_world_session_create(&config);
+    ASSERT_NOT_NULL(adapter);
+    ASSERT_TRUE(break_runtime_world_session_destroy(adapter));
+    fixture_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
 RUN_TEST(export_metrics_mirrors_adapter_counters_as_idempotent_gauges);
 RUN_TEST(publish_notice_layout_submit_and_external_bus_contract);
@@ -6313,4 +6602,8 @@ RUN_TEST(coordinator_abandon_failed_join_allows_manual_destroy);
     RUN_TEST(publish_log_keep_max_unacked_holds_each_view_until_its_ack);
     RUN_TEST(publish_log_keep_overload_resume_sends_the_original_view);
     RUN_TEST(publish_log_keep_resolves_the_user_for_every_epoch_of_one_drain);
+    RUN_TEST(runtime_publication_component_filter_scopes_each_connection);
+    RUN_TEST(runtime_log_component_filter_scopes_every_epoch);
+    RUN_TEST(runtime_component_resume_keeps_attempt_and_does_not_refilter);
+    RUN_TEST(runtime_component_filter_requires_source_and_any_predicate);
 TEST_MAIN_END()

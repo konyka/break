@@ -72,6 +72,10 @@ typedef struct {
      * the adapter tracks each connection's filtered-view identity; with a log
      * the session's per-connection history already holds the sent view. */
     BreakWorldSnapshotEntityFilter publish_keep;
+    /* Optional component cull of each admitted entity, evaluated after
+     * publish_keep against the original snapshot. Uses the same per-connection
+     * context and supports publication and log. NULL keeps every component. */
+    BreakWorldSnapshotComponentFilter publish_keep_component;
     void *(*publish_keep_user_for)(void *ctx, u64 connection_key);
     void *publish_keep_ctx;
     /* Optional reliable per-epoch source (borrowed), mutually exclusive with

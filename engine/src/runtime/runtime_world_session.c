@@ -43,6 +43,7 @@ struct BreakRuntimeWorldSession {
     bool publish_waits_for_ack;
     u32 publish_log_max_unacked;
     BreakWorldSnapshotEntityFilter publish_keep;
+    BreakWorldSnapshotComponentFilter publish_keep_component;
     void *(*publish_keep_user_for)(void *ctx, u64 connection_key);
     void *publish_keep_ctx;
     bool closed;
@@ -387,14 +388,18 @@ static BreakRuntimeError runtime_world_publish_connection(
      * behavior). */
     target_id = lease_id;
     target_tick = lease_tick;
-    if (adapter->publish_keep) {
+    if (adapter->publish_keep || adapter->publish_keep_component) {
+        BreakWorldSnapshotViewFilter filter = {0};
         void *keep_user = adapter->publish_keep_user_for
                               ? adapter->publish_keep_user_for(adapter->publish_keep_ctx,
                                                                connection->key)
                               : adapter->publish_keep_ctx;
-        sent = break_world_session_publish_snapshot_filtered_id(
+        filter.keep_entity = adapter->publish_keep;
+        filter.keep_component = adapter->publish_keep_component;
+        filter.user = keep_user;
+        sent = break_world_session_publish_snapshot_view_id(
             adapter->session, connection->key, lease->snapshot, lease->level_generation,
-            adapter->publish_keep, keep_user, &target_id, &target_tick);
+            &filter, &target_id, &target_tick);
     } else {
         sent = break_world_session_publish_snapshot_filtered_id(
             adapter->session, connection->key, lease->snapshot, lease->level_generation,
@@ -558,16 +563,21 @@ static BreakRuntimeError runtime_world_publish_log(BreakRuntimeWorldSession *ada
         while (runtime_world_log_eligible(connection) && calls < budget &&
                !runtime_world_log_held(adapter, connection)) {
             void *keep_user = NULL;
+            BreakWorldSnapshotViewFilter filter = {0};
             BreakWorldSessionLogResult sent;
-            if (adapter->publish_keep) {
+            if (adapter->publish_keep || adapter->publish_keep_component) {
                 keep_user = adapter->publish_keep_user_for
                                 ? adapter->publish_keep_user_for(adapter->publish_keep_ctx,
                                                                  connection->key)
                                 : adapter->publish_keep_ctx;
+                filter.keep_entity = adapter->publish_keep;
+                filter.keep_component = adapter->publish_keep_component;
+                filter.user = keep_user;
             }
-            sent = break_world_session_publish_from_log_filtered(
+            sent = break_world_session_publish_from_log_view(
                 adapter->session, connection->key, adapter->log, connection->reader, level,
-                adapter->publish_keep, keep_user, NULL);
+                (adapter->publish_keep || adapter->publish_keep_component) ? &filter : NULL,
+                NULL);
             if (sent == BREAK_WORLD_SESSION_LOG_IDLE) break;
             calls++;
             if (sent == BREAK_WORLD_SESSION_LOG_SENT) {
@@ -688,11 +698,13 @@ BreakRuntimeWorldSession *break_runtime_world_session_create(
     }
     if (!config->publication && !config->log &&
         (config->publish_connection_budget != 0u || config->publish_requires_ready ||
-         config->publish_waits_for_ack || config->publish_keep)) {
+         config->publish_waits_for_ack || config->publish_keep ||
+         config->publish_keep_component)) {
         return NULL;
     }
     /* A per-connection user resolver without a filter is a configuration error. */
-    if (!config->publish_keep && config->publish_keep_user_for) return NULL;
+    if (!config->publish_keep && !config->publish_keep_component &&
+        config->publish_keep_user_for) return NULL;
     if (config->publish_connection_budget > 64u) return NULL;
     capacity = config->queue_capacity == 0u
                    ? RUNTIME_WORLD_DEFAULT_QUEUE_CAPACITY
@@ -719,6 +731,7 @@ BreakRuntimeWorldSession *break_runtime_world_session_create(
     adapter->publish_waits_for_ack = config->publish_waits_for_ack;
     adapter->publish_log_max_unacked = config->publish_log_max_unacked;
     adapter->publish_keep = config->publish_keep;
+    adapter->publish_keep_component = config->publish_keep_component;
     adapter->publish_keep_user_for = config->publish_keep_user_for;
     adapter->publish_keep_ctx = config->publish_keep_ctx;
     adapter->next_connection_epoch = 1u;
