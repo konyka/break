@@ -20,7 +20,8 @@
 - 当前视图只按实体过滤，保留实体的全部组件：`engine/src/ecs/world_snapshot.h:29-44`、`engine/src/ecs/world_snapshot.c`。
 - `BreakWorldDelta` 已能表达组件新增与删除：`engine/src/ecs/world_delta.c:125-131,227-231`；BRWD 应用已有 COMPONENT_REMOVE 路径，因此不需要新 wire record。
 - `CoreAppNetPredictionInterest` 已由 `publish_keep_user_for` 按连接重置并携带 slot、AOI、分组和持久身份 scope：`engine/apps/core_app/core_app_net_transport.c:1629-1733`。
-- 现有 legacy publication 与 reliable log 都经过 Runtime adapter；OVERLOAD resume 保留已开始 attempt，可靠日志只有在建立 attempt 后才消费 epoch：`engine/src/runtime/runtime_world_session.c`、`engine/src/ecs/world_session.c`。
+- 本文的 legacy publication 指 Runtime adapter 的共享 publication 路径，与 reliable log 相对。`CoreAppNetTransportConfig.world_use_legacy_publish` 是另一条诊断回退路径，不支持逐连接裁剪，不能与前两者混淆：`engine/apps/core_app/core_app_net_transport.h:62-70,141-145`。
+- 现有 Runtime publication 与 reliable log 都经过 adapter；OVERLOAD resume 保留已开始 attempt，可靠日志只有在建立 attempt 后才消费 epoch：`engine/src/runtime/runtime_world_session.c`、`engine/src/ecs/world_session.c`。
 - `core_app_net_transport_world_prediction_view_for_test` 是 transport 单元测试取得私有视图的入口；它也必须走新组件过滤，否则单元测试会绕过生产语义。
 
 ## 3. 方案比较
@@ -86,7 +87,7 @@ BreakWorldSnapshot *break_world_snapshot_filter_view(
 `BreakRuntimeWorldSessionConfig` 尾部新增可选 `publish_keep_component`，与 `publish_keep` 共用 `publish_keep_ctx` 和 `publish_keep_user_for` 解析出的每连接上下文。
 
 - 任一谓词存在就启用私有视图；只有组件谓词时不过滤实体。
-- `publish_keep_user_for` 可以在任一中存在，继续于每次新发布解析前调用；没有谓词时仍拒绝孤立的 resolver。
+- `publish_keep_user_for` 可以在任一中存在，保持现有每次 publish 调用前解析的合同（包括 OVERLOAD resume）；是否重新构建视图由 Session 的 attempt 状态决定。没有谓词时仍拒绝孤立的 resolver。
 - publication 与 log 都传递同一个联合视图描述；`publish_requires_ready`、公平 continuation、ACK gate、epoch 记账和 rebaseline 规则不变。
 - 配置校验把 `publish_keep_component` 纳入“需要 publication 或 log”的条件，避免无数据源组件视图。
 - adapter 既有只读统计不增加身份字节，也不泄露被过滤的组件。
@@ -99,6 +100,7 @@ BreakWorldSnapshot *break_world_snapshot_filter_view(
 
 - 需要 `--network --world-replication --prediction`，缺前提在启动前失败。
 - 与 `--prediction-anonymous` 组合在启动前拒绝，因为后者已从 schema 移除组件 10，新选项不会有任何效果。
+- transport 配置同时出现 `prediction_identity_self_only` 与 `world_use_legacy_publish` 时拒绝，即使也启用了 reliable publish；这与既有逐连接 interest 规则一致，不宣称支持诊断回退路径。
 - 可与 `--world-client-view`、距离 AOI、固定对象裁剪和 `--prediction-interest-same-group` 组合。
 - remote `--connect` 不接受这个服务端发布策略；help、target contract 和 transport 配置测试覆盖。
 - 默认 false。默认模式与 `--prediction-anonymous` 的 schema、组件注册和发布结果完全不变。
@@ -152,7 +154,7 @@ BreakWorldSnapshot *break_world_snapshot_filter_view(
 
 - publication 下 A 仅看 A 身份，B 仅看 B 身份；无实体谓词时仍建立组件视图。
 - reliable log 每个 epoch 都应用相同规则，full 与 delta 均正确。
-- resolver 只在允许的新发布解析点调用；resume 不重建视图。
+- adapter 可按既有合同在 resume 时解析 user，但 Session 不得再次调用实体/组件谓词或重建视图；用谓词调用次数不变证明。
 - 没有谓词时既有 publication/log 回归不变。
 - 变异：只接 publication、不接 log、误用全局上下文、resume 重滤、无数据源接受组件谓词，均须判红。
 
@@ -163,7 +165,7 @@ BreakWorldSnapshot *break_world_snapshot_filter_view(
 - 两个不同 `key_id` 的连接各自只能读取自己的组件 10；其它槽、未分配槽和无槽视图均无身份。
 - legacy 与 reliable 下迁槽/重连后的新 own slot 正确出现组件 10，其它槽不泄露。
 - 与 same-group/AOI 组合时，实体裁剪结果保持，身份只在组件层隐藏。
-- 默认与全局匿名回归不变；缺少前提、与 anonymous 组合、remote misuse 均明确拒绝。
+- 默认与全局匿名回归不变；缺少前提、与 anonymous 或 `world_use_legacy_publish` 组合、remote misuse 均明确拒绝。
 - `core_app_net_transport_world_prediction_view_for_test` 必须覆盖生产同一过滤逻辑。
 
 扩展真实 Snowflake 测试 harness，使用两个不同 keyring 身份同时连接生产服务端，分别验证 legacy publication 与 reliable log：
