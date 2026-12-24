@@ -549,7 +549,7 @@ ctest --test-dir /home/timeshift/opensource/break/build-brwd-identity-asan \
 
 Expected: 普通 6/6、ASan 6/6，无 sanitizer/leak 诊断。变异“共享 A/B map”“失败仍 ACK”“full 不替换 map”必须在真实回路判红。
 
-- [ ] **Step 4: 更新文档与状态台账**
+- [x] **Step 4: 更新文档与状态台账**
 
 文档写明 v1 兼容、72/17 字节布局、BIND/UNBIND、目标 hash、clone/swap、per-connection 生命周期和真实双 socket 范围。台账新增交付行“BRWD/v2 每连接持久身份接收”，锚点 `world_session_apply_completion` 或最终实际函数名；删除对应 BRWD 接收开放行，但保留 core_app/aspect/自动发布和完整 parity。以 `python3 engine/tests/test_status_ledger.py .` 和 `python3 engine/tests/verify_status_ledger.py .` 的实际输出更新预期，不预写数字。
 

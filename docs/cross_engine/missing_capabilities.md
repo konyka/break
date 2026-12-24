@@ -78,8 +78,8 @@
   - `break_kernel`：实体类注册表（64 类、4096 个 Actor）、关卡、ActionMap、Area、物品/背包/武器，经 `core_app_runtime` 进入 `core_app`（`:1943-1944`）。
   - 测试 `test_ecs_replication`、`test_world_merge`、`test_world_session`、`test_break_kernel_*`、`test_break_kernel_target_contract`。
 - **仍缺：**
-  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，BRCE 的 source/target 与 BRPJ 的 owner 线上字段已用该 id（格式 `fa492ae9`、`b6ad7651`，从映射表取值 `3f7c10a1`、`4eed466b`），未接入 BRWD/aspect 线上格式（`docs/Implementation_Status.md` 约 14157 行；`docs/design/runtime_network.md:473`）。
-  - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；core_app prediction slot 的映射与生产 scope 校验已由 `f2ba9066`、`81234a93` 交付。仍开放 `break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装（有意不接 core_app），以及上条所列 BRWD/aspect 持久身份编码边界（`docs/design/runtime_world_aoi_integration.md` 2026-12-23 补充）。
+  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，BRCE 的 source/target 与 BRPJ 的 owner 线上字段已用该 id（格式 `fa492ae9`、`b6ad7651`，从映射表取值 `3f7c10a1`、`4eed466b`）。BRWD/v2 的身份记录编解码与 World Session 每连接接收映射已由 `5d4c5523`、`8ca03865` 交付，真实双 socket 回路由 `cef5b2ba` 验证；aspect 线上格式及 core_app 权威映射的 BRWD 生产自动发布仍开放（`docs/Implementation_Status.md` 约 14157 行；`docs/design/runtime_network.md:473`）。
+  - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；core_app prediction slot 的映射与生产 scope 校验已由 `f2ba9066`、`81234a93` 交付。仍开放 `break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装（有意不接 core_app）、aspect 持久身份编码、core_app 权威映射的 BRWD 生产自动发布，以及跨 World 换级身份迁移（`docs/design/runtime_world_aoi_integration.md` 2026-12-23 补充）。
   - 关卡中每连接一个由其输入驱动的用户实体、物理角色与槽实体身份已由 `--level-users`（`8223d3ab`）和组件 10（`0f50fb87`）交付，见 `docs/design/core_app_integration.md` 2026-11-30 各补充。
   - 用组件代替 Cry 的代理/扩展体系，这是设计取舍，不计为缺口。
 
@@ -1973,5 +1973,18 @@ whole-branch 无实现侧缺陷；agent-797 已在任何禁止运行前将 TSan 
 因此，旧缺口“按连接选择性公开 `key_id`”在本节限定的 prediction slot 范围内关闭。它是 Break 新增的隐私策略，不证明 CryENGINE 具有同名字段/选项，也不是任意组件的通用 ACL。`world_use_legacy_publish` 明确不支持并拒绝，没有宣称三条发布路径都支持。
 
 双设备本机 Linux publication/reliable 回路、直接测试和生产变异已验证身份不跨连接泄漏；跨机、公网、实体平台、远端 Snowflake 和完整 CryENGINE parity 仍开放。旧日期段落保留原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；sanitizer、完整 CTest 与远端结果见 `docs/Implementation_Status.md`，不预写。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-24）：只关闭 BRWD/v2 每连接持久身份接收
+
+BRWD/v2 在既有 v1 的 60 字节头之后增加目标映射 hash 与身份记录数，头长 72 字节；World records 保持 17 字节头及 payload，之后的 BIND/UNBIND 身份记录固定 17 字节。full 携带完整绑定集，delta 携带变更与最终完整映射 hash。`BreakNetEntityMap` 的 clone/reset/commit 把映射候选与 last-confirmed 分离；`break_world_delta_wire_apply_identity` 先重建 target、校验一一对应、实体存活和 hash，World 成功后才无失败提交映射。旧 v1 字节、默认配置及旧 rebuild/apply 入口不变，后者明确拒绝 v2。
+
+World Session 的 `identity_capacity` 默认 0；显式启用后，每个打开的连接有独立接收 map。drain 前不改变 World/map/baseline，成功后只推进当前连接，失败保留 last-good 并产生 NEED_FULL。close/reopen 清空映射，rebaseline 在新 full 成功前保留最后确认值。固定 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`、BRFG/envelope/Session 和消息 ID 未改。
+
+focused 普通与 Clang ASan+UBSan+LSan 均 **6/6 PASS**；直接 fuzz 2000 次为 **587 accepted / 1223 rejected / 190 over_limit**。真实双 socket/Session 用例 `world_session_two_sockets_apply_independent_brwd_v2_identity` 覆盖 A/B 不同 full、各自 BIND/UNBIND/重绑、B hash 错误不影响 A、B full 恢复后再 delta 和 close/reopen，loopback 合计 **11/11 PASS**。共享 map、失败仍 ACK、full 不替换映射等生产变异均判红并恢复。
+
+本节只关闭库与 World Session 的 BRWD/v2 每连接接收。**aspect 线上格式、core_app/Runtime adapter、权威映射自动生产发布、跨 World 换级身份迁移、跨机/实体平台验收仍未交付**；真实证据仅为本机 Linux TCP socket/Session 回路，不是 TLS、core_app、跨机或完整 CryENGINE parity。旧日期段落保持原文，当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；完整 CTest 与远端结果见 `docs/Implementation_Status.md`，不预写。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

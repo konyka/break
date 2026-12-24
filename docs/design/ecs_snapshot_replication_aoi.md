@@ -798,3 +798,18 @@ TDD 先取得缺少联合视图 API 的编译 RED，再以实际 full/delta、�
 这仍是传输前私有视图，不修改权威 World，不新增通用 ACL、schema negotiation 或线上身份编码。证据为本机直接测试；完整 sanitizer、全量和远端结果见 `docs/Implementation_Status.md`，不预写。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-24）：BRWD/v2 身份记录与联合接收事务
+
+`BreakNetEntityMap` 新增深拷贝 clone、仅清绑定而保留分配器高水位的 reset、无失败 commit，以及按 id 规范排序的 binding hash。候选与 live 不共享 slots，回滚只销毁候选；commit 交换内部状态并释放旧 live 的 slots。hash 混合 `BRWI2`、记录数及排序后的 id/Entity 小端字段，不包含接收方本地 world_key，空映射也固定非零；0 保留给无效输入或分配失败。`binding_at` 提供有界只读迭代，其顺序不是线上规范顺序。
+
+BRWD/v2 头为 72 字节：原 v1 的 60 字节字段保持原位，offset 60 为最终完整映射 hash，offset 68 为 identity count。World records 从 offset 72 开始，之后是固定 17 字节的 `kind || id:u64 || index:u32 || generation:u32` 身份记录，最多 65,536 条。full 只允许 BIND 并表示完整目标集；delta 的 UNBIND 必须精确匹配 id/旧 Entity，BIND 表示新增或重绑，顺序不影响结果。所有 BIND 先移除旧位置再统一 adopt，因此同一包可交换位置。最终绑定必须指向 target snapshot 的活实体，candidate hash 必须等于线上 hash。v1 golden 与旧 helper 不变，v1 不允许身份字段，旧 rebuild/apply 拒绝 v2。
+
+`break_world_delta_wire_apply_identity` 先把 v2 转为只含 World records 的浅视图，复用现有 rebuild 得到 target，再构造并验证映射候选。full 继续使用空 staging World 的原子替换，delta 继续使用既有 diff/apply；只有 World 成功才 commit map 并返回 target。任何 decode/base/schema/level/target/身份/容量/hash/World 失败都保留 World 和 live map。
+
+`BreakWorldSessionConfig.identity_capacity` 默认 0。启用后 open 为每个连接独立创建 map，分配失败不留下 bridge 连接；close/destroy 释放，rebaseline 在新 full 前保留 last-good map。`break_world_session_identity_entity` 与 `..._identity_id` 只查询该连接的 confirmed map，失败清零输出。drain 中 v2 走上述联合 apply，随后才推进 baseline 和 ACK；无 map 的 v2、任何事务失败都不 ACK，按既有规则 NEED_FULL。
+
+验证：`test_net_entity_map` 15 例、`test_world_delta_wire` 41 例、`test_world_session` 22 例；focused 普通和 ASan+UBSan+LSan 均 **6/6 PASS**。真实双 socket `world_session_two_sockets_apply_independent_brwd_v2_identity` 通过固定 Snowflake Session/BRFG 验证每连接 full/delta/失败/恢复，loopback **11/11**。共享 map、提前 commit、失败仍 ACK、hash 不校验等变异均判红并恢复。
+
+本项不接 core_app、Runtime adapter 或 aspect，不自动生成权威映射发布，不承诺跨 World 换级迁移、跨机、TLS 或完整资产链。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

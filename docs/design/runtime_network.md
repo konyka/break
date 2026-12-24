@@ -622,3 +622,14 @@ fair outbound 的 `active_count` 仍按 `valid && key!=0 && !retired` 计算，�
 ## 现状核对（2026-12-22）
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-24）：World Session 的每连接 BRWD/v2 接收映射
+
+World Session 在 owner drain 内把 BRWD/v2 的 World snapshot 与持久身份映射作为同一接收事务处理。身份映射不是 Runtime owned message，也不是共享 live World：每个 `BreakConnectionKey` 各有 completion FIFO、baseline、remote World 和 `BreakNetEntityMap`。默认 `identity_capacity=0` 不分配 map，既有 v1 行为不变；显式启用后，open 同时准备 history/map，失败不留下 bridge 连接，close/reopen 清空旧映射。
+
+接收先完成 BRFG 重组，再由 drain 严格 decode、重建 target、clone map 并校验 full/delta 身份目标。UNBIND 要精确匹配旧位置，BIND 支持重绑与位置交换；最终一一对应、实体存活和完整 hash 全部通过后才提交 World，再无失败 commit map、推进 baseline 并生成 ACK。失败保持该连接 last-good World/map/baseline，NEED_FULL 不影响其它连接。rebaseline 也保留最后确认 map，直到新代 full 成功。
+
+真实 `test_world_session_loopback` 双 TCP socket 经固定 Snowflake acceptor/reactor、SessionManager 和反序重复 BRFG 分片验证：A/B 收到不同映射，drain 前不可见；A 的重绑/UNBIND 不改变 B；B 的 hash 错误只让 B 返回 NEED_FULL，A 继续 delta/ACK；B 用 full 恢复后可再发 delta，close/reopen 后旧 id 消失。恢复后 loopback **11/11 PASS**，focused 普通与 ASan+UBSan+LSan 均 **6/6 PASS**。
+
+本项不改变 Runtime adapter、core_app、aspect、消息 ID、BRFG/envelope/Session 或固定 Snowflake，不自动发布权威映射，不交付跨 World 换级迁移、跨机或完整 CryENGINE parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

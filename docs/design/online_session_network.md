@@ -1015,3 +1015,14 @@ TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 serv
 这些证据仅为本机 Linux loopback。跨机、公网、原生 Windows/macOS、实体设备、远端 Snowflake、通用访问控制和完整 CryENGINE parity 均未因此交付；CI 实际结果不预写。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 2026-12-24：BRWD/v2 每连接持久身份接收
+
+`0x400A`/`0x400B`、BRFG、envelope、认证 phase 和固定 Snowflake 不变。BRWD/v2 在 BRWD payload 内扩展身份语义：72 字节头、既有 17 字节 World record header，以及后续 17 字节 BIND/UNBIND 记录。full 携带完整 id→Entity 集，delta 携带精确变更和最终映射 hash；v1 与 BRWC/v1/v2 控制格式保持兼容。
+
+每个接收连接独立持有映射。full/delta 只有在 target snapshot、身份一一对应、实体存活、容量和 hash 全部通过后才一起提交 World/map/baseline；错误包保留 last-good 并产生 NEED_FULL，不生成成功 ACK。A 的提交不污染 B，B 的错误或恢复也不改变 A。close/reopen 清空，rebaseline 在新 full 成功前保留最后确认值。
+
+`world_session_two_sockets_apply_independent_brwd_v2_identity` 使用两个真实 TCP socket 和既有 Snowflake Session 回路，反序且重复 BRFG 分片后分别 drain：A 为 100/200，B 为 300；A 重绑 100 并删除 200，B 重绑 300；B 的 hash 篡改仅使 B NEED_FULL，A 正常 delta/ACK；B 随后 full 恢复并再应用 delta。最终 applied=7、rejected=1、need_full=1、drained=8，loopback **11/11 PASS**，普通和 ASan+UBSan+LSan focused 均 **6/6 PASS**。
+
+该证据仅限本机 Linux socket/Session，不是 TLS、core_app、跨机或生产自动发布验收。aspect、core_app/Runtime adapter、权威映射自动生成 outbound、跨 World 换级迁移和完整 CryENGINE parity 仍开放；远端工作流结果不预写。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
