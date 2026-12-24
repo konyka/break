@@ -12247,7 +12247,10 @@ static bool world_identity_run(const char *name, bool reliable) {
     }
     for (u32 i = 0u; ok && i < 2u; ++i) {
         slots[i] = ring_world_slot_with_identity(&view, ring_key_id_u64(ids[i]));
-        ok = slots[i] >= 0 && interest_peer_create(&peers[i], &view, slots[i], slots[1u - i]);
+        ok = slots[i] >= 0;
+    }
+    for (u32 i = 0u; ok && i < 2u; ++i) {
+        ok = interest_peer_create(&peers[i], &view, slots[i], slots[1u - i]);
     }
     for (u32 round = 0u; ok && round < 4u; ++round) {
         u64 previous[2];
