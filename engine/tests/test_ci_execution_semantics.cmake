@@ -372,13 +372,6 @@ endif()
 
 extract_job("snowflake-replication-macos" snowflake_job)
 extract_step("${snowflake_job}" "- name: Test Snowflake replication and real socket loopback" snowflake_step)
-foreach(identity_test IN ITEMS test_core_app_network_world_prediction_identity_self_only
-        test_core_app_network_world_reliable_prediction_identity_self_only)
-    string(FIND "${snowflake_step}" "|${identity_test}|" identity_offset)
-    if(identity_offset EQUAL -1)
-        fail("snowflake-replication-macos must execute ${identity_test}")
-    endif()
-endforeach()
 string(FIND "${snowflake_step}" "test_core_app_network_combat" snowflake_combat)
 if(snowflake_combat EQUAL -1)
     fail("snowflake-replication-macos must execute the real combat client/server scenario")
@@ -478,6 +471,13 @@ foreach(voice_test IN ITEMS test_core_app_network_remote_voice_mix
     string(FIND "${snowflake_step}" "|${voice_test}|" voice_offset)
     if(voice_offset EQUAL -1)
         fail("snowflake-replication-macos must execute ${voice_test}")
+    endif()
+endforeach()
+foreach(identity_test IN ITEMS test_core_app_network_world_prediction_identity_self_only
+        test_core_app_network_world_reliable_prediction_identity_self_only)
+    string(FIND "${snowflake_step}" "|${identity_test}|" identity_offset)
+    if(identity_offset EQUAL -1)
+        fail("snowflake-replication-macos must execute ${identity_test}")
     endif()
 endforeach()
 foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_network_remote_world
