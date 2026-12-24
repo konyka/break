@@ -181,7 +181,7 @@ git commit -m "feat: add transactional network entity maps"
   - `BreakWorldDeltaWire` 尾部字段 `u16 version; u64 identity_hash; u32 identity_record_count; BreakWorldDeltaWireIdentityRecord *identity_records;`。
   - decode/clear 同时处理两个版本；version 0/1 编码为 v1，version 2 编码为 v2。
 
-- [ ] **Step 1: 写 v2 golden 与 v1 兼容 RED**
+- [x] **Step 1: 写 v2 golden 与 v1 兼容 RED**
 
 新增一个只有 CREATE 的 full：version=2、target_tick=2、一个 BIND，identity_hash=`0x8877665544332211`。先加入小端读取辅助函数：
 
@@ -218,7 +218,7 @@ ASSERT_EQ(decoded.identity_records[0].identity, UINT64_C(0x0102030405060708));
 
 再覆盖 delta UNBIND、非对齐输入、全部截断、尾随字节、非法 kind、零 id/Entity、重复 id、BIND 争用同一 Entity、full UNBIND、delta 同 id 多操作和 count 65537。decode 失败时完整输出为零。旧 `golden_wire` 测试必须原样通过；v1 message 只要 identity_hash/count/records 任一非零就拒绝。clear 后 records 与 identity_records 都为 NULL。
 
-- [ ] **Step 2: 编译运行并确认 RED**
+- [x] **Step 2: 编译运行并确认 RED**
 
 Run:
 
@@ -229,7 +229,7 @@ cmake --build /home/timeshift/opensource/break/build-brwd-identity-session-v2 \
 
 Expected: FAIL，缺少 v2 常量、类型或字段。
 
-- [ ] **Step 3: 实现版本化 size/encode/decode/clear**
+- [x] **Step 3: 实现版本化 size/encode/decode/clear**
 
 用一个版本辅助函数统一验证：0 视为调用方未初始化的 v1，1 为 v1，2 为 v2。v1 要求 identity_hash=0、count=0、identity_records=NULL；v2 要求 hash 非零、count 不超过 65,536，且 count 与 records NULL 形态一致。identity 校验用 O(count²) 的有界唯一性检查，避免解码阶段额外哈希表：
 
@@ -263,9 +263,9 @@ static BreakWorldDeltaWireResult validate_identity(
 
 encode/decode 按版本选择 60/72 头起点，v2 在 60/68 写 hash/count，在 World records 之后写 identity records；size 溢出统一 OVER_LIMIT。decode 任一步失败释放两类数组并完整清零输出。
 
-- [ ] **Step 4: 扩展 fuzz 并运行 GREEN**
+- [x] **Step 4: 扩展 fuzz 并运行 GREEN**
 
-`build_seed` 增加 v2 full/delta 两种种子，delta 使用 UNBIND；main 在四类 seed 中等概率选择。mutate 根据 version 得到 header size，identity count 在 offset 68，第二 World record size offset 也随 header 平移。接受包除 canonical re-encode 外，还用独立双重循环参考检查唯一 id、BIND Entity 和 full 不允许 UNBIND；任何参考检查不一致都 abort。
+`build_seed` 增加 v2 full/delta 两种种子，delta 使用 UNBIND；main 在四类 seed 中等概率选择，并对未变异 v2 full/delta 明确断言 decode outcome=OK，防止“v2 全拒”被 rejected 计数掩盖。mutate 根据 version 得到 header size，identity count 在 offset 68，第二 World record size offset 也随 header 平移。接受包除 canonical re-encode 外，还用独立双重循环参考检查唯一 id、BIND Entity 和 full 不允许 UNBIND；任何参考检查不一致都 abort。
 
 Run:
 
@@ -278,7 +278,7 @@ ctest --test-dir /home/timeshift/opensource/break/build-brwd-identity-session-v2
 
 Expected: 2/2 PASS；fuzz 输出包含 2000 iterations，accepted/rejected/over_limit 计数可复现。临时将 v2 header size 改回 60、跳过 duplicate id 或不 free identity_records，分别确认 RED/ASan 诊断，恢复后 GREEN。
 
-- [ ] **Step 5: 提交 Task 2**
+- [x] **Step 5: 提交 Task 2**
 
 ```bash
 git add engine/src/ecs/world_delta_wire.h engine/src/ecs/world_delta_wire.c \

@@ -66,6 +66,51 @@ static const u8 golden_wire[] = {
     0xdeu, 0xadu, 0xbeu, 0xefu
 };
 
+static const u8 golden_v2_full_wire[] = {
+    0x42u, 0x52u, 0x57u, 0x44u, 0x02u, 0x00u, 0x01u, 0x00u,
+    0x88u, 0x77u, 0x66u, 0x55u, 0x44u, 0x33u, 0x22u, 0x11u,
+    0x00u, 0xffu, 0xeeu, 0xddu, 0xccu, 0xbbu, 0xaau, 0x99u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x08u, 0x07u, 0x06u, 0x05u, 0x04u, 0x03u, 0x02u, 0x01u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x01u, 0x00u, 0x00u, 0x00u,
+    0x11u, 0x22u, 0x33u, 0x44u, 0x55u, 0x66u, 0x77u, 0x88u,
+    0x01u, 0x00u, 0x00u, 0x00u,
+    0x00u,
+    0x44u, 0x33u, 0x22u, 0x11u, 0x88u, 0x77u, 0x66u, 0x55u,
+    0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u, 0x00u,
+    0x01u,
+    0x08u, 0x07u, 0x06u, 0x05u, 0x04u, 0x03u, 0x02u, 0x01u,
+    0x44u, 0x33u, 0x22u, 0x11u, 0x88u, 0x77u, 0x66u, 0x55u
+};
+
+static BreakWorldDeltaWire golden_v2_message(void) {
+    static BreakWorldDeltaRecord records[1];
+    static BreakWorldDeltaWireIdentityRecord identities[1];
+    BreakWorldDeltaWire message;
+    memset(&message, 0, sizeof(message));
+    memset(records, 0, sizeof(records));
+    memset(identities, 0, sizeof(identities));
+    records[0].kind = BREAK_DELTA_ENTITY_CREATE;
+    records[0].entity = (Entity){0x11223344u, 0x55667788u};
+    identities[0].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+    identities[0].identity = UINT64_C(0x0102030405060708);
+    identities[0].entity = records[0].entity;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.kind = BREAK_WORLD_DELTA_WIRE_FULL;
+    message.schema_hash = UINT64_C(0x1122334455667788);
+    message.level_generation = UINT64_C(0x99aabbccddeeff00);
+    message.target_snapshot_id = UINT64_C(0x0102030405060708);
+    message.target_tick = 2u;
+    message.record_count = 1u;
+    message.records = records;
+    message.identity_hash = UINT64_C(0x8877665544332211);
+    message.identity_record_count = 1u;
+    message.identity_records = identities;
+    return message;
+}
+
 static void put32(u8 *p, u32 value) {
     p[0] = (u8)value;
     p[1] = (u8)(value >> 8u);
@@ -76,6 +121,15 @@ static void put32(u8 *p, u32 value) {
 static void put64(u8 *p, u64 value) {
     put32(p, (u32)value);
     put32(p + 4u, (u32)(value >> 32u));
+}
+
+static u32 get32(const u8 *p) {
+    return (u32)p[0] | ((u32)p[1] << 8u) |
+           ((u32)p[2] << 16u) | ((u32)p[3] << 24u);
+}
+
+static u64 get64(const u8 *p) {
+    return (u64)get32(p) | ((u64)get32(p + 4u) << 32u);
 }
 
 static bool bytes_are(const u8 *bytes, usize size, u8 value) {
@@ -1541,6 +1595,185 @@ TEST(world_delta_wire_full_rejects_over_capacity_creates_before_sorting) {
     fixture_destroy(&fixture);
 }
 
+TEST(world_delta_wire_v2_golden_full_layout_and_round_trip) {
+    BreakWorldDeltaWire message = golden_v2_message();
+    BreakWorldDeltaWire decoded;
+    u8 out[sizeof(golden_v2_full_wire)];
+    usize size = 0u;
+    ASSERT_EQ(sizeof(golden_v2_full_wire), 106u);
+    ASSERT_EQ(BREAK_WORLD_DELTA_WIRE_HEADER_SIZE_V2, 72u);
+    ASSERT_EQ(BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE, 17u);
+    ASSERT_EQ(BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT, 65536u);
+    memset(out, 0xa5, sizeof(out));
+    ASSERT_EQ(break_world_delta_wire_encode(&message, out, sizeof(out), &size),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(size, sizeof(golden_v2_full_wire));
+    ASSERT_TRUE(memcmp(out, golden_v2_full_wire, sizeof(out)) == 0);
+    ASSERT_EQ(get64(out + 60), UINT64_C(0x8877665544332211));
+    ASSERT_EQ(get32(out + 68), 1u);
+    ASSERT_EQ(out[89], BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND);
+    ASSERT_EQ(get64(out + 90), UINT64_C(0x0102030405060708));
+    ASSERT_EQ(get32(out + 98), 0x11223344u);
+    ASSERT_EQ(get32(out + 102), 0x55667788u);
+    memset(&decoded, 0xa5, sizeof(decoded));
+    ASSERT_EQ(break_world_delta_wire_decode(out, size, &decoded),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(decoded.version, BREAK_WORLD_DELTA_WIRE_VERSION_V2);
+    ASSERT_TRUE(messages_equal(&message, &decoded));
+    ASSERT_EQ(decoded.identity_hash, UINT64_C(0x8877665544332211));
+    ASSERT_EQ(decoded.identity_record_count, 1u);
+    ASSERT_EQ(decoded.identity_records[0].kind, BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND);
+    ASSERT_EQ(decoded.identity_records[0].identity, UINT64_C(0x0102030405060708));
+    ASSERT_EQ(decoded.identity_records[0].entity.index, 0x11223344u);
+    ASSERT_EQ(decoded.identity_records[0].entity.generation, 0x55667788u);
+    break_world_delta_wire_clear(&decoded);
+    ASSERT_TRUE(message_is_zero(&decoded));
+    ASSERT_TRUE(canonical_reencoding(golden_v2_full_wire,
+                                     sizeof(golden_v2_full_wire), 8u));
+}
+
+TEST(world_delta_wire_v2_delta_unbind_and_unaligned_decode) {
+    union {
+        u64 alignment;
+        u8 bytes[sizeof(golden_v2_full_wire) + 1u];
+    } storage;
+    BreakWorldDeltaWire message = golden_v2_message();
+    BreakWorldDeltaWire decoded;
+    u8 wire[sizeof(golden_v2_full_wire)];
+    usize size = 0u;
+    message.kind = BREAK_WORLD_DELTA_WIRE_DELTA;
+    message.base_snapshot_id = 9u;
+    message.base_tick = 1u;
+    message.identity_records[0].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND;
+    ASSERT_EQ(break_world_delta_wire_encode(&message, wire, sizeof(wire), &size),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(size, sizeof(golden_v2_full_wire));
+    ASSERT_EQ(wire[89], BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND);
+    memset(&storage, 0, sizeof(storage));
+    memcpy(storage.bytes + 1u, wire, size);
+    ASSERT_EQ(break_world_delta_wire_decode(storage.bytes + 1u, size, &decoded),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(decoded.version, 2u);
+    ASSERT_EQ(decoded.base_snapshot_id, 9u);
+    ASSERT_EQ(decoded.identity_records[0].kind, BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND);
+    ASSERT_EQ(decoded.identity_records[0].entity.index, 0x11223344u);
+    break_world_delta_wire_clear(&decoded);
+}
+
+TEST(world_delta_wire_v2_rejects_every_truncation_trailing_bytes_and_limits) {
+    u8 wire[sizeof(golden_v2_full_wire) + 1u];
+    for (usize size = 0u; size < sizeof(golden_v2_full_wire); ++size) {
+        check_decode_rejection(golden_v2_full_wire, size, BREAK_WORLD_DELTA_WIRE_INVALID);
+    }
+    memcpy(wire, golden_v2_full_wire, sizeof(golden_v2_full_wire));
+    wire[sizeof(golden_v2_full_wire)] = 0u;
+    check_decode_rejection(wire, sizeof(wire), BREAK_WORLD_DELTA_WIRE_INVALID);
+    wire[sizeof(golden_v2_full_wire)] = 0x7fu;
+    check_decode_rejection(wire, sizeof(wire), BREAK_WORLD_DELTA_WIRE_INVALID);
+    memcpy(wire, golden_v2_full_wire, sizeof(golden_v2_full_wire));
+    put32(wire + 68u, BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT + 1u);
+    check_decode_rejection(wire, sizeof(golden_v2_full_wire),
+                           BREAK_WORLD_DELTA_WIRE_OVER_LIMIT);
+    memcpy(wire, golden_v2_full_wire, sizeof(golden_v2_full_wire));
+    memset(wire + 60u, 0, 8u);
+    check_decode_rejection(wire, sizeof(golden_v2_full_wire), BREAK_WORLD_DELTA_WIRE_INVALID);
+}
+
+TEST(world_delta_wire_v2_rejects_invalid_identity_shapes) {
+    static const usize zero_offsets[] = {90u, 98u, 102u};
+    static const usize zero_sizes[] = {8u, 4u, 4u};
+    u8 wire[sizeof(golden_v2_full_wire)];
+    BreakWorldDeltaWireIdentityRecord pair[2];
+    BreakWorldDeltaWire message;
+    u8 *encoded = NULL;
+    usize size = 0u;
+    for (usize kind = 0u; kind <= 3u; ++kind) {
+        if (kind == 1u) continue;
+        memcpy(wire, golden_v2_full_wire, sizeof(wire));
+        wire[89] = (u8)kind;
+        check_decode_rejection(wire, sizeof(wire), BREAK_WORLD_DELTA_WIRE_INVALID);
+    }
+    memcpy(wire, golden_v2_full_wire, sizeof(wire));
+    wire[89] = BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND;
+    check_decode_rejection(wire, sizeof(wire), BREAK_WORLD_DELTA_WIRE_INVALID);
+    for (usize i = 0u; i < 3u; ++i) {
+        memcpy(wire, golden_v2_full_wire, sizeof(wire));
+        memset(wire + zero_offsets[i], 0, zero_sizes[i]);
+        check_decode_rejection(wire, sizeof(wire), BREAK_WORLD_DELTA_WIRE_INVALID);
+    }
+
+    memset(pair, 0, sizeof(pair));
+    message = golden_v2_message();
+    message.identity_record_count = 2u;
+    message.identity_records = pair;
+    pair[0] = message.identity_records[0];
+    pair[0].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+    pair[0].identity = 100u;
+    pair[0].entity = (Entity){1u, 1u};
+    pair[1] = pair[0];
+    pair[1].identity = 200u;
+    pair[1].entity = (Entity){2u, 1u};
+    ASSERT_TRUE(encode_alloc(&message, &encoded, &size));
+    put64(encoded + 107u, 100u);
+    check_decode_rejection(encoded, size, BREAK_WORLD_DELTA_WIRE_INVALID);
+    free(encoded);
+    encoded = NULL;
+    ASSERT_TRUE(encode_alloc(&message, &encoded, &size));
+    put32(encoded + 115u, 1u);
+    put32(encoded + 119u, 1u);
+    check_decode_rejection(encoded, size, BREAK_WORLD_DELTA_WIRE_INVALID);
+    free(encoded);
+}
+
+TEST(world_delta_wire_v1_rejects_identity_fields_and_unknown_versions) {
+    BreakWorldDeltaWire message = golden_message();
+    BreakWorldDeltaWireIdentityRecord identity;
+    memset(&identity, 0, sizeof(identity));
+    message.identity_hash = 1u;
+    check_encode_rejection(&message, BREAK_WORLD_DELTA_WIRE_INVALID);
+    message = golden_message();
+    message.identity_record_count = 1u;
+    check_encode_rejection(&message, BREAK_WORLD_DELTA_WIRE_INVALID);
+    message = golden_message();
+    message.identity_records = &identity;
+    check_encode_rejection(&message, BREAK_WORLD_DELTA_WIRE_INVALID);
+    message = golden_message();
+    message.version = 3u;
+    check_encode_rejection(&message, BREAK_WORLD_DELTA_WIRE_INVALID);
+    message = golden_v2_message();
+    message.identity_hash = 0u;
+    check_encode_rejection(&message, BREAK_WORLD_DELTA_WIRE_INVALID);
+    message.identity_hash = 1u;
+    message.identity_record_count = 0u;
+    check_encode_rejection(&message, BREAK_WORLD_DELTA_WIRE_INVALID);
+}
+
+TEST(world_delta_wire_v1_rebuild_rejects_v2_without_world_mutation) {
+    Fixture fixture;
+    BreakWorldDeltaWire message;
+    BreakWorldSnapshot *rebuilt = (BreakWorldSnapshot *)(uintptr_t)1u;
+    BreakWorldSnapshot *after;
+    ASSERT_TRUE(fixture_init(&fixture));
+    message = fixture.full_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = 1u;
+    ASSERT_EQ(break_world_delta_wire_rebuild(&message, fixture.base_world, fixture.base,
+                                             fixture.schemas, TEST_LEVEL, &rebuilt),
+              BREAK_WORLD_DELTA_WIRE_INVALID);
+    ASSERT_TRUE(rebuilt == NULL);
+    rebuilt = (BreakWorldSnapshot *)(uintptr_t)1u;
+    ASSERT_EQ(break_world_delta_wire_apply_full(&message, fixture.schemas, TEST_LEVEL,
+                                                fixture.base_world, &rebuilt),
+              BREAK_WORLD_DELTA_WIRE_INVALID);
+    ASSERT_TRUE(rebuilt == NULL);
+    after = break_world_snapshot_build(fixture.base_world, fixture.schemas,
+                                       break_world_snapshot_tick(fixture.base));
+    ASSERT_NOT_NULL(after);
+    ASSERT_EQ(break_world_snapshot_id(after), break_world_snapshot_id(fixture.base));
+    break_world_snapshot_release(after);
+    fixture_destroy(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_golden_full_layout_and_round_trip);
     RUN_TEST(world_delta_wire_unaligned_decode_borrows_input);
@@ -1570,4 +1803,10 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_rejects_create_of_handle_destroyed_in_same_packet);
     RUN_TEST(world_delta_wire_rejects_duplicate_create_in_one_packet);
     RUN_TEST(world_delta_wire_full_of_a_snapshot_rebuilds_it);
+    RUN_TEST(world_delta_wire_v2_golden_full_layout_and_round_trip);
+    RUN_TEST(world_delta_wire_v2_delta_unbind_and_unaligned_decode);
+    RUN_TEST(world_delta_wire_v2_rejects_every_truncation_trailing_bytes_and_limits);
+    RUN_TEST(world_delta_wire_v2_rejects_invalid_identity_shapes);
+    RUN_TEST(world_delta_wire_v1_rejects_identity_fields_and_unknown_versions);
+    RUN_TEST(world_delta_wire_v1_rebuild_rejects_v2_without_world_mutation);
 TEST_MAIN_END()

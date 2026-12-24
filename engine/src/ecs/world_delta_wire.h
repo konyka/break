@@ -7,9 +7,13 @@ extern "C" {
 #endif
 
 #define BREAK_WORLD_DELTA_WIRE_VERSION 1u
+#define BREAK_WORLD_DELTA_WIRE_VERSION_V2 2u
 #define BREAK_WORLD_DELTA_WIRE_HEADER_SIZE 60u
+#define BREAK_WORLD_DELTA_WIRE_HEADER_SIZE_V2 72u
 #define BREAK_WORLD_DELTA_WIRE_RECORD_HEADER_SIZE 17u
+#define BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE 17u
 #define BREAK_WORLD_DELTA_WIRE_MAX_RECORD_COUNT 1048576u
+#define BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT 65536u
 #define BREAK_WORLD_DELTA_WIRE_MAX_BYTES (64u * 1024u * 1024u)
 
 typedef enum {
@@ -28,6 +32,17 @@ typedef enum {
     BREAK_WORLD_DELTA_WIRE_APPLY_FAILED
 } BreakWorldDeltaWireResult;
 
+typedef enum {
+    BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND = 1,
+    BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND = 2
+} BreakWorldDeltaWireIdentityKind;
+
+typedef struct {
+    BreakWorldDeltaWireIdentityKind kind;
+    u64 identity;
+    Entity entity;
+} BreakWorldDeltaWireIdentityRecord;
+
 typedef struct {
     BreakWorldDeltaWireKind kind;
     u64 schema_hash;
@@ -38,6 +53,10 @@ typedef struct {
     u64 target_tick;
     u32 record_count;
     BreakWorldDeltaRecord *records;
+    u16 version; /* 0 selects v1 for source compatibility; decode reports 1 or 2. */
+    u64 identity_hash;
+    u32 identity_record_count;
+    BreakWorldDeltaWireIdentityRecord *identity_records;
 } BreakWorldDeltaWire;
 
 BreakWorldDeltaWireResult break_world_delta_wire_encoded_size(

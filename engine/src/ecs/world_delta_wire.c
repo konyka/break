@@ -58,6 +58,64 @@ static Entity handle_entity(u64 handle) {
     return entity;
 }
 
+static u16 wire_version(const BreakWorldDeltaWire *message) {
+    if (!message) return 0u;
+    if (message->version == 0u || message->version == BREAK_WORLD_DELTA_WIRE_VERSION) {
+        return BREAK_WORLD_DELTA_WIRE_VERSION;
+    }
+    if (message->version == BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
+        return BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    }
+    return 0u;
+}
+
+static usize wire_header_size(u16 version) {
+    return version == BREAK_WORLD_DELTA_WIRE_VERSION_V2
+               ? BREAK_WORLD_DELTA_WIRE_HEADER_SIZE_V2
+               : BREAK_WORLD_DELTA_WIRE_HEADER_SIZE;
+}
+
+static BreakWorldDeltaWireResult validate_identity_record(
+    const BreakWorldDeltaWire *message, u32 index) {
+    const BreakWorldDeltaWireIdentityRecord *current = &message->identity_records[index];
+    if ((current->kind != BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
+         current->kind != BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND) ||
+        current->identity == 0u || current->entity.index == 0u ||
+        !entity_valid(current->entity)) {
+        return BREAK_WORLD_DELTA_WIRE_INVALID;
+    }
+    if (message->kind == BREAK_WORLD_DELTA_WIRE_FULL &&
+        current->kind != BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND) {
+        return BREAK_WORLD_DELTA_WIRE_INVALID;
+    }
+    for (u32 earlier = 0u; earlier < index; ++earlier) {
+        const BreakWorldDeltaWireIdentityRecord *other = &message->identity_records[earlier];
+        if (other->identity == current->identity ||
+            (current->kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
+             other->kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
+             other->entity.index == current->entity.index &&
+             other->entity.generation == current->entity.generation)) {
+            return BREAK_WORLD_DELTA_WIRE_INVALID;
+        }
+    }
+    return BREAK_WORLD_DELTA_WIRE_OK;
+}
+
+static BreakWorldDeltaWireResult validate_identity_header(
+    const BreakWorldDeltaWire *message, u16 version) {
+    if (version == BREAK_WORLD_DELTA_WIRE_VERSION) {
+        return message->identity_hash == 0u && message->identity_record_count == 0u &&
+                       message->identity_records == NULL
+                   ? BREAK_WORLD_DELTA_WIRE_OK
+                   : BREAK_WORLD_DELTA_WIRE_INVALID;
+    }
+    if (message->identity_record_count > BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT) {
+        return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+    }
+    if (message->identity_hash == 0u) return BREAK_WORLD_DELTA_WIRE_INVALID;
+    return BREAK_WORLD_DELTA_WIRE_OK;
+}
+
 static BreakWorldDeltaWireResult validate_header(const BreakWorldDeltaWire *message) {
     if (!message) return BREAK_WORLD_DELTA_WIRE_INVALID;
     if (message->kind != BREAK_WORLD_DELTA_WIRE_FULL &&
@@ -115,9 +173,19 @@ static BreakWorldDeltaWireResult validate_record(const BreakWorldDeltaWire *mess
 
 static BreakWorldDeltaWireResult validate_message(const BreakWorldDeltaWire *message,
                                                    usize *out_size) {
-    BreakWorldDeltaWireResult result = validate_header(message);
-    usize total = BREAK_WORLD_DELTA_WIRE_HEADER_SIZE;
+    u16 version = wire_version(message);
+    BreakWorldDeltaWireResult result;
+    usize total;
+    if (version == 0u) return BREAK_WORLD_DELTA_WIRE_INVALID;
+    result = validate_identity_header(message, version);
     if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
+    if (version == BREAK_WORLD_DELTA_WIRE_VERSION_V2 &&
+        (message->identity_record_count == 0u) != (message->identity_records == NULL)) {
+        return BREAK_WORLD_DELTA_WIRE_INVALID;
+    }
+    result = validate_header(message);
+    if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
+    total = wire_header_size(version);
     if (message->record_count != 0u && !message->records) return BREAK_WORLD_DELTA_WIRE_INVALID;
     for (u32 i = 0u; i < message->record_count; ++i) {
         const BreakWorldDeltaRecord *record = &message->records[i];
@@ -132,6 +200,17 @@ static BreakWorldDeltaWireResult validate_message(const BreakWorldDeltaWire *mes
             return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
         }
         total += record->size;
+    }
+    if (version == BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
+        for (u32 i = 0u; i < message->identity_record_count; ++i) {
+            result = validate_identity_record(message, i);
+            if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
+            if (total > (usize)BREAK_WORLD_DELTA_WIRE_MAX_BYTES -
+                            BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE) {
+                return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+            }
+            total += BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE;
+        }
     }
     if (out_size) *out_size = total;
     return BREAK_WORLD_DELTA_WIRE_OK;
@@ -152,16 +231,19 @@ BreakWorldDeltaWireResult break_world_delta_wire_encoded_size(
 BreakWorldDeltaWireResult break_world_delta_wire_encode(
     const BreakWorldDeltaWire *message, u8 *out, usize capacity, usize *out_size) {
     usize size = 0u;
-    usize offset = BREAK_WORLD_DELTA_WIRE_HEADER_SIZE;
+    usize offset;
+    u16 version;
     BreakWorldDeltaWireResult result;
     if (out_size) *out_size = 0u;
     if (!out || !out_size) return BREAK_WORLD_DELTA_WIRE_INVALID;
     result = validate_message(message, &size);
     if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
     if (capacity < size) return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+    version = wire_version(message);
+    offset = wire_header_size(version);
 
     memcpy(out, "BRWD", 4u);
-    put16(out + 4u, BREAK_WORLD_DELTA_WIRE_VERSION);
+    put16(out + 4u, version);
     put16(out + 6u, (u16)message->kind);
     put64(out + 8u, message->schema_hash);
     put64(out + 16u, message->level_generation);
@@ -170,6 +252,10 @@ BreakWorldDeltaWireResult break_world_delta_wire_encode(
     put64(out + 40u, message->base_tick);
     put64(out + 48u, message->target_tick);
     put32(out + 56u, message->record_count);
+    if (version == BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
+        put64(out + 60u, message->identity_hash);
+        put32(out + 68u, message->identity_record_count);
+    }
     for (u32 i = 0u; i < message->record_count; ++i) {
         const BreakWorldDeltaRecord *record = &message->records[i];
         out[offset] = (u8)record->kind;
@@ -182,6 +268,16 @@ BreakWorldDeltaWireResult break_world_delta_wire_encode(
             offset += record->size;
         }
     }
+    if (version == BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
+        for (u32 i = 0u; i < message->identity_record_count; ++i) {
+            const BreakWorldDeltaWireIdentityRecord *record = &message->identity_records[i];
+            out[offset] = (u8)record->kind;
+            put64(out + offset + 1u, record->identity);
+            put32(out + offset + 9u, record->entity.index);
+            put32(out + offset + 13u, record->entity.generation);
+            offset += BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE;
+        }
+    }
     *out_size = size;
     return BREAK_WORLD_DELTA_WIRE_OK;
 }
@@ -191,17 +287,25 @@ BreakWorldDeltaWireResult break_world_delta_wire_decode(
     const u8 *bytes = (const u8 *)data;
     BreakWorldDeltaWire decoded;
     BreakWorldDeltaWireResult result = BREAK_WORLD_DELTA_WIRE_INVALID;
-    usize offset = BREAK_WORLD_DELTA_WIRE_HEADER_SIZE;
+    usize offset;
+    usize header_size;
+    u16 version;
     if (out_message) memset(out_message, 0, sizeof(*out_message));
     if (!data || !out_message) return BREAK_WORLD_DELTA_WIRE_INVALID;
     if (size > BREAK_WORLD_DELTA_WIRE_MAX_BYTES) return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
     if (size < BREAK_WORLD_DELTA_WIRE_HEADER_SIZE) return BREAK_WORLD_DELTA_WIRE_INVALID;
-    if (memcmp(bytes, "BRWD", 4u) != 0 ||
-        get16(bytes + 4u) != BREAK_WORLD_DELTA_WIRE_VERSION) {
+    if (memcmp(bytes, "BRWD", 4u) != 0) return BREAK_WORLD_DELTA_WIRE_INVALID;
+    version = get16(bytes + 4u);
+    if (version != BREAK_WORLD_DELTA_WIRE_VERSION &&
+        version != BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
         return BREAK_WORLD_DELTA_WIRE_INVALID;
     }
+    header_size = wire_header_size(version);
+    if (size < header_size) return BREAK_WORLD_DELTA_WIRE_INVALID;
+    offset = header_size;
 
     memset(&decoded, 0, sizeof(decoded));
+    decoded.version = version;
     decoded.kind = (BreakWorldDeltaWireKind)get16(bytes + 6u);
     decoded.schema_hash = get64(bytes + 8u);
     decoded.level_generation = get64(bytes + 16u);
@@ -210,9 +314,15 @@ BreakWorldDeltaWireResult break_world_delta_wire_decode(
     decoded.base_tick = get64(bytes + 40u);
     decoded.target_tick = get64(bytes + 48u);
     decoded.record_count = get32(bytes + 56u);
+    if (version == BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
+        decoded.identity_hash = get64(bytes + 60u);
+        decoded.identity_record_count = get32(bytes + 68u);
+    }
+    result = validate_identity_header(&decoded, version);
+    if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
     result = validate_header(&decoded);
     if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
-    if (decoded.record_count > (size - BREAK_WORLD_DELTA_WIRE_HEADER_SIZE) /
+    if (decoded.record_count > (size - header_size) /
                                    BREAK_WORLD_DELTA_WIRE_RECORD_HEADER_SIZE) {
         return BREAK_WORLD_DELTA_WIRE_INVALID;
     }
@@ -247,6 +357,29 @@ BreakWorldDeltaWireResult break_world_delta_wire_decode(
         if (result != BREAK_WORLD_DELTA_WIRE_OK) goto fail;
         offset += payload_size;
     }
+    if (version == BREAK_WORLD_DELTA_WIRE_VERSION_V2 &&
+        decoded.identity_record_count != 0u) {
+        decoded.identity_records = calloc(decoded.identity_record_count,
+                                          sizeof(*decoded.identity_records));
+        if (!decoded.identity_records) {
+            result = BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+            goto fail;
+        }
+    }
+    for (u32 i = 0u; i < decoded.identity_record_count; ++i) {
+        BreakWorldDeltaWireIdentityRecord *record = &decoded.identity_records[i];
+        if (size - offset < BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE) {
+            result = BREAK_WORLD_DELTA_WIRE_INVALID;
+            goto fail;
+        }
+        record->kind = (BreakWorldDeltaWireIdentityKind)bytes[offset];
+        record->identity = get64(bytes + offset + 1u);
+        record->entity.index = get32(bytes + offset + 9u);
+        record->entity.generation = get32(bytes + offset + 13u);
+        offset += BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE;
+        result = validate_identity_record(&decoded, i);
+        if (result != BREAK_WORLD_DELTA_WIRE_OK) goto fail;
+    }
     if (offset != size) {
         result = BREAK_WORLD_DELTA_WIRE_INVALID;
         goto fail;
@@ -255,12 +388,14 @@ BreakWorldDeltaWireResult break_world_delta_wire_decode(
     return BREAK_WORLD_DELTA_WIRE_OK;
 
 fail:
+    free(decoded.identity_records);
     free(decoded.records);
     return result;
 }
 
 void break_world_delta_wire_clear(BreakWorldDeltaWire *message) {
     if (!message) return;
+    free(message->identity_records);
     free(message->records);
     memset(message, 0, sizeof(*message));
 }
@@ -454,6 +589,9 @@ BreakWorldDeltaWireResult break_world_delta_wire_rebuild(
     if (!out_target) return BREAK_WORLD_DELTA_WIRE_INVALID;
     result = validate_message(message, NULL);
     if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
+    if (wire_version(message) != BREAK_WORLD_DELTA_WIRE_VERSION) {
+        return BREAK_WORLD_DELTA_WIRE_INVALID;
+    }
     if (!schemas) return BREAK_WORLD_DELTA_WIRE_INVALID;
     if (message->level_generation != level_generation) {
         return BREAK_WORLD_DELTA_WIRE_LEVEL_MISMATCH;
@@ -527,6 +665,9 @@ BreakWorldDeltaWireResult break_world_delta_wire_apply_full(
     }
     result = validate_message(message, NULL);
     if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
+    if (wire_version(message) != BREAK_WORLD_DELTA_WIRE_VERSION) {
+        return BREAK_WORLD_DELTA_WIRE_INVALID;
+    }
     if (!schemas) return BREAK_WORLD_DELTA_WIRE_INVALID;
     if (message->level_generation != level_generation) {
         return BREAK_WORLD_DELTA_WIRE_LEVEL_MISMATCH;
