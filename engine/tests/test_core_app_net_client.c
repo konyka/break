@@ -132,6 +132,7 @@ typedef struct NetClient {
     u32 bad_welcomes;
     u32 messages_before_welcome;
     u64 session_id;
+    struct WorldPeer *world_peer;
 } NetClient;
 
 typedef struct CharacterPredictionReport {
@@ -3726,6 +3727,17 @@ done:
 #define NET_CLIENT_WORLD_CONNECTION 1u
 #define NET_CLIENT_WORLD_SERVER_CONTROLS 3u
 
+typedef struct WorldAttempt {
+    u64 delta_id;
+    u64 base_snapshot_id;
+    u64 target_snapshot_id;
+    u64 target_tick;
+    BreakWorldDeltaWireKind kind;
+    usize fragment_count;
+    usize wire_sizes[NET_CLIENT_WORLD_MAX_FRAGMENTS];
+    u8 wires[NET_CLIENT_WORLD_MAX_FRAGMENTS][NET_CLIENT_WORLD_SERVER_WIRE_BYTES];
+} WorldAttempt;
+
 typedef struct WorldPeer {
     BreakComponentSchemaRegistry *schemas;
     World *world;
@@ -3750,18 +3762,10 @@ typedef struct WorldPeer {
     u32 server_control_count;
     u32 correlated_control_count;
     u32 client_control_count;
+    BreakReplicationReassembler *inspector;
+    u64 inspected_id;
+    WorldAttempt last_attempt;
 } WorldPeer;
-
-typedef struct WorldAttempt {
-    u64 delta_id;
-    u64 base_snapshot_id;
-    u64 target_snapshot_id;
-    u64 target_tick;
-    BreakWorldDeltaWireKind kind;
-    usize fragment_count;
-    usize wire_sizes[NET_CLIENT_WORLD_MAX_FRAGMENTS];
-    u8 wires[NET_CLIENT_WORLD_MAX_FRAGMENTS][NET_CLIENT_WORLD_SERVER_WIRE_BYTES];
-} WorldAttempt;
 
 static u64 world_clock(void *user) {
     (void)user;
@@ -3769,6 +3773,7 @@ static u64 world_clock(void *user) {
 }
 
 static void world_peer_dispose(WorldPeer *peer) {
+    break_replication_reassembler_destroy(peer->inspector);
     break_world_session_destroy(peer->session);
     world_destroy(peer->world);
     break_schema_registry_destroy(peer->schemas);
@@ -4077,6 +4082,7 @@ static bool world_read_attempt(NetClient *c, WorldPeer *peer, WorldAttempt *atte
         BreakNetEnvelope env;
         BreakReplicationFragment fragment;
         BreakReplicationReassemblyResult result;
+        memset(&env, 0, sizeof(env));
         int got = client_recv(c, &env, (u32)(deadline - now_ms()) + 1u);
         if (got < 0) {
             ok = false;
@@ -4089,10 +4095,14 @@ static bool world_read_attempt(NetClient *c, WorldPeer *peer, WorldAttempt *atte
             break;
         }
         if (env.message_id != BREAK_NET_MESSAGE_ID_WORLD_DELTA) continue;
+        memset(&fragment, 0, sizeof(fragment));
         if (env.protocol_version != BREAK_REPLICATION_WIRE_VERSION ||
             break_replication_wire_decode(env.payload, env.payload_size, &fragment) !=
-                BREAK_REPLICATION_FRAGMENT_OK ||
-            fragment.base_id != peer->epoch || fragment.fragment_count == 0u ||
+                BREAK_REPLICATION_FRAGMENT_OK) {
+            ok = false;
+            break;
+        }
+        if (fragment.base_id != peer->epoch || fragment.fragment_count == 0u ||
             fragment.fragment_count > NET_CLIENT_WORLD_MAX_FRAGMENTS ||
             fragment.fragment_index >= fragment.fragment_count ||
             env.payload_size > NET_CLIENT_WORLD_SERVER_WIRE_BYTES ||
@@ -4211,6 +4221,54 @@ static bool world_apply_attempt(WorldPeer *peer, const WorldAttempt *attempt) {
 
 static bool world_receive_attempt(NetClient *c, WorldPeer *peer, WorldAttempt *attempt) {
     return world_read_attempt(c, peer, attempt) && world_apply_attempt(peer, attempt);
+}
+
+static bool world_peer_accept_envelope(NetClient *c, WorldPeer *peer,
+                                       const BreakNetEnvelope *env) {
+    BreakReplicationFragment fragment;
+    BreakReplicationReassemblyResult result;
+    BreakWorldDeltaWire message;
+    u8 *payload = NULL;
+    usize payload_size = 0u;
+    bool ok = true;
+    if (break_replication_wire_decode(env->payload, env->payload_size, &fragment) !=
+        BREAK_REPLICATION_FRAGMENT_OK) {
+        return false;
+    }
+    if (!peer->inspector || fragment.delta_id != peer->inspected_id) {
+        break_replication_reassembler_destroy(peer->inspector);
+        peer->inspector = break_replication_reassembler_create(peer->epoch);
+        peer->inspected_id = fragment.delta_id;
+        memset(&peer->last_attempt, 0, sizeof(peer->last_attempt));
+        if (!peer->inspector) return false;
+    }
+    if (fragment.base_id != peer->epoch || fragment.fragment_count == 0u ||
+        fragment.fragment_count > NET_CLIENT_WORLD_MAX_FRAGMENTS ||
+        fragment.fragment_index >= fragment.fragment_count ||
+        env->payload_size > NET_CLIENT_WORLD_SERVER_WIRE_BYTES ||
+        peer->last_attempt.wire_sizes[fragment.fragment_index] != 0u) {
+        return false;
+    }
+    peer->last_attempt.delta_id = fragment.delta_id;
+    peer->last_attempt.fragment_count = fragment.fragment_count;
+    peer->last_attempt.wire_sizes[fragment.fragment_index] = env->payload_size;
+    memcpy(peer->last_attempt.wires[fragment.fragment_index], env->payload, env->payload_size);
+    result = break_replication_reassembler_push(peer->inspector, &fragment, &payload, &payload_size);
+    if (result == BREAK_REPLICATION_REASSEMBLY_INCOMPLETE) return true;
+    if (result != BREAK_REPLICATION_REASSEMBLY_COMPLETE) return false;
+    memset(&message, 0, sizeof(message));
+    ok = break_world_delta_wire_decode(payload, payload_size, &message) ==
+         BREAK_WORLD_DELTA_WIRE_OK;
+    if (ok) {
+        peer->last_attempt.kind = message.kind;
+        peer->last_attempt.base_snapshot_id = message.base_snapshot_id;
+        peer->last_attempt.target_snapshot_id = message.target_snapshot_id;
+        peer->last_attempt.target_tick = message.target_tick;
+    }
+    break_world_delta_wire_clear(&message);
+    break_replication_reassembly_free(payload);
+    return ok && world_apply_attempt(peer, &peer->last_attempt) &&
+           world_send_control(c, peer, BREAK_WORLD_SESSION_CONTROL_ACK, &peer->last_attempt);
 }
 
 static bool world_encode_message(BreakWorldDeltaWire *message, u8 **out_wire, usize *out_size) {
@@ -4506,6 +4564,10 @@ static bool prediction_wait_tick(NetClient *c, BreakPrediction *p,
         int got = client_recv(c, &env, (u32)(deadline - now_ms()) + 1u);
         if (got < 0) return false;
         if (got == 0) continue;
+        if (env.message_id == BREAK_NET_MESSAGE_ID_WORLD_DELTA && c->world_peer) {
+            if (!world_peer_accept_envelope(c, c->world_peer, &env)) return false;
+            continue;
+        }
         if (env.message_id != BREAK_NET_MESSAGE_ID_PREDICTION_SNAPSHOT) continue;
         if (env.protocol_version != BREAK_PREDICTION_WIRE_VERSION ||
             break_prediction_wire_decode_snapshot((const u8 *)env.payload, env.payload_size,
@@ -5087,6 +5149,274 @@ static void scenario_world_prediction_interest(void) {
     client_close(&b);
     world_peer_dispose(&peer);
     break_prediction_destroy(p);
+}
+
+typedef struct WorldIdentityView {
+    i32 own_slot;
+    u32 own_identity_count;
+    u32 foreign_identity_count;
+} WorldIdentityView;
+
+static WorldIdentityView world_identity_view(const WorldPeer *peer, const u8 own_key_id[8]) {
+    WorldIdentityView out;
+    memset(&out, 0, sizeof(out));
+    out.own_slot = -1;
+    for (u32 i = 0u; i < NET_CLIENT_WORLD_PREDICTION_SLOTS; ++i) {
+        const Entity slot = {3u + i, 1u};
+        const u64 *identity = (const u64 *)world_get_component(peer->world, slot, 10u);
+        if (identity && *identity != 0u && *identity == le64(own_key_id)) {
+            out.own_slot = (i32)i;
+            out.own_identity_count++;
+        }
+    }
+    for (u32 i = 0u; i < NET_CLIENT_WORLD_PREDICTION_SLOTS; ++i) {
+        const Entity slot = {3u + i, 1u};
+        const u64 *identity = (const u64 *)world_get_component(peer->world, slot, 10u);
+        if (identity && *identity != 0u && (i32)i != out.own_slot) {
+            out.foreign_identity_count++;
+        }
+    }
+    return out;
+}
+
+static bool world_peer_wait_identity(NetClient *c, WorldPeer *peer, const u8 own_key_id[8],
+                                     i32 expected_slot, u32 timeout_ms) {
+    const u64 deadline = now_ms() + timeout_ms;
+    while (now_ms() < deadline) {
+        BreakNetEnvelope env;
+        int got = client_recv(c, &env, 50u);
+        if (got < 0) return false;
+        if (got == 0 || env.message_id != BREAK_NET_MESSAGE_ID_WORLD_DELTA) continue;
+        if (!world_peer_accept_envelope(c, peer, &env)) return false;
+        {
+            const WorldIdentityView identity = world_identity_view(peer, own_key_id);
+            if (identity.own_slot == expected_slot && identity.own_identity_count == 1u &&
+                identity.foreign_identity_count == 0u) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static void world_identity_check(const WorldPeer *peer, const u8 own_key_id[8],
+                                 i32 expected_slot, u32 *out_seen, u32 *out_mismatches) {
+    const WorldIdentityView identity = world_identity_view(peer, own_key_id);
+    if (identity.own_slot == expected_slot && identity.own_identity_count == 1u) {
+        (*out_seen)++;
+    } else if (identity.own_slot != -1 || identity.own_identity_count != 0u) {
+        (*out_mismatches)++;
+    }
+    if (identity.foreign_identity_count != 0u) (*out_mismatches)++;
+}
+
+#define NET_CLIENT_SELF_ONLY_B_SLOT 1u
+#define NET_CLIENT_SELF_ONLY_SETTLE 40u
+
+static bool world_self_only_b_present(const WorldPeer *peer, i32 *out_position) {
+    const Entity slot = {3u + NET_CLIENT_SELF_ONLY_B_SLOT, 1u};
+    const i32 *position = (const i32 *)world_get_component(peer->world, slot, 7u);
+    const u32 *flags = (const u32 *)world_get_component(peer->world, slot, 9u);
+    if (!position || !flags || (*flags & 1u) == 0u) return false;
+    *out_position = *position;
+    return true;
+}
+
+static void scenario_world_prediction_identity_self_only_impl(bool reliable) {
+    NetClient a;
+    NetClient b;
+    WorldPeer a_peer;
+    WorldPeer b_peer;
+    CoreAppSnapshot snapshot;
+    WorldAttempt last;
+    WorldAttempt b_last;
+    BreakWorldSessionStats a_stats;
+    BreakWorldSessionStats b_stats;
+    BreakPrediction *p = NULL;
+    BreakPredictionConfig cfg;
+    static const u8 zero[CORE_APP_PREDICTION_STATE_BYTES] = {0};
+    u8 history[NET_CLIENT_PREDICTION_TICKS + 1u][CORE_APP_PREDICTION_STATE_BYTES];
+    u8 psk_b[32];
+    u32 packets = 0u;
+    u32 full = 0u;
+    u32 delta = 0u;
+    u32 identity_mismatches = 0u;
+    u32 own_present_packets = 0u;
+    u32 b_view_mismatches = 0u;
+    u32 b_full = 0u;
+    u32 b_delta_after_full = 0u;
+    u32 b_own_present_packets = 0u;
+    i32 b_position = 0;
+    u64 b_level_generation = 0u;
+    bool b_connected = false;
+    bool b_peer_started = false;
+    bool ok;
+    memset(&a, 0, sizeof(a));
+    memset(&b, 0, sizeof(b));
+    memset(&a_peer, 0, sizeof(a_peer));
+    memset(&b_peer, 0, sizeof(b_peer));
+    memset(&last, 0, sizeof(last));
+    memset(&b_last, 0, sizeof(b_last));
+    memset(&a_stats, 0, sizeof(a_stats));
+    memset(&b_stats, 0, sizeof(b_stats));
+    memset(history, 0, sizeof(history));
+    a.fd = -1;
+    b.fd = -1;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.state_size = CORE_APP_PREDICTION_STATE_BYTES;
+    cfg.input_size = CORE_APP_PREDICTION_INPUT_BYTES;
+    cfg.capacity = 64u;
+    cfg.step = core_app_prediction_step;
+    cfg.initial_tick = 0u;
+    cfg.initial_state = zero;
+    ok = decode_hex(k_interest_psk_b_hex, psk_b, sizeof(psk_b)) &&
+         break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK;
+    check(ok, "world_identity_self_only_local_setup");
+    if (ok) {
+        ok = client_open(&a) && client_auth(&a, g_psk) &&
+             client_next_snapshot(&a, &snapshot, 15000u) == 1;
+        check(ok, "world_identity_self_only_a_authenticated");
+    }
+    if (ok) {
+        ok = world_peer_init(&a_peer, snapshot.level_generation, true);
+        check(ok, "world_identity_self_only_a_schema");
+    }
+    for (u32 packet = 0u; ok && packet < NET_CLIENT_INTEREST_PACKETS; ++packet) {
+        WorldAttempt attempt;
+        WorldIdentityView identity;
+        bool expect_present;
+        if (packet == 1u) {
+            ok = client_open(&b) && client_auth_with_key(&b, k_interest_key_id_b, psk_b) &&
+                 client_next_snapshot(&b, &snapshot, 15000u) == 1;
+            b_connected = ok;
+            b_level_generation = snapshot.level_generation;
+            check(ok, "world_identity_self_only_b_authenticated");
+            if (ok) {
+                b_peer_started = world_peer_init(&b_peer, b_level_generation, true);
+                ok = b_peer_started && world_receive_attempt(&b, &b_peer, &b_last);
+                check(ok, "world_identity_self_only_b_first_full");
+            }
+            if (ok) {
+                ok = world_send_control(&b, &b_peer, BREAK_WORLD_SESSION_CONTROL_ACK, &b_last);
+                check(ok, "world_identity_self_only_b_first_full_ack");
+            }
+            if (ok) {
+                b_full++;
+                b.world_peer = &b_peer;
+                world_identity_check(&b_peer, k_interest_key_id_b,
+                                     (i32)NET_CLIENT_SELF_ONLY_B_SLOT,
+                                     &b_own_present_packets, &identity_mismatches);
+            }
+        } else if (packet >= 2u) {
+            ok = world_interest_step(&b, p, history, packet - 2u, &b_position);
+            check(ok, "world_identity_self_only_b_move_confirmed");
+            if (ok) {
+                b_last = b_peer.last_attempt;
+                b_delta_after_full++;
+                if (b_own_present_packets == 0u) {
+                    ok = world_peer_wait_identity(&b, &b_peer, k_interest_key_id_b,
+                                                  (i32)NET_CLIENT_SELF_ONLY_B_SLOT, 5000u);
+                }
+                b_last = b_peer.last_attempt;
+                world_identity_check(&b_peer, k_interest_key_id_b,
+                                     (i32)NET_CLIENT_SELF_ONLY_B_SLOT,
+                                     &b_own_present_packets, &identity_mismatches);
+            }
+        }
+        if (ok && packet > 0u) {
+            ok = world_send_control(&a, &a_peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last);
+        }
+        if (ok) ok = world_receive_attempt(&a, &a_peer, &attempt);
+        if (!ok) break;
+        last = attempt;
+        expect_present = b_connected && b_position >= -NET_CLIENT_INTEREST_RADIUS &&
+                         b_position <= NET_CLIENT_INTEREST_RADIUS;
+        if (reliable) {
+            for (u32 catchup = 0u; catchup < NET_CLIENT_SELF_ONLY_SETTLE; ++catchup) {
+                i32 actual_position = 0;
+                const bool actual_present = world_self_only_b_present(&a_peer, &actual_position);
+                if (actual_present == expect_present &&
+                    (!actual_present || actual_position == b_position)) {
+                    break;
+                }
+                ok = world_send_control(&a, &a_peer, BREAK_WORLD_SESSION_CONTROL_ACK, &last) &&
+                     world_receive_attempt(&a, &a_peer, &attempt);
+                if (!ok) break;
+                last = attempt;
+                packets++;
+                if (attempt.kind == BREAK_WORLD_DELTA_WIRE_FULL) full++;
+                if (attempt.kind == BREAK_WORLD_DELTA_WIRE_DELTA) delta++;
+                world_identity_check(&a_peer, k_key_id, 0, &own_present_packets,
+                                     &identity_mismatches);
+            }
+        }
+        packets++;
+        if (attempt.kind == BREAK_WORLD_DELTA_WIRE_FULL) full++;
+        if (attempt.kind == BREAK_WORLD_DELTA_WIRE_DELTA) delta++;
+        world_identity_check(&a_peer, k_key_id, 0, &own_present_packets,
+                             &identity_mismatches);
+        identity = world_identity_view(&a_peer, k_key_id);
+        {
+            i32 actual_position = 0;
+            const bool actual_present = world_self_only_b_present(&a_peer, &actual_position);
+            if (actual_present != expect_present ||
+                (actual_present && actual_position != b_position)) {
+                b_view_mismatches++;
+                fprintf(g_report,
+                        "world_prediction_identity_self_only_aoi_mismatch packet=%u "
+                        "actual_present=%d actual_position=%d expected_present=%d "
+                        "expected_position=%d\n",
+                        packet, actual_present ? 1 : 0, actual_position,
+                        expect_present ? 1 : 0, b_position);
+            }
+        }
+        fprintf(g_report,
+                "world_prediction_identity_self_only packet=%u kind=%s own_slot=%d "
+                "foreign=%u b=%s b_position=%d b_server_position=%d\n",
+                packet, attempt.kind == BREAK_WORLD_DELTA_WIRE_FULL ? "full" : "delta",
+                identity.own_slot, identity.foreign_identity_count,
+                expect_present ? "present" : "absent", b_position, b_position);
+    }
+    if (b_peer_started) {
+        b_full = (u32)b_peer.full_attempts;
+        b_delta_after_full = (u32)b_peer.delta_attempts;
+    }
+    if (a_peer.session) break_world_session_stats(a_peer.session, &a_stats);
+    if (b_peer.session) break_world_session_stats(b_peer.session, &b_stats);
+    check(ok && (reliable ? packets >= NET_CLIENT_INTEREST_PACKETS
+                          : packets == NET_CLIENT_INTEREST_PACKETS),
+          "world_identity_self_only_received_packets");
+    check(identity_mismatches == 0u, "world_identity_self_only_own_identity_only");
+    check(own_present_packets != 0u, "world_identity_self_only_observed_own_identity");
+    check(b_own_present_packets != 0u, "world_identity_self_only_b_observed_own_identity");
+    check(b_view_mismatches == 0u, "world_identity_self_only_aoi_unchanged");
+    check(full >= 1u && delta >= 1u, "world_identity_self_only_full_and_delta");
+    check(b_full >= 1u && b_delta_after_full >= 1u, "world_identity_self_only_b_full_and_delta");
+    check(a_stats.need_full_packets == 0u && a_stats.rejected_packets == 0u &&
+              b_stats.need_full_packets == 0u && b_stats.rejected_packets == 0u,
+          "world_identity_self_only_no_protocol_errors");
+    check_welcome(&a, "identityselfonlya");
+    if (b_connected) check_welcome(&b, "identityselfonlyb");
+    fprintf(g_report,
+            "world_prediction_identity_self_only packets=%u full=%u delta=%u "
+            "identity_mismatches=%u aoi_mismatches=%u b_full=%u b_delta=%u "
+            "a_need_full=%zu a_rejected=%zu b_need_full=%zu b_rejected=%zu\n",
+            packets, full, delta, identity_mismatches, b_view_mismatches, b_full,
+            b_delta_after_full, a_stats.need_full_packets, a_stats.rejected_packets,
+            b_stats.need_full_packets, b_stats.rejected_packets);
+    client_close(&a);
+    client_close(&b);
+    world_peer_dispose(&b_peer);
+    world_peer_dispose(&a_peer);
+    break_prediction_destroy(p);
+}
+
+static void scenario_world_prediction_identity_self_only(void) {
+    scenario_world_prediction_identity_self_only_impl(false);
+}
+
+static void scenario_world_reliable_prediction_identity_self_only(void) {
+    scenario_world_prediction_identity_self_only_impl(true);
 }
 
 /* Reliable World peer (MODE=world_reliable, server --world-reliable). Every
@@ -7411,6 +7741,10 @@ int main(int argc, char **argv) {
         argc == 4 && strcmp(argv[3], "world-reliable-prediction") == 0;
     bool world_prediction_interest =
         argc == 4 && strcmp(argv[3], "world-prediction-interest") == 0;
+    bool world_prediction_identity_self_only =
+        argc == 4 && strcmp(argv[3], "world-prediction-identity-self-only") == 0;
+    bool world_reliable_identity_self_only =
+        argc == 4 && strcmp(argv[3], "world-reliable-prediction-identity-self-only") == 0;
     bool world_reliable_prediction_interest =
         argc == 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
     bool world_level_users = argc == 4 && strcmp(argv[3], "world-level-users") == 0;
@@ -7485,6 +7819,10 @@ int main(int argc, char **argv) {
             argc > 4 && strcmp(argv[3], "world-reliable-prediction") == 0;
         world_prediction_interest =
             argc > 4 && strcmp(argv[3], "world-prediction-interest") == 0;
+        world_prediction_identity_self_only =
+            argc > 4 && strcmp(argv[3], "world-prediction-identity-self-only") == 0;
+        world_reliable_identity_self_only =
+            argc > 4 && strcmp(argv[3], "world-reliable-prediction-identity-self-only") == 0;
         world_reliable_prediction_interest =
             argc > 4 && strcmp(argv[3], "world-reliable-prediction-interest") == 0;
         world_level_users = argc > 4 && strcmp(argv[3], "world-level-users") == 0;
@@ -7496,11 +7834,12 @@ int main(int argc, char **argv) {
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
                !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_revive && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_spread_tamper && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_prediction && !world_reliable_prediction &&
-               !world_prediction_interest && !world_reliable_prediction_interest &&
+               !world_prediction_interest && !world_prediction_identity_self_only &&
+               !world_reliable_identity_self_only && !world_reliable_prediction_interest &&
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_client_view && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-revive|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|world-client-view|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-revive|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-prediction|world-reliable-prediction|world-prediction-interest|world-prediction-identity-self-only|world-reliable-prediction-identity-self-only|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|world-client-view|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -7599,6 +7938,10 @@ int main(int argc, char **argv) {
         scenario_world_slot(world_slot_expected_slot, argv[5], argv[2], world_slot_key_id);
     } else if (g_failures == 0 && world_reliable_prediction) {
         scenario_world_reliable_prediction();
+    } else if (g_failures == 0 && world_prediction_identity_self_only) {
+        scenario_world_prediction_identity_self_only();
+    } else if (g_failures == 0 && world_reliable_identity_self_only) {
+        scenario_world_reliable_prediction_identity_self_only();
     } else if (g_failures == 0 && world_prediction_interest) {
         scenario_world_prediction_interest();
     } else if (g_failures == 0 && world_reliable_prediction_interest) {

@@ -662,7 +662,7 @@ git log -1 --format=%H -- engine/apps/core_app/core_app_net_transport.c
 - Consumes: Task 4 的生产 CLI 和组件视图。
 - Produces: `test_core_app_network_world_prediction_identity_self_only` 与 `test_core_app_network_world_reliable_prediction_identity_self_only`。
 
-- [ ] **Step 1: 扩展双身份客户端检查**
+- [x] **Step 1: 扩展双身份客户端检查**
 
 将 `scenario_world_prediction_interest` 改为内部实现 `scenario_world_prediction_interest_impl(bool self_only)`，旧入口用 `false` 调用，新入口用 `true` 调用。保留旧 AOI 断言，并在 `WorldInterestView` 增加：
 
@@ -715,7 +715,7 @@ static WorldIdentityView world_identity_view(const WorldPeer *peer,
 
 self-only 的 A 包循环结束后，为 B 创建 `WorldPeer` 并读取、ACK 最多四个新 World attempt，直到观察到一个 full 和 full 后的一个 delta。每个 attempt 都断言 B 的 `own_identity_present == true`、`foreign_identity_count == 0`。prediction pump 之前丢弃的 World 包不算证据；这里必须实际重建当前 full/delta。
 
-- [ ] **Step 2: 注册两项真实测试并先验证 harness**
+- [x] **Step 2: 注册两项真实测试并先验证 harness**
 
 在 `test_core_app_net_client.c` 增加并分发 `world-prediction-identity-self-only`，usage 与 `--trace` 分支同步更新。
 
@@ -741,7 +741,7 @@ ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error 
 
 若实现正确，预期两项 PASS。若不是双客户端解析问题而是生产视图错误，回到 Task 4 的最小生产修复，不改测试期望。
 
-- [ ] **Step 3: 用生产变异证明两项测试有效**
+- [x] **Step 3: 用生产变异证明两项测试有效**
 
 分别执行：
 
@@ -758,7 +758,7 @@ ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error 
 
 预期：七项 PASS；旧默认公开、匿名和 AOI 行为不变。
 
-- [ ] **Step 4: 检查实际注册并提交**
+- [x] **Step 4: 检查实际注册并提交**
 
 ```bash
 ctest --test-dir build-prediction-identity -N -L snowflake
@@ -766,7 +766,7 @@ ctest --test-dir build-prediction-identity -N -L fuzz
 ctest --test-dir build-prediction-identity -N
 ```
 
-预期：Snowflake **73** 个唯一测试名，fuzz label **37**，总注册 **726**。运行 CI 执行语义合同并确认 73 项均被执行，不只是配置计数：
+预期：本地 Snowflake label **95** 个唯一测试名，fuzz label **37**，总注册 **726**；CI 的固定 Snowflake 执行选择为 **73** 项，不能把本地 label 数当成 CI 选择数。运行 CI 执行语义合同并确认 73 项均被执行，不只是配置计数：
 
 ```bash
 ctest --test-dir build-prediction-identity --output-on-failure \

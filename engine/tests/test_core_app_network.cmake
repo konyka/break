@@ -506,6 +506,8 @@ if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE S
    AND NOT MODE STREQUAL "prediction" AND NOT MODE STREQUAL "world_reliable"
    AND NOT MODE STREQUAL "world_prediction" AND NOT MODE STREQUAL "world_reliable_prediction"
    AND NOT MODE STREQUAL "world_prediction_interest"
+   AND NOT MODE STREQUAL "world_prediction_identity_self_only"
+   AND NOT MODE STREQUAL "world_reliable_prediction_identity_self_only"
    AND NOT MODE STREQUAL "world_reliable_prediction_interest" AND NOT MODE STREQUAL "keyring"
    AND NOT MODE STREQUAL "world_level_users" AND NOT MODE STREQUAL "world_prediction_anonymous"
    AND NOT MODE STREQUAL "world_client_view"
@@ -579,6 +581,10 @@ elseif(MODE STREQUAL "world_reliable_prediction")
     set(client_mode world-reliable-prediction)
 elseif(MODE STREQUAL "world_prediction_interest")
     set(client_mode world-prediction-interest)
+elseif(MODE STREQUAL "world_prediction_identity_self_only")
+    set(client_mode world-prediction-identity-self-only)
+elseif(MODE STREQUAL "world_reliable_prediction_identity_self_only")
+    set(client_mode world-reliable-prediction-identity-self-only)
 elseif(MODE STREQUAL "world_reliable_prediction_interest")
     set(client_mode world-reliable-prediction-interest)
 elseif(MODE STREQUAL "world_level_users")
@@ -622,6 +628,10 @@ if(MODE STREQUAL "world" OR MODE STREQUAL "world_prediction" OR
     set(world_args --world-replication)
 elseif(MODE STREQUAL "world_prediction_interest")
     set(world_args --world-replication --prediction-interest-radius 5)
+elseif(MODE STREQUAL "world_prediction_identity_self_only")
+    set(world_args --world-replication --prediction-interest-radius 5)
+elseif(MODE STREQUAL "world_reliable_prediction_identity_self_only")
+    set(world_args --world-replication --world-reliable --prediction-interest-radius 5)
 elseif(MODE STREQUAL "world_reliable" OR MODE STREQUAL "world_reliable_prediction")
     set(world_args --world-replication --world-reliable)
 elseif(MODE STREQUAL "world_reliable_prediction_interest")
@@ -632,6 +642,10 @@ if(MODE STREQUAL "prediction" OR MODE STREQUAL "world_prediction" OR
    MODE STREQUAL "world_reliable_prediction" OR MODE STREQUAL "world_prediction_interest" OR
    MODE STREQUAL "world_reliable_prediction_interest")
     set(prediction_args --prediction)
+endif()
+if(MODE STREQUAL "world_prediction_identity_self_only" OR
+   MODE STREQUAL "world_reliable_prediction_identity_self_only")
+    set(prediction_args --prediction --prediction-identity-self-only)
 endif()
 set(level_users_args "")
 if(MODE STREQUAL "world_prediction_anonymous")
@@ -647,6 +661,8 @@ if(MODE STREQUAL "world_level_users" OR MODE STREQUAL "prediction_context" OR
 endif()
 set(key_args --psk-env CORE_APP_TEST_PSK)
 if(MODE STREQUAL "keyring" OR MODE STREQUAL "world_prediction_interest" OR
+   MODE STREQUAL "world_prediction_identity_self_only" OR
+   MODE STREQUAL "world_reliable_prediction_identity_self_only" OR
    MODE STREQUAL "world_reliable_prediction_interest")
     # the peer's fixed key id "coreapp1" with the test PSK, plus a second
     # device "device02" that only the interest peers B use
@@ -1275,6 +1291,20 @@ if(MODE STREQUAL "world_reliable_prediction_interest")
         message(FATAL_ERROR "reliable World prediction interest changed the non-network trace")
     endif()
     message(STATUS "core_app reliable World prediction interest loopback contract passed")
+    return()
+endif()
+if(MODE STREQUAL "world_prediction_identity_self_only" OR
+   MODE STREQUAL "world_reliable_prediction_identity_self_only")
+    if(NOT report MATCHES "identity_mismatches=0 aoi_mismatches=0 b_full=[1-9][0-9]* b_delta=[1-9][0-9]* a_need_full=0 a_rejected=0 b_need_full=0 b_rejected=0")
+        message(FATAL_ERROR "self-only identity or AOI/full-delta contract failed:\n${report}")
+    endif()
+    run_offline(offline)
+    read_core_lines("${WORK_DIR}/network.trace" networked)
+    read_core_lines("${WORK_DIR}/offline.trace" offline)
+    if(NOT networked STREQUAL offline)
+        message(FATAL_ERROR "self-only identity changed the non-network trace")
+    endif()
+    message(STATUS "core_app per-connection prediction identity loopback contract passed")
     return()
 endif()
 if(NOT MODE STREQUAL "world" AND NOT MODE STREQUAL "world_reliable" AND
