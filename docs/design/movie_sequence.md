@@ -712,3 +712,9 @@ v5 夹具按 writer 约束生成第二代 payload 和 manifest，固定只接受
 checkpoint 仍使用 v6，不保存额外的来源标记；选中的位置、Radius、Shake 和 enabled 已足够恢复，来源在场景/配置 staging 时重新确定。正式源保存后用默认脚本加载，Radius 35/Shake 0.2 的存档仍覆盖加载端 30/0.05 并按需创建视图。禁用源测试改为真实 v6 disabled payload（第二代 manifest），v5 脚本同时包含正式表和旧包装函数，避免把测试夹具差异误当成生产兼容问题。
 
 验证：资产与类注册 24/24；movie_view 35/35，新增严格范围查询。runtime 普通及 ASan+UBSan 均 144/144，覆盖无 MovieView 基线、无包装函数的属性驱动、首 tick 按需视图、缺失字段默认值、缺失属性表拒绝、错误类登记拒绝、正式 checkpoint 和既有显式源优先级。id-8 必须通过现有 kernel actor slot 核对为 `Shake` 类，不能只凭节点索引接受。真实 CLI、lifecycle roundtrip、资产及命名合同通过。最终完整 CTest 为 679 项 0 失败、4 项按配置跳过。独立复审无遗留问题；对默认值测试参数位置的初审误报已核对源码并撤回。未新增真实 GPU 截图或 Windows/macOS 实机验收；多源、代理扩展体系和 MovieView 瞬态续播不在本切片。
+
+## 67. CLI 显式震屏覆盖与大数归一化（2026-12-24）
+
+`CoreAppConfig` 新增 Radius/Shake 两个显式覆盖标志；只有对应 CLI 选项实际出现时才置位，包括显式 `0`。`app_shake_properties` 只用 Lua 填充未显式覆盖的属性，不再把 `--environment-shake-radius 0` 或 `--environment-shake-amount 0` 改回脚本的 30/0.05。未置标志的 programmatic 配置仍沿用脚本属性。target contract 增加脚本默认轨迹对照，以及 Radius 15、Shake 0.2、两个显式零值的真实运行。
+
+Camera 方向与安全四元数归一化保留普通单精度公式，只在有限分量的平方和溢出时改用 double 计算长度。`(1e30,0,0)` 方向归一化为 `+X`，`{FLT_MAX,0,0,0}` 四元数归一化为有限单位四元数，不再落入零向量或错误 `+Y`。Camera 激活先计算候选宿主，非有限结果不做部分提交。直接测试为 flow node **11/11**、camera math **8/8**。

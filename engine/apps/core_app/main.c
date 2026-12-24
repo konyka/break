@@ -691,6 +691,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             }
             config.environment_shake = true;
             config.environment_shake_radius = radius;
+            config.environment_shake_radius_override = true;
         } else if ((matched = take_value(argc, argv, &i, "--environment-shake-amount", &value)) != 0) {
             f32 amount;
             if (matched < 0 || !parse_finite_f32(value, &amount)) {
@@ -698,6 +699,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             }
             config.environment_shake = true;
             config.environment_shake_amount = amount;
+            config.environment_shake_amount_override = true;
         } else if ((matched = take_value(argc, argv, &i, "--screenshot", &value)) != 0) {
             if (matched < 0) return cli_error("--screenshot requires a nonempty path");
             config.screenshot_path = value;

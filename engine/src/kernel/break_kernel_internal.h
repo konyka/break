@@ -31,6 +31,7 @@ typedef struct BreakKernelActor {
     bool fired;
     bool spread_update_required;
     u32 last_spread_update_tick;
+    bool last_spread_update_tick_valid;
     u32 spread_update_cooldown_stage;
 } BreakKernelActor;
 

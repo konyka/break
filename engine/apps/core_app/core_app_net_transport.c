@@ -1709,7 +1709,10 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
         if (!interest->level_live || !other_live) return false;
         dx = (f64)other_x - (f64)interest->level_x;
         dz = (f64)other_z - (f64)interest->level_z;
-        return dx * dx + dz * dz <= (f64)interest->level_radius * (f64)interest->level_radius;
+        if (!(dx * dx + dz * dz <=
+              (f64)interest->level_radius * (f64)interest->level_radius)) {
+            return false;
+        }
     }
     return break_net_entity_scope_keep(&interest->scope, snapshot, entity);
 }

@@ -92,6 +92,8 @@ BreakPredictionResult break_prediction_apply_input(BreakPrediction *p, u64 tick,
                                                    const void *input) {
     u32 slot;
     if (!p || !input) return BREAK_PREDICTION_INVALID;
+    if ((u64)p->count >= UINT64_MAX - p->confirmed_tick)
+        return BREAK_PREDICTION_INVALID;
     if (tick != p->confirmed_tick + p->count + 1u) return BREAK_PREDICTION_INVALID;
     if (p->count == p->capacity) return BREAK_PREDICTION_FULL;
     slot = slot_of(p, p->count);
@@ -116,6 +118,8 @@ BreakPredictionResult break_prediction_insert_steps(BreakPrediction *p, u32 inde
     if (!p || !input || count == 0u) return BREAK_PREDICTION_INVALID;
     old_count = p->count;
     if (index > old_count) return BREAK_PREDICTION_INVALID;
+    if ((u64)old_count + count > UINT64_MAX - p->confirmed_tick)
+        return BREAK_PREDICTION_INVALID;
     if (count > p->capacity - old_count) return BREAK_PREDICTION_FULL;
     memcpy(preserved_input, input, p->input_size);
 

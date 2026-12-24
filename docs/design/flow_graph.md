@@ -158,3 +158,9 @@ Update 与输入、Camera 宿主和 regular 状态共用 tick 快照。预算超
 `break_flow_runtime_discard_entity(runtime, entity, out_discarded)` 按 `(index, generation)` 删除该实体的全部待执行事件，稳定保留其它事件。返回 `OK` 时给出精确删除数，0 也是成功；不改变 `now_tick`、`next_sequence`、graph revision、输入、相机或震屏状态。非 owner、非法 Entity 和空输出指针明确失败，非空调用先把删除数置 0。取消只检查 owner 和参数，即使 graph revision 已变化也允许清理，避免旧 generation 的动作失败后永久回滚重试。
 
 TDD 先分别因两个 API 缺失编译失败。最终实现 direct runtime **40/40**、Flow/serial/core_app 本地 Flow **3/3**；覆盖普通 post 默认目标、两个 targeted 实体、delay 到期、一次取消同实体两项、同 index 不同 generation、revision 后取消和非 owner 拒绝。忽略目标覆盖、普通 post 也覆盖、只取消一项、只比较 index、重置 sequence 的变异均判红，恢复后通过。生产 core_app 接线与边界见 `core_app_integration.md` 同日补充。
+
+## 17. 定期更新背压与输入边界（2026-12-24）
+
+定期 Camera Update 改为按节点 id 顺序惰性调度：队列满时暂缓尚未入队的节点，每释放一个槽位后继续；每个节点在同一 tick 至多保留一项 Update，跨 tick 的遗留项由扫描去重。这样普通事件和 continuation 不会再因 `已有事件数 + 定期节点数 > max_events` 而永久返回 OVERLOAD；序号耗尽等真实错误仍按原快照回滚。容量 1、定期节点数超过容量、默认容量 255/256 和 continuation 均有回归。
+
+`break_flow_runtime_set_camera_host` 在修改宿主前拒绝 position/direction/ypr 的 NaN/Inf，并先复制参数以允许别名宿主内部值；定期 Update 和激活出口也检查有限性，直接改写可写宿主不能绕过约束。targeted post 额外要求 `entity.index < ECS_MAX_ENTITIES`，非法实体在入队前返回 INVALID，队列和 `next_sequence` 不变。惰性调度自身遇到序号耗尽时同样恢复视图、动作、队列、tick、序号和相机快照；新回归先在视图比较上判红，修复后重试只产生一次震屏。最终 runtime **51/51**，相关 Flow/movie CTest **7/7**；恢复批量 OVERLOAD、删除有限性检查或 targeted 上界的变异均判红。

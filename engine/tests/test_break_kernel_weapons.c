@@ -291,6 +291,33 @@ TEST(weapon_spread_schedule_batches_and_defers_same_tick_shots) {
     destroy_kernel(kernel, world);
 }
 
+TEST(weapon_spread_schedule_runs_once_at_max_tick) {
+    World *world = make_world();
+    BreakKernel *kernel = make_kernel(world, 4u);
+    ASSERT_NOT_NULL(kernel);
+    ASSERT_TRUE(define_spread_weapon(kernel, 1.5f, 3.0f, 0.8f, 0.0f, 1.25f));
+    Entity actor = spawn_pawn(kernel);
+    ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+    ASSERT_TRUE(load_standard_weapon(kernel, actor, 10u));
+    u32 slot = break_kernel_actor_slot(kernel, actor);
+    ASSERT_NEQ(slot, UINT32_MAX);
+    kernel->actors[slot].now_tick = UINT32_MAX;
+    BreakKernelFireIntent intent;
+    ASSERT_EQ(break_kernel_weapon_fire(kernel, actor, &intent), BREAK_KERNEL_OK);
+    bool updated = false;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_TRUE(updated);
+    ASSERT_FALSE(kernel->actors[slot].spread_update_required);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.18f, 1e-6f);
+    updated = true;
+    ASSERT_EQ(break_kernel_weapon_spread_update_if_required(kernel, actor, 0.1f, &updated),
+              BREAK_KERNEL_OK);
+    ASSERT_FALSE(updated);
+    ASSERT_FLOAT_EQ(spread_now(kernel, actor, vec3(0, 0, 0)), 2.18f, 1e-6f);
+    destroy_kernel(kernel, world);
+}
+
 TEST(weapon_spread_schedule_rejections_preserve_pending_and_history) {
     World *world = make_world();
     BreakKernel *kernel = make_kernel(world, 4u);
@@ -1659,6 +1686,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(weapon_spread_follows_attack_decay_and_clamp);
     RUN_TEST(weapon_spread_updates_only_when_fire_mode_requires_it);
     RUN_TEST(weapon_spread_schedule_batches_and_defers_same_tick_shots);
+    RUN_TEST(weapon_spread_schedule_runs_once_at_max_tick);
     RUN_TEST(weapon_spread_schedule_rejections_preserve_pending_and_history);
     RUN_TEST(weapon_spread_attack_zero_and_inverted_clamp);
     RUN_TEST(weapon_spread_in_air_scales_by_jump_multiplier);

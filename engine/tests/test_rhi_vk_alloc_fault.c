@@ -5,11 +5,60 @@
 #include "platform/platform.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static void expect_true(int condition, const char *message, int *failures) {
     if (!condition) {
         fprintf(stderr, "%s\n", message);
         ++*failures;
+    }
+}
+
+void rhi_vk_test_resource_counts(u64 *buffers, u64 *memories);
+
+static void expect_counts(const char *label, u64 buffers, u64 memories,
+                          u64 expected_buffers, u64 expected_memories,
+                          int *failures) {
+    if (buffers != expected_buffers || memories != expected_memories) {
+        fprintf(stderr,
+                "%s: buffers=%llu memories=%llu, expected %llu/%llu\n",
+                label, (unsigned long long)buffers,
+                (unsigned long long)memories,
+                (unsigned long long)expected_buffers,
+                (unsigned long long)expected_memories);
+        ++*failures;
+    }
+}
+
+static void expect_readback_map_recovery(RHIDevice *dev, RHITexture tex,
+                                         u8 *pixels, usize size,
+                                         const u8 *expected,
+                                         const char *label, int *failures) {
+    u64 before_buffers, before_memories, after_buffers, after_memories;
+    char message[160];
+    bool ok;
+    rhi_vk_test_resource_counts(&before_buffers, &before_memories);
+    rhi_vk_set_map_failure_for_test(true);
+    ok = rhi_texture_read_pixels(dev, tex, pixels, size);
+    rhi_vk_set_map_failure_for_test(false);
+    snprintf(message, sizeof(message), "%s map failure returned success", label);
+    expect_true(!ok, message, failures);
+    rhi_vk_test_resource_counts(&after_buffers, &after_memories);
+    snprintf(message, sizeof(message), "%s map failure resource counts", label);
+    expect_counts(message, after_buffers, after_memories,
+                  before_buffers, before_memories, failures);
+
+    memset(pixels, 0, size);
+    ok = rhi_texture_read_pixels(dev, tex, pixels, size);
+    snprintf(message, sizeof(message), "%s readback did not recover", label);
+    expect_true(ok, message, failures);
+    rhi_vk_test_resource_counts(&after_buffers, &after_memories);
+    snprintf(message, sizeof(message), "%s recovered resource counts", label);
+    expect_counts(message, after_buffers, after_memories,
+                  before_buffers, before_memories, failures);
+    if (ok) {
+        snprintf(message, sizeof(message), "%s recovered pixels differ", label);
+        expect_true(memcmp(pixels, expected, size) == 0, message, failures);
     }
 }
 
@@ -84,7 +133,48 @@ int main(void) {
     expect_true(rhi_handle_valid(recovered), "texture fence wait did not recover", &failures);
     if (rhi_handle_valid(recovered)) rhi_texture_destroy(dev, recovered);
 
+    {
+        u8 source[2u * 2u * 4u];
+        u8 pixels[sizeof(source)];
+        RHITextureDesc readback_desc = {
+            2u, 2u, RHI_FORMAT_R8G8B8A8_UNORM, 1u, source
+        };
+        for (u32 i = 0u; i < sizeof(source); ++i)
+            source[i] = (u8)(3u + i * 7u);
+        tex = rhi_texture_create(dev, &readback_desc);
+        expect_true(rhi_handle_valid(tex), "readback texture creation failed", &failures);
+        if (rhi_handle_valid(tex)) {
+            expect_readback_map_recovery(dev, tex, pixels, sizeof(pixels),
+                                         source, "texture", &failures);
+            rhi_texture_destroy(dev, tex);
+        }
+    }
+
+    {
+        RHICubemapDesc cube_desc = {0};
+        u8 faces[6][4];
+        u8 pixels[sizeof(faces)];
+        for (u32 face = 0u; face < 6u; ++face) {
+            for (u32 i = 0u; i < 4u; ++i)
+                faces[face][i] = (u8)(20u + face * 30u + i);
+            cube_desc.faces[face] = faces[face];
+        }
+        cube_desc.size = 1u;
+        cube_desc.format = RHI_FORMAT_R8G8B8A8_UNORM;
+        RHICubemap cube = rhi_cubemap_create(dev, &cube_desc);
+        expect_true(rhi_handle_valid(cube), "readback cubemap creation failed", &failures);
+        if (rhi_handle_valid(cube)) {
+            expect_readback_map_recovery(dev, cube, pixels, sizeof(pixels),
+                                         &faces[0][0], "cubemap", &failures);
+            rhi_cubemap_destroy(dev, cube);
+        }
+    }
+
     rhi_device_destroy(dev);
+    u64 final_buffers, final_memories;
+    rhi_vk_test_resource_counts(&final_buffers, &final_memories);
+    expect_counts("device destroy resource counts", final_buffers, final_memories,
+                  0u, 0u, &failures);
     platform_destroy(platform);
     return failures == 0 ? 0 : 1;
 #endif

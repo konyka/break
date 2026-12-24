@@ -631,6 +631,35 @@ void rhi_vk_set_queue_wait_failure_for_test(bool enable) {
 void rhi_vk_set_fence_wait_failure_for_test(bool enable) {
     g_vk_test_fence_wait_failure = enable;
 }
+static u64 g_vk_test_buffer_count;
+static u64 g_vk_test_memory_count;
+static VkResult vk_test_create_buffer(VkDevice device,
+                                      const VkBufferCreateInfo *info,
+                                      const VkAllocationCallbacks *callbacks,
+                                      VkBuffer *buffer) {
+    VkResult result = vkCreateBuffer(device, info, callbacks, buffer);
+    if (result == VK_SUCCESS) ++g_vk_test_buffer_count;
+    return result;
+}
+static void vk_test_destroy_buffer(VkDevice device, VkBuffer buffer,
+                                   const VkAllocationCallbacks *callbacks) {
+    if (buffer == VK_NULL_HANDLE) return;
+    vkDestroyBuffer(device, buffer, callbacks);
+    --g_vk_test_buffer_count;
+}
+static void vk_test_free_memory(VkDevice device, VkDeviceMemory memory,
+                                const VkAllocationCallbacks *callbacks) {
+    if (memory == VK_NULL_HANDLE) return;
+    vkFreeMemory(device, memory, callbacks);
+    --g_vk_test_memory_count;
+}
+void rhi_vk_test_resource_counts(u64 *buffers, u64 *memories) {
+    if (buffers) *buffers = g_vk_test_buffer_count;
+    if (memories) *memories = g_vk_test_memory_count;
+}
+#define vkCreateBuffer vk_test_create_buffer
+#define vkDestroyBuffer vk_test_destroy_buffer
+#define vkFreeMemory vk_test_free_memory
 #endif
 
 static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
@@ -1114,7 +1143,11 @@ static VkResult vk_allocate_memory(VKBackend *vk, VkMemoryAllocateInfo *info,
 #endif
     if (!vk || !info || !out_memory || info->memoryTypeIndex == UINT32_MAX)
         return VK_ERROR_INITIALIZATION_FAILED;
-    return vkAllocateMemory(vk->device, info, NULL, out_memory);
+    VkResult result = vkAllocateMemory(vk->device, info, NULL, out_memory);
+#ifdef BREAK_RHI_VK_TESTING
+    if (result == VK_SUCCESS) ++g_vk_test_memory_count;
+#endif
+    return result;
 }
 
 /* Global instance extensions are loader state, not instance state. Cache the
@@ -7082,8 +7115,11 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
             return false;
         }
         void *mapped;
-        if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS)
+        if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS) {
+            vkDestroyBuffer(vk->device, staging, NULL);
+            vkFreeMemory(vk->device, staging_mem, NULL);
             return false;
+        }
         memcpy(dst_rgba8, mapped, (size_t)data_size);
         vkUnmapMemory(vk->device, staging_mem);
         vkDestroyBuffer(vk->device, staging, NULL);
@@ -7158,8 +7194,11 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
     }
 
     void *mapped;
-    if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS)
+    if (vk_map_memory(vk->device, staging_mem, 0, data_size, 0, &mapped) != VK_SUCCESS) {
+        vkDestroyBuffer(vk->device, staging, NULL);
+        vkFreeMemory(vk->device, staging_mem, NULL);
         return false;
+    }
     memcpy(dst_rgba8, mapped, (size_t)data_size);
     vkUnmapMemory(vk->device, staging_mem);
     vkDestroyBuffer(vk->device, staging, NULL);

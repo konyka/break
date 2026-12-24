@@ -686,6 +686,91 @@ static int run_world(const char *port_path, const char *report_path,
     return ok ? 0 : 1;
 }
 
+static int run_voice_world(const char *port_path, const char *report_path,
+                           const char *ca_file, bool threaded) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "remote_voice_world error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    AudioSystem *reference = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    CoreAppVoiceConfig voice_config = core_app_voice_default_config(reference,
+                                                                     AUDIO_BACKEND_FAKE);
+    CoreAppVoice *capture = NULL;
+    BreakRuntimeError result = reference
+                                   ? core_app_voice_create(&voice_config, &capture)
+                                   : BREAK_RUNTIME_OOM;
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    config.voice_capture = capture;
+    config.voice_reference = reference;
+    config.voice_capture_threaded = threaded;
+    if (result == BREAK_RUNTIME_OK &&
+        !core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        result = BREAK_RUNTIME_INVALID;
+        fprintf(report, "remote_voice_world error=missing_psk\n");
+    }
+    BreakComponentSchemaRegistry *registry = result == BREAK_RUNTIME_OK
+                                                 ? driver_world_schemas()
+                                                 : NULL;
+    CoreAppRemoteClient *client = result == BREAK_RUNTIME_OK && registry
+                                      ? core_app_remote_create(&config)
+                                      : NULL;
+    if (result == BREAK_RUNTIME_OK) {
+        result = client && registry ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    }
+    const BreakRuntimeError first = result == BREAK_RUNTIME_OK
+                                        ? core_app_remote_run(client, 1u, report)
+                                        : result;
+    bool packets_ok = registry != NULL;
+    if (first == BREAK_RUNTIME_OK &&
+        !driver_check_world_packet(client, registry, 1u, report)) {
+        packets_ok = false;
+    }
+    CoreAppRemoteStats after_first;
+    memset(&after_first, 0, sizeof(after_first));
+    core_app_remote_stats(client, &after_first);
+    const BreakRuntimeError second = first == BREAK_RUNTIME_OK
+                                         ? core_app_remote_run(client, 2u, report)
+                                         : first;
+    if (second == BREAK_RUNTIME_OK &&
+        !driver_check_world_packet(client, registry, 2u, report)) {
+        packets_ok = false;
+    }
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    const World *world = core_app_remote_world(client);
+    const bool ok = first == BREAK_RUNTIME_OK && second == BREAK_RUNTIME_OK && packets_ok &&
+                    stats.welcomes == 1u && stats.applied_packets == 2u &&
+                    stats.acks_sent == 2u && stats.protocol_errors == 0u && world &&
+                    break_world_entity_count(world) == stats.entity_count &&
+                    after_first.voice_frames_sent != 0u &&
+                    stats.voice_frames_sent > after_first.voice_frames_sent &&
+                    stats.voice_sequence_gaps == 0u && stats.voice_send_failures == 0u;
+    fprintf(report,
+            "remote_voice_world threaded=%d first=%d second=%d first_sent=%llu sent=%llu"
+            " capture=%llu gaps=%llu send_failures=%llu applied=%llu errors=%llu\n",
+            threaded ? 1 : 0, (int)first, (int)second,
+            (unsigned long long)after_first.voice_frames_sent,
+            (unsigned long long)stats.voice_frames_sent,
+            (unsigned long long)stats.voice_capture_frames,
+            (unsigned long long)stats.voice_sequence_gaps,
+            (unsigned long long)stats.voice_send_failures,
+            (unsigned long long)stats.applied_packets,
+            (unsigned long long)stats.protocol_errors);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    break_schema_registry_destroy(registry);
+    core_app_voice_destroy(capture);
+    audio_system_destroy(reference);
+    return ok ? 0 : 1;
+}
+
 static int run_fire(const char *port_path, const char *report_path,
                     const char *ca_file, const char *scenario,
                     const char *bindings, const char *mode) {
@@ -1821,6 +1906,12 @@ int main(int argc, char **argv) {
         return run_voice_drain(argv[1], argv[2], argv[5]);
     }
     if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
+        (strcmp(argv[3], "voice_world") == 0 ||
+         strcmp(argv[3], "voice_world_threaded") == 0)) {
+        return run_voice_world(argv[1], argv[2], argv[5],
+                               strcmp(argv[3], "voice_world_threaded") == 0);
+    }
+    if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
         (strcmp(argv[3], "voice_upload") == 0 ||
          strcmp(argv[3], "voice_upload_send_failure") == 0 ||
          strcmp(argv[3], "voice_upload_device_lost") == 0)) {
@@ -1883,7 +1974,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_open_oom|aspect_open_failed --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT voice_drain|voice_upload|voice_upload_send_failure|voice_upload_device_lost|voice_server|voice_playback|voice_server_playback --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT voice_drain|voice_world|voice_world_threaded|voice_upload|voice_upload_send_failure|voice_upload_device_lost|voice_server|voice_playback|voice_server_playback --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;
 }

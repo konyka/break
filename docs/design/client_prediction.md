@@ -521,3 +521,7 @@ Controller 随后在 clean committed HEAD `4757c8a4b1bc71dba1fdd6971d4d9b6e4c2fe
 第 14–16 节的 prediction mirror、tuple trace、`refresh_result`、stable projectile fixture 及此前 gate 证据均保留。中间 fire-sequence 缺 damage、246/255 turn sample 和其它时序观察不删除，不宣称所有网络时序敏感性消失。可选 failure-injection/reset-drain hardening 与预存 tmpnam 警告继续 deferred/pre-existing。
 
 Step 4 最终 documentation-HEAD 完整门禁与 Step 5 push/remote identity 仍 PENDING；当前 `--connect` 无 renderer/render loop，无 GPU、CI、动态 Cry、原生平台、跨机或完整 CryENGINE parity 结论。
+
+## 18. 逻辑 tick 不得回绕（2026-12-24）
+
+`apply_input` 与 `insert_steps` 在调用任何 step 回调或提交状态前检查完整目标 tick 范围。`UINT64_MAX` 本身是合法 tick，再下一步或插入后超过它则返回 `BREAK_PREDICTION_INVALID`，不得执行 tick 0 回调；insert 的回调、pending 环、状态、count 和统计全部保持原值。该约束与物理环形槽回绕无关，后者仍合法。`test_break_prediction` **21/21**，覆盖最后合法 tick、apply 回绕拒绝和 insert 原子性。

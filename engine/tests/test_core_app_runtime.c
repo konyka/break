@@ -7054,6 +7054,80 @@ TEST(formal_shake_rejects_a_misclassified_source_entity) {
     ASSERT_TRUE(rejected);
 }
 
+typedef struct CoreAppUploadFailureProbe {
+    u32 uploads;
+    u32 create_count;
+    u32 destroy_count;
+} CoreAppUploadFailureProbe;
+
+static BreakRuntimeError fail_every_second_upload(void *user, const u8 *vertices,
+                                                  u32 vertex_count, const u32 *indices,
+                                                  u32 index_count, MeshGpu *out_gpu,
+                                                  MeshDrawDesc *out_draw) {
+    CoreAppUploadFailureProbe *probe = (CoreAppUploadFailureProbe *)user;
+    (void)vertices;
+    (void)indices;
+    probe->uploads++;
+    if ((probe->uploads & 1u) == 0u) return BREAK_RUNTIME_FAILED;
+    out_gpu->vertex = (RHIHandle){probe->uploads, 1u};
+    out_gpu->index = (RHIHandle){probe->uploads + 1u, 1u};
+    out_draw->vertex_count = vertex_count;
+    out_draw->index_count = index_count;
+    out_draw->stride = (u32)sizeof(MeshVertex);
+    probe->create_count += 2u;
+    return BREAK_RUNTIME_OK;
+}
+
+static void count_uploaded_mesh_destroy(void *user, MeshGpu *gpu) {
+    CoreAppUploadFailureProbe *probe = (CoreAppUploadFailureProbe *)user;
+    if (rhi_handle_valid(gpu->index)) probe->destroy_count++;
+    if (rhi_handle_valid(gpu->vertex)) probe->destroy_count++;
+}
+
+TEST(ordinary_level_second_upload_failure_releases_partial_buffers) {
+    static const char scenario_text[] =
+        "core-app-scenario 1\nseed 12648430\nfixed-dt-ns 16666667\n1 level\n2 quit\n";
+    char scenario_path[512], trace_path[512];
+    CoreAppUploadFailureProbe probe;
+    CoreAppTestGpuHooks hooks;
+    BreakRuntimeError results[2];
+    bool rejected[2];
+    int exit_codes[2];
+    memset(&probe, 0, sizeof(probe));
+    memset(&hooks, 0, sizeof(hooks));
+    test_tmp(scenario_path, sizeof(scenario_path), "core_app_second_upload_scenario");
+    test_tmp(trace_path, sizeof(trace_path), "core_app_second_upload_trace");
+    write_formal_text(scenario_path, scenario_text);
+    hooks.user = &probe;
+    hooks.upload_mesh = fail_every_second_upload;
+    hooks.destroy_mesh = count_uploaded_mesh_destroy;
+    core_app_test_gpu_hooks_set(&hooks);
+    for (u32 attempt = 0u; attempt < 2u; ++attempt) {
+        CoreAppConfig config;
+        memset(&config, 0, sizeof(config));
+        config.render_mode = CORE_APP_RENDER_RECORD;
+        config.audio_mode = CORE_APP_AUDIO_RECORD;
+        config.fixed_step = true;
+        config.asset_root = CORE_APP_SOURCE_ASSET_DIR;
+        config.scenario_path = scenario_path;
+        config.trace_path = trace_path;
+        exit_codes[attempt] = -1;
+        results[attempt] = core_app_run(&config, &exit_codes[attempt]);
+        rejected[attempt] = trace_contains(trace_path, "stage=gpu_upload");
+        (void)remove(trace_path);
+    }
+    core_app_test_gpu_hooks_set(NULL);
+    (void)remove(scenario_path);
+    ASSERT_EQ(probe.uploads, 4u);
+    ASSERT_EQ(probe.create_count, 4u);
+    for (u32 attempt = 0u; attempt < 2u; ++attempt) {
+        ASSERT_EQ(results[attempt], BREAK_RUNTIME_FAILED);
+        ASSERT_NEQ(exit_codes[attempt], 0);
+        ASSERT_TRUE(rejected[attempt]);
+    }
+    ASSERT_EQ(probe.destroy_count, probe.create_count);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(scenario_rejects_tick_regression_without_partial_events);
     RUN_TEST(scenario_parses_audio_device_switches);
@@ -7209,4 +7283,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(bad_input_bindings_keep_an_existing_level_user_record);
     RUN_TEST(simulation_bindings_asset_replaces_the_named_action);
     RUN_TEST(simulation_intent_prioritizes_crouch_over_prone);
+    RUN_TEST(ordinary_level_second_upload_failure_releases_partial_buffers);
 TEST_MAIN_END()

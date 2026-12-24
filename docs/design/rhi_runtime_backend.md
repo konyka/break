@@ -113,3 +113,11 @@ arm64 lane 新增 `test_rhi_dispatch`（44 项检查）、`test_rhi_capabilities
 `18d6127c`（2026-12-16）在 `rhi_d3d12_create_graphics_pso` 中调用新的 `static` 辅助函数 `rhi_d3d12_blend_factor`，却把定义放在调用方之后且没有前向声明。该文件由 `#if defined(_WIN32)` 保护，Linux 门禁不会编译它；远端 `windows-d3d12` 连续 24 次在 Build 步骤失败（`rhi_d3d12.c:3555` 与 `:3609` 的三条 clang 错误），直到本切片才修复。修复是在调用方之前加一行前向声明（与 `rhi_vk.c:4794`、`rhi_d3d12.c:1846` 的既有写法一致），定义、映射与行为均未改变。
 
 新增 `test_static_call_order`（`engine/tests/test_static_call_order.py`，标签 `headless;platform_contract`）以文本方式扫描 `engine/src` 与 `engine/apps` 的 `.c`/`.h`/`.m`/`.cpp`/`.hpp`（当前 1123 个文件），报告在文件内首次声明或定义之前被调用的 `static` 函数，并先运行 16 个内嵌自检。已知边界：只识别第 0 列开始的声明，不展开宏，不把取函数地址视为使用，不记录返回函数指针的函数；参数遮蔽后定义的 `static` 函数会产生误报，当前树中不存在。WARP GPU-runtime 与真机 GPU 步骤在本机仍未运行，构建转绿不等于 GPU 证据。
+
+## 补充（2026-12-24）：读回失败清理、离屏视口与扫描边界
+
+Vulkan 普通纹理和 cubemap 读回在 staging buffer/memory 已创建后若最终 `vkMapMemory` 失败，现在返回前同时销毁 buffer 并释放 memory。真实 MoltenVK 故障注入覆盖两条路径，失败后计数恢复，关闭注入后的像素读回一致，验证层不再报告这两类资源泄漏。测试计数包装位于所有 mip/deferred 回收入口之前，设备销毁后的 buffer/memory 计数必须为 0，避免只覆盖 immediate staging 而高估已释放资源。
+
+D3D12 通用显式视口按当前绑定目标选择方向：交换链保持正高度，离屏/MRT 使用 `TopLeftY=y+h`、负高度，使 NDC -Y 位于内存第 0 行；depth-only 与独立全目标视口保持原行为。macOS 可运行的状态测试覆盖四种目标，真实 Windows D3D12/WARP 仍须由对应工作流验证。
+
+静态调用顺序扫描不再要求续行必须直接以 `name(` 开头，能够识别 `static` 独占一行及声明符括号另起一行的合法多行声明；新增两项自检，原扫描器对这两项均漏报。本轮实际扫描 1125 个文件、0 findings，其余已知文本扫描边界未宣称消除。

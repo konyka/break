@@ -226,12 +226,14 @@ struct CoreAppConfig {
     /* The Chaser steers around the User with the reference radial
      * occupancy map; off keeps the existing steering. */
     bool ai_occupancy_steering;
-    /* Optional CShake source. Programmatic callers provide all three values;
-     * the CLI uses the reference defaults radius 30 and amount 0.05. */
+    /* Optional CShake source. Programmatic callers leave the override flags
+     * false to keep script properties; the CLI sets them for explicit values. */
     bool environment_shake;
     Vec3 environment_shake_position;
     f32 environment_shake_radius;
     f32 environment_shake_amount;
+    bool environment_shake_radius_override;
+    bool environment_shake_amount_override;
     /* A reference Track View sequence (XML) to play from the first level
      * tick: its User and Chaser nodes drive those actors and its director
      * camera replaces the follow camera while it plays. NULL = none. */

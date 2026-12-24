@@ -17878,3 +17878,16 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **台账**：新增 `8ca03865` 交付行，锚点 `break_world_session_identity_entity`，测试 `test_world_session_loopback`；开放行收窄为“持久身份 id 未接入 aspect 线上格式及 core_app BRWD 生产发布”。合同先得到缺交付行和开放行不一致共 3 findings，文档同步后 `test_status_ledger.py` 为 **65 delivered + 14 open + 32 kept，9 documents，0 findings**；`verify_status_ledger.py` 为 **65 rows，0 findings**。
 - **外部构建目录的布局核对**：首轮完整 CTest 的 `test_core_app_checkout_attributes_dangling` 失败，后续复制源码合同也出现 0 tracked。独立 shell/CMake 探针证明：外部构建 fixture 在 ceiling 指向 worktree 根时会上溯并找到主仓库 `.git`，而 worktree 内 fixture 按预期拒绝；这不是 BRWD 产品回归。曾用单行 ceiling 改动使 dangling 单测通过，但该改动超出本切片范围，已撤回且不作为交付。最终门禁改用 worktree 内构建目录，完整复跑结果以最终 HEAD 为准。
 - **边界**：aspect、core_app/Runtime adapter、权威映射自动生成 outbound、跨 World 换级身份迁移、跨机/实体平台与完整 CryENGINE parity 未交付。真实证据仅为本机 Linux TCP socket/Session，不是 TLS、core_app 或跨机验收。独立 reviewer 因子代理未获授权未运行，完成的是当前会话 scoped 自查。完整 CTest、七项仓库/CI 合同、最终文档 HEAD 复验、主树复验和远端结果目前 **PENDING**；`#326` 未复现、未归因，长期目标继续 active。
+### 流图、资源生命周期、数值边界与远程交互审查修正（2026-12-24）
+
+- **同步**：本地从 `188714fa` 普通 fast-forward 合入上游 358 个提交至 `6947b9a9`，没有改写远端历史。分组审查了本轮 Lua、字体/RHI、流图、预测、语音、远程实体和 core_app 主集成改动。
+- **流图与相机**：定期 Update 改为惰性调度，队列满时等待槽位，不再因批量预占导致事件队列永久 OVERLOAD；每节点每 tick 至多一项 Update。Camera 宿主设置、Update 和激活出口拒绝非有限分量；有限大方向/四元数的平方和溢出改用 double 后备。targeted post 拒绝 `index >= ECS_MAX_ENTITIES`。最终复审补充序号在副作用前缀后耗尽的回滚：视图、动作、队列和序号一起恢复；该用例修复前为 50/51，修复后 runtime **51/51**、flow node **11/11**、camera math **8/8**。
+- **core_app 集成**：普通 level load 在 GPU 上传中途失败时销毁 candidate 与部分网格；第二次上传故障连续两次的创建/销毁计数均为 4。CLI 的 Radius/Shake 显式覆盖标志阻止 Lua 重写，包括显式零值。动画法线改为 `R*(normal/scale)`，补混合法线和切线垂直断言。runtime **155/155**、mesh **5/5**。
+- **数值与调度边界**：编辑器 `ecs.set` 在 double→f32 前按舍入边界拒绝溢出；武器散布调度用独立有效标志区分 `UINT32_MAX` 合法 tick；预测 apply/insert 在任何回调前拒绝 64 位 tick 回绕，保持 insert 原子性。editor **41/41**、weapons **30/30**、prediction **21/21**。
+- **远程链路**：语音 capture 记录 active 并在 connect/step/run 幂等恢复，手动与 threaded 的连续 `run(...,1)`、`run(...,2)` 均成功且发送继续增长。level-user 物理距离通过后继续执行最终 entity scope，Runtime/reliable 的近距离解绑用例均裁掉失效实体。remote voice **10/10**、net_transport **186/186**。
+- **RHI**：Vulkan 普通纹理/cubemap 的最终 map 失败支路释放 staging buffer/memory，真实 MoltenVK 故障注入及恢复读回通过。D3D12 通用显式视口按交换链/离屏/MRT/depth-only 选择方向；本机只验证可移植状态逻辑，真实 Windows 驱动结果不预写。字体光栅头文件注释同步为当前八类混合因子。
+- **网络关闭与启动竞态**：新增服务端启动助手，等 fire 的报告文件和生产端 ready 文件都存在后才启动服务端，保留原 stdin 管道与生产端 session 1、fire session 2。客户端 poller 记录当前读写掩码，避免每次等待都调用 `SnowPollerMod` 递增 kqueue 注册代次并丢弃排队的 EOF；最终真实单发回路连续 **100/100**，临时 close 记录确认两个 accepted fd 均 `rc=0`。没有延长 scenario 或改变物理轨迹。推送前另将上游 `8ea48ff9` 的 D3D12 修复变基合入，冲突只在该文件，双方功能相同的实现保留一份，并保留双方测试。
+- **测试合同**：Snowflake 精确选择由 71 增至 **75**，补入实际注册的两项语音合同和两项按连接身份合同。静态调用顺序扫描补两种多行声明，旧扫描器对新增样本均漏报；状态账本的树与 Git 校验都只接受交付章节的表格行，归档区同名格式不再冒充交付。树台账 **64 delivered + 14 open + 32 kept，0 findings**，Git 半边 **64 rows，0 findings**。
+- **文档**：同步更新 `Build_Guide.md` 与 flow_graph、movie_sequence、core_app_integration、animation_extended、lua_debug_binding、items_weapons、client_prediction、online_session_network、rhi_runtime_backend 设计文档。compat/ctest_config 的 `git archive HEAD` 干净树验证须在代码提交后执行，不能拿未提交工作区的测试与旧 HEAD 归档混跑。
+
+本提交自身的远端工作流结果不在此预写。

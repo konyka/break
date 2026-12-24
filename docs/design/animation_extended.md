@@ -147,3 +147,5 @@ core_app 正式 BSCN 仍是普通 cube，没有 SkinnedMesh；WorldObject 使用
 `app_skin_vertices` 将正式 BSCN 的 32 字节顶点经 `core_app_mesh_convert_vertices` 转为 36 字节 `MeshVertex`，以单关节绑定记录调用 `lod_skin_positions`。User（对象 2）和 Chaser（对象 3）分别使用 simulation 位置与 `chaser_position` 作为基座，movie 激活时叠加 clip TRS，停止时恢复绑定姿态。隐藏实体的 draw 不存在时跳过上传，隐藏过场不再失败。
 
 法线由 `core_app_mesh_transform_normal` 按旋转的逆转置及非均匀缩放计算，X/Y/Z 基向量和零缩放回退均有单测。Vulkan/OpenGL 的真实 walk/run 截图已产生差异，相机 hand-back 用例也保持通过。该实现是现有 cube 的 CPU 蒙皮上传路径，不是新增 SkinnedMesh 资产格式或多关节资产绑定。
+
+2026-12-24 审查修正：位置矩阵为 `R*S` 时，法线矩阵是 `R*S^-1`，因此先对每个输入分量除对应缩放，再旋转并归一化；不再先旋转后按输出轴除缩放。`test_core_app_mesh` 现有 **5/5**，额外覆盖混合法线、非均匀缩放的 X/Z 基向量，以及变换后法线与切线垂直。

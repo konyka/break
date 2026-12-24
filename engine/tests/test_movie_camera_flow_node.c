@@ -1,5 +1,6 @@
 #include "test_framework.h"
 
+#include <float.h>
 #include <math.h>
 #include <movie/movie_camera_flow_node.h>
 
@@ -145,6 +146,87 @@ TEST(camera_active_port_is_independent_of_roll_activation) {
     ASSERT_EQ(host.apply_count, 1u);
 }
 
+static f32 *node_camera_component(MovieCameraFlowCamera *camera, u32 index) {
+    MovieVec3 *vector = index < 3u ? &camera->position :
+        (index < 6u ? &camera->direction : &camera->ypr);
+    switch (index % 3u) {
+        case 0u: return &vector->x;
+        case 1u: return &vector->y;
+        default: return &vector->z;
+    }
+}
+
+TEST(update_rejects_nonfinite_camera_components) {
+    const f32 invalid_values[2] = {NAN, INFINITY};
+    for (u32 kind = 0u; kind < 2u; ++kind) {
+        for (u32 i = 0u; i < 9u; ++i) {
+            for (u32 j = 0u; j < 2u; ++j) {
+                MovieCameraFlowHost host = make_host();
+                *node_camera_component(&host.camera, i) = invalid_values[j];
+                MovieCameraFlowCamera out;
+                memset(&out, 0x5a, sizeof(out));
+                MovieCameraFlowCamera before = out;
+                ASSERT_FALSE(movie_camera_flow_node_update(
+                    kind == 0u ? MOVIE_CAMERA_FLOW_CAMERA : MOVIE_CAMERA_FLOW_YPR,
+                    &host, &out));
+                ASSERT_TRUE(memcmp(&out, &before, sizeof(out)) == 0);
+            }
+        }
+    }
+}
+
+TEST(activation_rejects_nonfinite_results_without_mutating_host) {
+    const f32 invalid_values[2] = {NAN, INFINITY};
+    for (u32 kind = 0u; kind < 2u; ++kind) {
+        for (u32 i = 0u; i < 9u; ++i) {
+            for (u32 j = 0u; j < 2u; ++j) {
+                MovieCameraFlowHost host = make_host();
+                MovieCameraFlowInputs inputs = make_inputs();
+                *node_camera_component(&host.camera, i) = invalid_values[j];
+                MovieCameraFlowHost before = host;
+                movie_camera_flow_node_activate(
+                    kind == 0u ? MOVIE_CAMERA_FLOW_CAMERA : MOVIE_CAMERA_FLOW_YPR,
+                    &host, &inputs, 0u);
+                ASSERT_TRUE(memcmp(&host, &before, sizeof(host)) == 0);
+            }
+        }
+    }
+    MovieCameraFlowHost host = make_host();
+    MovieCameraFlowInputs inputs = make_inputs();
+    MovieCameraFlowHost before = host;
+    inputs.position.x = NAN;
+    movie_camera_flow_node_activate(MOVIE_CAMERA_FLOW_CAMERA, &host, &inputs, 1u);
+    ASSERT_TRUE(memcmp(&host, &before, sizeof(host)) == 0);
+    inputs = make_inputs();
+    inputs.yaw = INFINITY;
+    movie_camera_flow_node_activate(MOVIE_CAMERA_FLOW_YPR, &host, &inputs, 1u);
+    ASSERT_TRUE(memcmp(&host, &before, sizeof(host)) == 0);
+}
+
+TEST(camera_large_finite_direction_normalizes_without_overflow) {
+    MovieCameraFlowHost host = make_host();
+    MovieCameraFlowInputs inputs = make_inputs();
+    inputs.direction = (MovieVec3){FLT_MAX, -FLT_MAX, FLT_MAX};
+    movie_camera_flow_node_activate(MOVIE_CAMERA_FLOW_CAMERA, &host, &inputs, 2u);
+    ASSERT_EQ(host.apply_count, 1u);
+    const f32 expected = 0.5773502691896258f;
+    ASSERT_TRUE(isfinite(host.camera.direction.x));
+    ASSERT_TRUE(isfinite(host.camera.direction.y));
+    ASSERT_TRUE(isfinite(host.camera.direction.z));
+    ASSERT_FLOAT_EQ(host.camera.direction.x, expected, 2e-6f);
+    ASSERT_FLOAT_EQ(host.camera.direction.y, -expected, 2e-6f);
+    ASSERT_FLOAT_EQ(host.camera.direction.z, expected, 2e-6f);
+    const double length = sqrt((double)host.camera.direction.x * host.camera.direction.x +
+                               (double)host.camera.direction.y * host.camera.direction.y +
+                               (double)host.camera.direction.z * host.camera.direction.z);
+    ASSERT_FLOAT_EQ(length, 1.0, 2e-6);
+    MovieVec3 angles = movie_camera_angles_ypr_direction(
+        (MovieVec3){expected, -expected, expected}, 0.3f);
+    ASSERT_FLOAT_EQ(host.camera.ypr.x, angles.x, 2e-6f);
+    ASSERT_FLOAT_EQ(host.camera.ypr.y, angles.y, 2e-6f);
+    ASSERT_FLOAT_EQ(host.camera.ypr.z, 0.3f, 2e-6f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(initialize_follows_each_nodes_regular_update_policy);
     RUN_TEST(camera_activate_reads_only_active_ports_and_normalizes_direction);
@@ -154,4 +236,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(non_local_activation_never_changes_either_camera);
     RUN_TEST(camera_normalizes_before_the_direction_ypr_threshold);
     RUN_TEST(camera_active_port_is_independent_of_roll_activation);
+    RUN_TEST(update_rejects_nonfinite_camera_components);
+    RUN_TEST(activation_rejects_nonfinite_results_without_mutating_host);
+    RUN_TEST(camera_large_finite_direction_normalizes_without_overflow);
 TEST_MAIN_END()

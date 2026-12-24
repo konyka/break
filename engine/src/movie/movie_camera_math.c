@@ -96,12 +96,24 @@ MovieQuat movie_camera_quat_mul(MovieQuat q, MovieQuat p) {
 MovieQuat movie_camera_quat_normalize_safe(MovieQuat q) {
     const f32 d = q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z;
     if (d > 1e-8f) {
-        const f32 k = 1.0f / sqrtf(d);
-        q.w *= k;
-        q.x *= k;
-        q.y *= k;
-        q.z *= k;
-        return q;
+        if (isfinite(d)) {
+            const f32 k = 1.0f / sqrtf(d);
+            q.w *= k;
+            q.x *= k;
+            q.y *= k;
+            q.z *= k;
+            return q;
+        }
+        if (isfinite(q.w) && isfinite(q.x) && isfinite(q.y) && isfinite(q.z)) {
+            const double wide_d = (double)q.w * q.w + (double)q.x * q.x +
+                                  (double)q.y * q.y + (double)q.z * q.z;
+            const double k = 1.0 / sqrt(wide_d);
+            q.w = (f32)(q.w * k);
+            q.x = (f32)(q.x * k);
+            q.y = (f32)(q.y * k);
+            q.z = (f32)(q.z * k);
+            return q;
+        }
     }
     MovieQuat identity = {1.0f, 0.0f, 0.0f, 0.0f};
     return identity;

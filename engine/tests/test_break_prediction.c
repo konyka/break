@@ -675,7 +675,7 @@ TEST(insert_steps_validate_arguments_and_capacity_atomically) {
     break_prediction_destroy(p);
 }
 
-static BreakPrediction *make_tick_log_prediction(TickStepLog *log) {
+static BreakPrediction *make_tick_log_prediction_at(TickStepLog *log, u64 initial_tick) {
     u32 initial = 0u;
     BreakPredictionConfig cfg;
     BreakPrediction *p = NULL;
@@ -686,9 +686,69 @@ static BreakPrediction *make_tick_log_prediction(TickStepLog *log) {
     cfg.capacity = 8u;
     cfg.step_tick = tick_log_step;
     cfg.user = log;
-    cfg.initial_tick = 5u;
+    cfg.initial_tick = initial_tick;
     cfg.initial_state = &initial;
     return break_prediction_create(&cfg, &p) == BREAK_PREDICTION_OK ? p : NULL;
+}
+
+static BreakPrediction *make_tick_log_prediction(TickStepLog *log) {
+    return make_tick_log_prediction_at(log, 5u);
+}
+
+TEST(apply_accepts_last_tick_and_rejects_wrap_atomically) {
+    TickStepLog log;
+    BreakPrediction *p = make_tick_log_prediction_at(&log, UINT64_MAX - 1u);
+    u32 one = 1u, two = 2u, state = 0u;
+    u64 tick = 0u;
+    const void *pending = NULL;
+    BreakPredictionStats before;
+    BreakPredictionStats after;
+    ASSERT_NOT_NULL(p);
+    ASSERT_EQ(break_prediction_apply_input(p, UINT64_MAX, &one), BREAK_PREDICTION_OK);
+    ASSERT_EQ(log.count, 1u);
+    ASSERT_EQ(log.ticks[0], UINT64_MAX);
+    break_prediction_stats(p, &before);
+    ASSERT_EQ(break_prediction_apply_input(p, 0u, &two), BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(log.count, 1u);
+    ASSERT_EQ(break_prediction_pending_count(p), 1u);
+    ASSERT_EQ(break_prediction_predicted_tick(p), UINT64_MAX);
+    ASSERT_EQ(break_prediction_confirmed_tick(p), UINT64_MAX - 1u);
+    memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
+    ASSERT_EQ(state, one);
+    ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(tick, UINT64_MAX);
+    ASSERT_EQ(memcmp(pending, &one, sizeof(one)), 0);
+    break_prediction_stats(p, &after);
+    ASSERT_EQ(memcmp(&before, &after, sizeof(before)), 0);
+    break_prediction_destroy(p);
+}
+
+TEST(insert_accepts_last_tick_and_rejects_wrap_atomically) {
+    TickStepLog log;
+    BreakPrediction *p = make_tick_log_prediction_at(&log, UINT64_MAX - 1u);
+    u32 one = 1u, two = 2u, state = 0u;
+    u64 tick = 0u;
+    const void *pending = NULL;
+    BreakPredictionStats before;
+    BreakPredictionStats after;
+    ASSERT_NOT_NULL(p);
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 1u, &one), BREAK_PREDICTION_OK);
+    ASSERT_EQ(log.count, 1u);
+    ASSERT_EQ(log.ticks[0], UINT64_MAX);
+    break_prediction_stats(p, &before);
+    ASSERT_EQ(break_prediction_insert_steps(p, 0u, 1u, &two), BREAK_PREDICTION_INVALID);
+    ASSERT_EQ(log.count, 1u);
+    ASSERT_EQ(break_prediction_pending_count(p), 1u);
+    ASSERT_EQ(break_prediction_predicted_tick(p), UINT64_MAX);
+    ASSERT_EQ(break_prediction_confirmed_tick(p), UINT64_MAX - 1u);
+    memcpy(&state, break_prediction_predicted_state(p), sizeof(state));
+    ASSERT_EQ(state, one);
+    ASSERT_EQ(break_prediction_pending_input(p, 0u, &tick, &pending), BREAK_PREDICTION_OK);
+    ASSERT_EQ(tick, UINT64_MAX);
+    ASSERT_EQ(memcmp(pending, &one, sizeof(one)), 0);
+    break_prediction_stats(p, &after);
+    ASSERT_EQ(memcmp(&before, &after, sizeof(before)), 0);
+    break_prediction_destroy(p);
 }
 
 static void assert_insert_failure_atomicity(u64 fail_tick) {
@@ -827,5 +887,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(inserted_steps_resequence_pending_history_and_reconcile_exactly);
     RUN_TEST(insert_steps_validate_arguments_and_capacity_atomically);
     RUN_TEST(insert_step_failure_rolls_back_inserted_and_shifted_steps);
+    RUN_TEST(apply_accepts_last_tick_and_rejects_wrap_atomically);
+    RUN_TEST(insert_accepts_last_tick_and_rejects_wrap_atomically);
     RUN_TEST(random_lossy_snapshots_keep_prediction_consistent_with_the_server);
 TEST_MAIN_END()

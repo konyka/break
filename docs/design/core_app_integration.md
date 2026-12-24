@@ -3585,3 +3585,8 @@ TDD 的 transport RED 先因配置成员不存在而编译失败，CLI RED 为�
 这只是 Break 的 opt-in 隐私策略，不宣称 CryENGINE 有同名字段/选项，也不提供通用 ACL。仅验证 Linux 本机回路；原生平台、跨机、公网、远端 Snowflake 和完整 parity 不在本切片交付范围，最终门禁与远端结果见 `docs/Implementation_Status.md` 的实际记录。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+## 补充（2026-12-24）：上传失败、语音分段与实体范围审查修正
+
+- **普通 level load**：候选关卡在首次 GPU 上传前就记录 mesh 设备与清理所有权，任一后续上传失败都会销毁已上传的部分网格；`core_app_level_commit` 未提交而失败时，普通加载负责销毁整个 candidate，checkpoint 原有清理路径不变。第二次上传注入失败连续执行两次，创建/销毁计数各为 4，runtime **155/155**。测试替换的是设备边界，未冒充真实驱动故障。
+- **分段语音运行**：客户端记录 capture active；connect、公开 step 和后续 run 都按需幂等启动，stop 后清状态。同一客户端 `run(...,1)` 后 `run(...,2)` 在手动和 threaded 下都成功，发送帧数继续增长，gaps/send_failures 为 0。测试使用真实服务端与两个连续 World 包，不再由测试手动重启 capture 掩盖生命周期。
+- **最终实体 scope**：level-user 的物理距离通过只表示继续检查，不再提前返回 true；距离失败或 NaN 才直接拒绝，最终仍执行 `break_net_entity_scope_keep`。Runtime 与 reliable 两种配置均覆盖“近距离其他 slot 的持久 id 已释放仍必须裁掉”，net_transport 内部 **186/186**。
