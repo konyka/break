@@ -441,6 +441,24 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--prediction-anonymous")
         record_error("help does not list --prediction-anonymous: ${help_out}")
     endif()
+    expect_exit(identity_self_only_without_network 2 --prediction-identity-self-only)
+    expect_last_error(identity_self_only_without_network "network options require --network")
+    expect_exit(identity_self_only_without_options 2 ${interest_network}
+        --prediction-identity-self-only)
+    expect_last_error(identity_self_only_without_options
+        "--prediction-identity-self-only requires --world-replication and --prediction")
+    expect_exit(identity_self_only_without_prediction 2 ${interest_network}
+        --world-replication --prediction-identity-self-only)
+    expect_last_error(identity_self_only_without_prediction
+        "--prediction-identity-self-only requires --world-replication and --prediction")
+    expect_exit(identity_self_only_with_anonymous 2 ${interest_network}
+        --world-replication --prediction --prediction-anonymous
+        --prediction-identity-self-only)
+    expect_last_error(identity_self_only_with_anonymous
+        "--prediction-identity-self-only conflicts with --prediction-anonymous")
+    if(NOT help_out MATCHES "--prediction-identity-self-only")
+        record_error("help does not list --prediction-identity-self-only: ${help_out}")
+    endif()
     expect_exit(world_client_view_without_network 2 --world-client-view)
     expect_last_error(world_client_view_without_network "network options require --network")
     expect_exit(world_client_view_without_options 2 ${interest_network}
@@ -625,6 +643,10 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     expect_exit(remote_level_users_with_prediction 2 ${remote_cli_valid} --level-users
         --prediction)
     expect_last_error(remote_level_users_with_prediction
+        "--connect conflicts with server-only options")
+    expect_exit(remote_identity_self_only 2 ${remote_cli_valid}
+        --prediction-identity-self-only)
+    expect_last_error(remote_identity_self_only
         "--connect conflicts with server-only options")
     foreach(remote_conflict IN ITEMS bind port prediction combat)
         set(remote_args ${remote_cli_valid})

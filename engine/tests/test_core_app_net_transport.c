@@ -4319,6 +4319,80 @@ static u64 world_interest_expected_id(const BreakWorldSnapshot *snapshot, u32 sl
     return id;
 }
 
+typedef struct WorldInterestExpectedView {
+    u32 slots;
+    u32 self_slot;
+} WorldInterestExpectedView;
+
+static bool world_interest_expected_keep_view(void *user, const BreakWorldSnapshot *snapshot,
+                                              Entity entity) {
+    WorldInterestExpectedView *expected = (WorldInterestExpectedView *)user;
+    return world_interest_expect_keep(&expected->slots, snapshot, entity);
+}
+
+static bool world_interest_expected_keep_component(void *user,
+                                                   const BreakWorldSnapshot *snapshot,
+                                                   Entity entity, ComponentType component) {
+    const WorldInterestExpectedView *expected = (const WorldInterestExpectedView *)user;
+    (void)snapshot;
+    if (component != 10u) return true;
+    if (expected->self_slot >= CORE_APP_NET_MAX_CONNECTIONS) return false;
+    return entity.index == 3u + expected->self_slot && entity.generation == 1u;
+}
+
+static u64 world_interest_expected_identity_id(const BreakWorldSnapshot *snapshot, u32 slots,
+                                               u32 self_slot) {
+    WorldInterestExpectedView expected = {slots, self_slot};
+    BreakWorldSnapshotViewFilter filter = {0};
+    BreakWorldSnapshot *view;
+    u64 id;
+    filter.keep_entity = world_interest_expected_keep_view;
+    filter.keep_component = world_interest_expected_keep_component;
+    filter.user = &expected;
+    view = break_world_snapshot_filter_view(snapshot, &filter);
+    id = view ? break_world_snapshot_id(view) : 0u;
+    break_world_snapshot_release(view);
+    return id;
+}
+
+static u32 self_only_snapshot_mismatches(const BreakWorldSnapshot *snapshot,
+                                         const CoreAppNetWorldTestView *server,
+                                         int own_slot, u64 own_id) {
+    u32 mismatches = 0u;
+    for (u32 i = 0u; i < server->prediction_slot_count; ++i) {
+        const void *bytes = NULL;
+        usize size = 0u;
+        const bool present = break_world_snapshot_component_bytes(
+            snapshot, server->prediction_slots[i], 10u, &bytes, &size);
+        if ((int)i == own_slot) {
+            if (!present || size != sizeof(own_id)) {
+                mismatches++;
+            } else {
+                u64 actual = 0u;
+                memcpy(&actual, bytes, sizeof(actual));
+                if (actual != own_id) mismatches++;
+            }
+        } else if (present) {
+            mismatches++;
+        }
+    }
+    return mismatches;
+}
+
+static u32 self_only_world_mismatches(World *world, u32 own_slot, u64 own_id) {
+    u32 mismatches = 0u;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        const Entity entity = {3u + i, 1u};
+        const u64 *identity = (const u64 *)world_get_component(world, entity, 10u);
+        if (i == own_slot) {
+            if (!identity || *identity != own_id) mismatches++;
+        } else if (identity) {
+            mismatches++;
+        }
+    }
+    return mismatches;
+}
+
 /* Collects the last complete World attempt queued for each of `keys`; every
  * other outbound message is dropped. complete[i] tells whether keys[i] got one. */
 static void world_interest_collect(AspectTransportFixture *fixture, const BreakConnectionKey *keys,
@@ -6506,6 +6580,32 @@ static bool interest_peer_wait_view(InterestPeer *p, RingClient *c, RingFixture 
             server = break_world_snapshot_build(view.authoritative, view.schemas,
                                                 p->last.target_tick);
             if (server) expected = world_interest_expected_id(server, slots);
+            break_world_snapshot_release(server);
+            if (expected != 0u && expected == p->last.target_snapshot_id) return true;
+        }
+    }
+    return false;
+}
+
+static bool interest_peer_wait_identity_view(InterestPeer *p, RingClient *c, RingFixture *f,
+                                             u32 self_slot, u32 timeout_ms) {
+    const u32 all_slots = (1u << CORE_APP_NET_MAX_CONNECTIONS) - 1u;
+    u64 deadline = ring_now_ms() + timeout_ms;
+    while (ring_now_ms() < deadline) {
+        BreakNetEnvelope env;
+        u32 applied = p->applied;
+        int got = ring_client_recv(c, &env, 50u);
+        if (got < 0) return false;
+        if (got == 0 || env.message_id != BREAK_NET_MESSAGE_ID_WORLD_DELTA) continue;
+        interest_peer_accept(p, c, &env);
+        if (p->applied != applied) {
+            CoreAppNetWorldTestView view;
+            BreakWorldSnapshot *server;
+            u64 expected = 0u;
+            if (!core_app_net_transport_world_for_test(f->transport, &view)) return false;
+            server = break_world_snapshot_build(view.authoritative, view.schemas,
+                                                p->last.target_tick);
+            if (server) expected = world_interest_expected_identity_id(server, all_slots, self_slot);
             break_world_snapshot_release(server);
             if (expected != 0u && expected == p->last.target_snapshot_id) return true;
         }
@@ -11991,6 +12091,298 @@ TEST(remote_directory_runtime_tls_failure_is_visible_and_counted) {
     ASSERT_TRUE(disposed);
 }
 
+TEST(prediction_identity_self_only_scopes_each_connection) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView connection;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    u64 key_a = 0u;
+    u64 key_b = 0u;
+    int slot_a = -1;
+    int slot_b = -1;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_prediction_identity_self_only");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    f.config.prediction_identity_self_only = true;
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    ASSERT_TRUE(ring_world_prediction_start(&f));
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a = ring_world_slot_with_identity(&view, id_a);
+    slot_b = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0 && slot_a != slot_b);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &connection));
+    key_a = connection.key;
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_b, &connection));
+    key_b = connection.key;
+    {
+        BreakWorldSnapshot *snapshot = break_world_snapshot_build(view.authoritative, view.schemas,
+                                                                  f.tick + 1u);
+        BreakWorldSnapshot *view_a = snapshot
+            ? core_app_net_transport_world_prediction_view_for_test(f.transport, key_a, snapshot)
+            : NULL;
+        BreakWorldSnapshot *view_b = snapshot
+            ? core_app_net_transport_world_prediction_view_for_test(f.transport, key_b, snapshot)
+            : NULL;
+        BreakWorldSnapshot *unslotted = snapshot
+            ? core_app_net_transport_world_prediction_view_for_test(f.transport, UINT64_MAX,
+                                                                    snapshot)
+            : NULL;
+        ASSERT_NOT_NULL(view_a);
+        ASSERT_NOT_NULL(view_b);
+        ASSERT_NOT_NULL(unslotted);
+        ASSERT_EQ(self_only_snapshot_mismatches(view_a, &view, slot_a, id_a), 0u);
+        ASSERT_EQ(self_only_snapshot_mismatches(view_b, &view, slot_b, id_b), 0u);
+        ASSERT_EQ(self_only_snapshot_mismatches(unslotted, &view, -1, 0u), 0u);
+        ASSERT_NOT_NULL(world_get_component(view.authoritative, view.prediction_slots[slot_a], 10u));
+        ASSERT_NOT_NULL(world_get_component(view.authoritative, view.prediction_slots[slot_b], 10u));
+        break_world_snapshot_release(unslotted);
+        break_world_snapshot_release(view_b);
+        break_world_snapshot_release(view_a);
+        break_world_snapshot_release(snapshot);
+    }
+    ring_client_close(&a);
+    ring_client_close(&b);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(prediction_identity_self_only_composes_with_same_group) {
+    static const u8 other_group_id[8] = {'a', 'a', 'a', 'a', '0', '0', '0', 'c'};
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient c;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView connection;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    const u64 id_c = ring_key_id_u64(other_group_id);
+    u64 key_a = 0u;
+    u64 key_c = 0u;
+    int slot_a = -1;
+    int slot_b = -1;
+    int slot_c = -1;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_identity_self_only_group");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&c);
+    ASSERT_TRUE(ring_write(f.ring, true, true) && ring_append_key(f.ring, other_group_id, 0x90u));
+    f.config.prediction_interest_same_group = true;
+    f.config.prediction_identity_self_only = true;
+    ASSERT_TRUE(ring_world_prediction_start(&f));
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&c, &f, other_group_id, 0x90u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a = ring_world_slot_with_identity(&view, id_a);
+    slot_b = ring_world_slot_with_identity(&view, id_b);
+    slot_c = ring_world_slot_with_identity(&view, id_c);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0 && slot_c >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &connection));
+    key_a = connection.key;
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_c, &connection));
+    key_c = connection.key;
+    {
+        BreakWorldSnapshot *snapshot = break_world_snapshot_build(view.authoritative, view.schemas,
+                                                                  f.tick + 1u);
+        BreakWorldSnapshot *view_a = snapshot
+            ? core_app_net_transport_world_prediction_view_for_test(f.transport, key_a, snapshot)
+            : NULL;
+        BreakWorldSnapshot *view_c = snapshot
+            ? core_app_net_transport_world_prediction_view_for_test(f.transport, key_c, snapshot)
+            : NULL;
+        ASSERT_NOT_NULL(view_a);
+        ASSERT_NOT_NULL(view_c);
+        ASSERT_TRUE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_b]));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_a, view.prediction_slots[slot_c]));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_c, view.prediction_slots[slot_a]));
+        ASSERT_FALSE(break_world_snapshot_has_entity(view_c, view.prediction_slots[slot_b]));
+        ASSERT_EQ(self_only_snapshot_mismatches(view_a, &view, slot_a, id_a), 0u);
+        ASSERT_EQ(self_only_snapshot_mismatches(view_c, &view, slot_c, id_c), 0u);
+        break_world_snapshot_release(view_c);
+        break_world_snapshot_release(view_a);
+        break_world_snapshot_release(snapshot);
+    }
+    ring_client_close(&a);
+    ring_client_close(&b);
+    ring_client_close(&c);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+}
+
+static bool world_identity_run(const char *name, bool reliable) {
+    RingFixture f;
+    RingClient clients[2];
+    InterestPeer peers[2];
+    CoreAppNetWorldTestView view;
+    const u8 *ids[2] = {k_ring_id_a, k_ring_id_b};
+    const u8 bases[2] = {0x10u, 0x50u};
+    int slots[2] = {-1, -1};
+    bool ok = true;
+    bool stopped;
+    memset(peers, 0, sizeof(peers));
+    ring_fixture_paths(&f, name);
+    ring_client_init(&clients[0]);
+    ring_client_init(&clients[1]);
+    f.config.prediction_identity_self_only = true;
+    f.config.world_reliable_publish = reliable;
+    ok = ring_write(f.ring, true, true) && ring_world_prediction_start(&f);
+    for (u32 i = 0u; ok && i < 2u; ++i) {
+        ok = ring_connect(&clients[i], &f, ids[i], bases[i]) == 1;
+    }
+    if (ok) {
+        ring_tick(&f);
+        ok = core_app_net_transport_world_for_test(f.transport, &view) && view.created;
+    }
+    for (u32 i = 0u; ok && i < 2u; ++i) {
+        slots[i] = ring_world_slot_with_identity(&view, ring_key_id_u64(ids[i]));
+        ok = slots[i] >= 0 && interest_peer_create(&peers[i], &view, slots[i], slots[1u - i]);
+    }
+    for (u32 round = 0u; ok && round < 4u; ++round) {
+        u64 previous[2];
+        for (u32 i = 0u; i < 2u; ++i) previous[i] = peers[i].last.target_tick;
+        ring_tick(&f);
+        for (u32 i = 0u; i < 2u; ++i) {
+            ok = interest_peer_wait_identity_view(&peers[i], &clients[i], &f, (u32)slots[i],
+                                                  5000u);
+            if (!ok) break;
+            if (reliable && previous[i] != 0u &&
+                peers[i].last.target_tick != previous[i] + 1u) {
+                ok = false;
+                break;
+            }
+            if (self_only_world_mismatches(peers[i].world, (u32)slots[i],
+                                           ring_key_id_u64(ids[i])) != 0u) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakWorldSessionStats stats;
+        memset(&stats, 0, sizeof(stats));
+        if (peers[i].session) break_world_session_stats(peers[i].session, &stats);
+        ok = ok && peers[i].mismatches == 0u && peers[i].missing_fixed_or_own == 0u &&
+             peers[i].need_full_controls == 0u && peers[i].send_failures == 0u &&
+             peers[i].fulls == 1u && stats.need_full_packets == 0u && stats.rejected_packets == 0u;
+        interest_peer_dispose(&peers[i]);
+        ring_client_close(&clients[i]);
+    }
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    return ok && stopped;
+}
+
+TEST(prediction_identity_self_only_reliable_culls_every_epoch_per_connection) {
+    ASSERT_TRUE(world_identity_run("core_app_identity_self_only_reliable", true));
+    ASSERT_TRUE(world_identity_run("core_app_identity_self_only_publication", false));
+}
+
+TEST(prediction_identity_self_only_reliable_reconnect_uses_reclaimed_slot) {
+    RingFixture f;
+    RingClient a;
+    RingClient b;
+    RingClient a2;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView moved;
+    const u64 id_a = ring_key_id_u64(k_ring_id_a);
+    const u64 id_b = ring_key_id_u64(k_ring_id_b);
+    int slot_a = -1;
+    int slot_b = -1;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_identity_self_only_reclaim");
+    ring_client_init(&a);
+    ring_client_init(&b);
+    ring_client_init(&a2);
+    f.config.prediction_identity_self_only = true;
+    f.config.world_reliable_publish = true;
+    ASSERT_TRUE(ring_write(f.ring, true, true));
+    ASSERT_TRUE(ring_world_prediction_start(&f));
+    ASSERT_EQ(ring_connect(&b, &f, k_ring_id_b, 0x50u), 1);
+    ASSERT_EQ(ring_connect(&a, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    slot_a = ring_world_slot_with_identity(&view, id_a);
+    slot_b = ring_world_slot_with_identity(&view, id_b);
+    ASSERT_TRUE(slot_a >= 0 && slot_b >= 0 && slot_a != slot_b);
+    ring_client_close(&a);
+    ring_client_close(&b);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASSERT_EQ(ring_open_slots(&f), 0u);
+    ASSERT_EQ(ring_connect(&a2, &f, k_ring_id_a, 0x10u), 1);
+    ring_tick(&f);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(f.transport, &view) && view.created);
+    ASSERT_EQ(ring_world_slot_with_identity(&view, id_a), slot_a);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(f.transport, (u32)slot_a, &moved));
+    ASSERT_TRUE(moved.key != 0u && moved.world_open);
+    {
+        BreakWorldSnapshot *snapshot = break_world_snapshot_build(view.authoritative, view.schemas,
+                                                                  f.tick + 1u);
+        BreakWorldSnapshot *private_view = snapshot
+            ? core_app_net_transport_world_prediction_view_for_test(f.transport, moved.key,
+                                                                    snapshot)
+            : NULL;
+        ASSERT_NOT_NULL(private_view);
+        ASSERT_EQ(self_only_snapshot_mismatches(private_view, &view, slot_a, id_a), 0u);
+        break_world_snapshot_release(private_view);
+        break_world_snapshot_release(snapshot);
+    }
+    ring_client_close(&a2);
+    stopped = ring_world_prediction_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(stopped);
+}
+
+TEST(prediction_identity_self_only_rejects_invalid_configs) {
+    CoreAppNetTransportConfig config;
+    CoreAppNetTransport *anonymous;
+    CoreAppNetTransport *legacy;
+    CoreAppNetTransport *reliable_legacy;
+    CoreAppNetTransport *runtime;
+    CoreAppNetTransport *reliable;
+    memset(&config, 0, sizeof(config));
+    config.prediction_identity_self_only = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.prediction = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+
+    world_interest_refusal_config(&config);
+    config.prediction_identity_self_only = true;
+    config.prediction_anonymous = true;
+    anonymous = core_app_net_transport_create(&config);
+    config.prediction_anonymous = false;
+    config.world_use_legacy_publish = true;
+    legacy = core_app_net_transport_create(&config);
+    config.world_reliable_publish = true;
+    reliable_legacy = core_app_net_transport_create(&config);
+    config.world_use_legacy_publish = false;
+    config.world_reliable_publish = false;
+    runtime = core_app_net_transport_create(&config);
+    config.world_reliable_publish = true;
+    reliable = core_app_net_transport_create(&config);
+    core_app_net_transport_free(anonymous);
+    core_app_net_transport_free(legacy);
+    core_app_net_transport_free(reliable_legacy);
+    core_app_net_transport_free(runtime);
+    core_app_net_transport_free(reliable);
+    ASSERT_TRUE(anonymous == NULL);
+    ASSERT_TRUE(legacy == NULL);
+    ASSERT_TRUE(reliable_legacy == NULL);
+    ASSERT_NOT_NULL(runtime);
+    ASSERT_NOT_NULL(reliable);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(destroy_reports_stop_timeout_and_keeps_the_reactor);
     RUN_TEST(voice_frame_counts_invalid_and_skipped_frames);
@@ -12171,4 +12563,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(remote_directory_reclaims_preferred_slot_after_async_close);
     RUN_TEST(remote_directory_old_response_cannot_complete_different_session);
     RUN_TEST(remote_directory_runtime_tls_failure_is_visible_and_counted);
+    RUN_TEST(prediction_identity_self_only_scopes_each_connection);
+    RUN_TEST(prediction_identity_self_only_composes_with_same_group);
+    RUN_TEST(prediction_identity_self_only_reliable_culls_every_epoch_per_connection);
+    RUN_TEST(prediction_identity_self_only_reliable_reconnect_uses_reclaimed_slot);
+    RUN_TEST(prediction_identity_self_only_rejects_invalid_configs);
 TEST_MAIN_END()

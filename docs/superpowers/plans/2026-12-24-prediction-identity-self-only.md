@@ -506,7 +506,7 @@ git commit -m "runtime: publish per-connection component views"
 - Consumes: Task 3 的 `publish_keep_component` 与每连接 interest resolver。
 - Produces: `CoreAppNetTransportConfig.prediction_identity_self_only` 和 CLI `--prediction-identity-self-only`。
 
-- [ ] **Step 1: 写 transport 与 CLI RED**
+- [x] **Step 1: 写 transport 与 CLI RED**
 
 在 `test_core_app_net_transport.c` 新增以下测试，复用 `RingFixture`、`ring_connect`、`ring_world_slot_with_identity`、`core_app_net_transport_world_prediction_view_for_test`：
 
@@ -553,7 +553,7 @@ expect_last_error(remote_identity_self_only
 
 另断言 `help_out` 包含 `--prediction-identity-self-only`。
 
-- [ ] **Step 2: 运行并取得 RED**
+- [x] **Step 2: 运行并取得 RED**
 
 ```bash
 cmake --build build-prediction-identity --target \
@@ -562,7 +562,7 @@ cmake --build build-prediction-identity --target \
 
 预期：缺 `prediction_identity_self_only` 配置成员；CLI 新用例同时因未知参数失败，但不得用这个次级错误替代 transport RED。
 
-- [ ] **Step 3: 实现 core_app 配置与组件规则**
+- [x] **Step 3: 实现 core_app 配置与组件规则**
 
 在 `CoreAppNetTransportConfig` 尾部添加：
 
@@ -617,7 +617,7 @@ if (net_config.prediction_identity_self_only && net_config.prediction_anonymous)
 
 把新选项加入 remote server-only 冲突列表。
 
-- [ ] **Step 4: 运行 direct 与 CLI GREEN**
+- [x] **Step 4: 运行 direct 与 CLI GREEN**
 
 ```bash
 cmake --build build-prediction-identity --target \
@@ -628,7 +628,7 @@ ctest --test-dir build-prediction-identity --output-on-failure --no-tests=error 
 
 预期：四项 PASS，新 transport/CLI 用例全部执行，旧匿名、interest、client-view 回归不变。
 
-- [ ] **Step 5: 变异验证并提交**
+- [x] **Step 5: 变异验证并提交**
 
 验证组件谓词全部保留、误删自己的身份、self-only 不安装 resolver、test helper 绕过组件过滤、legacy fallback 未拒绝均 RED；恢复后重跑 Step 4。
 

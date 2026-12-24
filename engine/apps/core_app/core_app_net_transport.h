@@ -159,6 +159,10 @@ typedef struct CoreAppNetTransportConfig {
     bool combat_weapon_spread;
     bool combat_auto_revive;
     u64 combat_spread_seed;
+    /* Publish component 10 only for the receiving connection's own prediction
+     * slot. Requires world_replication and prediction; incompatible with
+     * prediction_anonymous and world_use_legacy_publish. */
+    bool prediction_identity_self_only;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of

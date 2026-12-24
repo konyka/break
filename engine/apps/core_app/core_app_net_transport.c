@@ -268,6 +268,7 @@ typedef struct CoreAppNetPredictionInterest {
     bool level_live;
     bool cull_fixed;
     bool same_group;
+    bool identity_self_only;
     u64 identity;
     BreakNetEntityScope scope;
 } CoreAppNetPredictionInterest;
@@ -507,6 +508,7 @@ struct CoreAppNetTransport {
      * level_user_head), and the last state the runtime handed back. */
     bool level_users;
     bool prediction_anonymous;
+    bool prediction_identity_self_only;
     bool world_client_view;
     /* Persistent prediction-slot ids shared by entity scope and the optional
      * client view merge; inbound World ids and grants belong to client view. */
@@ -1712,6 +1714,18 @@ static bool net_world_prediction_keep(void *user, const BreakWorldSnapshot *snap
     return break_net_entity_scope_keep(&interest->scope, snapshot, entity);
 }
 
+static bool net_world_prediction_keep_component(
+    void *user, const BreakWorldSnapshot *snapshot, Entity entity,
+    ComponentType component) {
+    CoreAppNetPredictionInterest *interest = (CoreAppNetPredictionInterest *)user;
+    u32 other_slot = 0u;
+    (void)snapshot;
+    if (component != 10u) return true;
+    if (!interest || !interest->has_slot) return false;
+    if (!net_world_prediction_slot_of(entity, &other_slot)) return false;
+    return other_slot == interest->slot;
+}
+
 /* publish_keep_user_for: the fixed per-slot context of `connection_key`, or
  * one that keeps only the fixed objects when the key holds no slot. */
 static void *net_world_prediction_keep_user(void *ctx, u64 connection_key) {
@@ -1724,6 +1738,7 @@ static void *net_world_prediction_keep_user(void *ctx, u64 connection_key) {
     interest->level_radius = t->level_user_interest_radius;
     interest->cull_fixed = t->interest_cull_fixed_objects;
     interest->same_group = t->prediction_interest_same_group;
+    interest->identity_self_only = t->prediction_identity_self_only;
     interest->has_slot = slot >= 0;
     interest->slot = slot >= 0 ? (u32)slot : 0u;
     interest->scope.map = t->client_view_ids;
@@ -1772,10 +1787,13 @@ BreakRuntimeError core_app_net_transport_world_adapter_register(
     }
     if (transport->prediction_interest_radius != 0u ||
         transport->level_user_interest_radius != 0u ||
-        transport->prediction_interest_same_group) {
+        transport->prediction_interest_same_group || transport->prediction_identity_self_only) {
         config.publish_keep = net_world_prediction_keep;
         config.publish_keep_user_for = net_world_prediction_keep_user;
         config.publish_keep_ctx = transport;
+    }
+    if (transport->prediction_identity_self_only) {
+        config.publish_keep_component = net_world_prediction_keep_component;
     }
     adapter = break_runtime_world_session_create(&config);
     if (!adapter) return BREAK_RUNTIME_OOM;
@@ -4822,6 +4840,9 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->combat && !config->aspect_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
+        (config->prediction_identity_self_only &&
+         (!config->world_replication || !config->prediction || config->prediction_anonymous ||
+          config->world_use_legacy_publish)) ||
         (config->world_client_view && (!config->world_replication || !config->prediction)) ||
         (config->level_user_interest_radius != 0u && !config->level_users) ||
         (config->interest_cull_fixed_objects && config->level_user_interest_radius == 0u) ||
@@ -4860,6 +4881,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->prediction = config->prediction;
     t->level_users = config->level_users;
     t->prediction_anonymous = config->prediction_anonymous;
+    t->prediction_identity_self_only = config->prediction_identity_self_only;
     t->world_client_view = config->world_client_view;
     t->level_user_interest_radius = config->level_user_interest_radius;
     t->interest_cull_fixed_objects = config->interest_cull_fixed_objects;
@@ -5275,14 +5297,19 @@ void core_app_net_transport_world_prediction_sync_for_test(CoreAppNetTransport *
 
 BreakWorldSnapshot *core_app_net_transport_world_prediction_view_for_test(
     CoreAppNetTransport *transport, u64 key, const BreakWorldSnapshot *snapshot) {
+    BreakWorldSnapshotViewFilter filter = {0};
     if (!transport || !snapshot ||
         (transport->prediction_interest_radius == 0u &&
          transport->level_user_interest_radius == 0u &&
-         !transport->prediction_interest_same_group)) {
+         !transport->prediction_interest_same_group && !transport->prediction_identity_self_only)) {
         return NULL;
     }
-    return break_world_snapshot_filter(snapshot, net_world_prediction_keep,
-                                       net_world_prediction_keep_user(transport, key));
+    filter.keep_entity = net_world_prediction_keep;
+    filter.keep_component = transport->prediction_identity_self_only
+                                ? net_world_prediction_keep_component
+                                : NULL;
+    filter.user = net_world_prediction_keep_user(transport, key);
+    return break_world_snapshot_filter_view(snapshot, &filter);
 }
 
 CoreAppIdentityRemote *core_app_net_transport_identity_remote_for_test(

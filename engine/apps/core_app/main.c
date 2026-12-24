@@ -89,6 +89,7 @@ static void print_help(void) {
          "  --prediction\n"
          "  --level-users\n"
          "  --prediction-anonymous\n"
+         "  --prediction-identity-self-only\n"
          "  --world-client-view (each connection writes its own slot's view yaw and pitch)\n"
          "  --level-user-interest-radius N (1..1000000)\n"
          "  --interest-cull-fixed-objects\n"
@@ -918,6 +919,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if (strcmp(argv[i], "--prediction-anonymous") == 0) {
             net_config.prediction_anonymous = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--prediction-identity-self-only") == 0) {
+            net_config.prediction_identity_self_only = true;
+            net_option_seen = true;
         } else if ((matched = take_value(argc, argv, &i, "--level-user-interest-radius",
                                          &value)) != 0) {
             u32 radius = 0u;
@@ -1059,7 +1063,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             net_config.port_file ||
             net_config.aspect_replication || net_config.combat ||
             net_config.world_reliable_publish || net_config.prediction ||
-            net_config.prediction_anonymous ||
+            net_config.prediction_anonymous || net_config.prediction_identity_self_only ||
             net_config.prediction_interest_same_group ||
             net_config.interest_cull_fixed_objects ||
             net_config.identity_directory_file || net_config.identity_directory_shared_file ||
@@ -1133,6 +1137,13 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (net_config.prediction_anonymous &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--prediction-anonymous requires --world-replication and --prediction");
+    if (net_config.prediction_identity_self_only &&
+        (!net_config.world_replication || !net_config.prediction))
+        return cli_error(
+            "--prediction-identity-self-only requires --world-replication and --prediction");
+    if (net_config.prediction_identity_self_only && net_config.prediction_anonymous)
+        return cli_error(
+            "--prediction-identity-self-only conflicts with --prediction-anonymous");
     if (net_config.world_client_view && !remote_endpoint &&
         (!net_config.world_replication || !net_config.prediction))
         return cli_error("--world-client-view requires --world-replication and --prediction");
