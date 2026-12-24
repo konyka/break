@@ -486,7 +486,11 @@ static BreakRuntimeError remote_outbound_pop(CoreAppRemoteClient *client) {
         result = remote_send_envelope(client, BREAK_NET_MESSAGE_ID_CORE_VOICE, 1u,
                                       payload, size);
         if (result != BREAK_RUNTIME_OK) {
-            client->stats.voice_send_failures++;
+            if (result == BREAK_RUNTIME_FAILED && client->send_terminal) {
+                result = BREAK_RUNTIME_CLOSED;
+            } else {
+                client->stats.voice_send_failures++;
+            }
             break;
         }
         client->stats.voice_frames_sent++;

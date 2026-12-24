@@ -13,6 +13,7 @@
 #if CORE_APP_NET_TRANSPORT
 #include "core_app_net_transport.h"
 #include "core_app_remote.h"
+#include "core_app_voice.h"
 
 #include <signal.h>
 #endif
@@ -328,25 +329,27 @@ static bool parse_remote_key_id(const char *text, u8 out[8]) {
 static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
                                            const char *psk_env, u32 target_packets,
                                            const char *trace_path,
-                                           CoreAppAudioMode audio_mode,
-                                           const char *audio_device_name,
+                                           const CoreAppConfig *app_config,
                                            bool voice_playback, int *out_exit_code) {
     CoreAppRemoteClient *client = NULL;
+    CoreAppVoice *capture = NULL;
     AudioSystem *playback = NULL;
+    AudioSystem *reference = NULL;
     FILE *trace = NULL;
     BreakRuntimeError result = BREAK_RUNTIME_OK;
     *out_exit_code = 2;
+    if (!app_config) return BREAK_RUNTIME_INVALID;
     if (!core_app_net_take_secret_env(psk_env, config->psk, sizeof(config->psk))) {
         fprintf(stderr, "core_app: could not read --psk-env\n");
         return BREAK_RUNTIME_INVALID;
     }
     if (voice_playback) {
         config->voice_server_receive = true;
-        if (audio_mode == CORE_APP_AUDIO_NULL) {
+        if (app_config->audio_mode == CORE_APP_AUDIO_NULL) {
             playback = audio_system_create_ex(AUDIO_BACKEND_NULL);
-        } else if (audio_mode == CORE_APP_AUDIO_DEVICE) {
+        } else if (app_config->audio_mode == CORE_APP_AUDIO_DEVICE) {
             const AudioResult created = audio_system_create_named(
-                AUDIO_BACKEND_DEFAULT, audio_device_name, &playback);
+                AUDIO_BACKEND_DEFAULT, app_config->audio_device_name, &playback);
             if (created != AUDIO_OK) {
                 fprintf(stderr, "core_app: remote voice playback device rejected\n");
                 return BREAK_RUNTIME_REJECTED;
@@ -365,6 +368,44 @@ static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
         }
         config->voice_playback = playback;
     }
+    if (app_config->voice_mode != CORE_APP_VOICE_OFF) {
+        AudioBackend capture_backend = app_config->voice_mode == CORE_APP_VOICE_FAKE
+                                           ? AUDIO_BACKEND_FAKE
+                                           : app_config->voice_null_capture
+                                                 ? AUDIO_BACKEND_NULL
+                                                 : AUDIO_BACKEND_DEFAULT;
+        AudioSystem *voice_reference = playback;
+        if (app_config->voice_mode == CORE_APP_VOICE_FAKE) {
+            reference = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+            voice_reference = reference;
+        }
+        if (!voice_reference) {
+            result = BREAK_RUNTIME_UNAVAILABLE;
+            goto done;
+        }
+        CoreAppVoiceConfig voice_config =
+            core_app_voice_default_config(voice_reference, capture_backend);
+        voice_config.aligner_sinc = app_config->voice_aligner_sinc;
+        voice_config.aligner_crossfade_frames = app_config->voice_aligner_crossfade_frames;
+        voice_config.processor.bypass_stages = app_config->voice_bypass_stages;
+        if (app_config->voice_mode == CORE_APP_VOICE_DEVICE) {
+            voice_config.reopen_interval_ms = 100u;
+            voice_config.max_reopen_failures = 50u;
+            voice_config.capture_device_name = app_config->voice_capture_device_name;
+        }
+        result = core_app_voice_create(&voice_config, &capture);
+        if (result == BREAK_RUNTIME_OK && app_config->voice_mode == CORE_APP_VOICE_DEVICE &&
+            strcmp(core_app_voice_capture_backend(capture), "Null") == 0) {
+            result = BREAK_RUNTIME_UNAVAILABLE;
+        }
+        if (result != BREAK_RUNTIME_OK) {
+            fprintf(stderr, "core_app: remote voice capture unavailable\n");
+            goto done;
+        }
+        config->voice_capture = capture;
+        config->voice_reference = reference;
+        config->voice_capture_threaded = app_config->voice_mode == CORE_APP_VOICE_DEVICE;
+    }
     result = core_app_remote_open(config, &client);
     if (result == BREAK_RUNTIME_OK) {
         trace = fopen(trace_path, "wb");
@@ -378,7 +419,10 @@ static BreakRuntimeError run_remote_client(CoreAppRemoteConfig *config,
         if (fclose(trace) != 0 && result == BREAK_RUNTIME_OK) result = BREAK_RUNTIME_FAILED;
         trace = NULL;
     }
+done:
     core_app_remote_destroy(client);
+    core_app_voice_destroy(capture);
+    if (reference) audio_system_destroy(reference);
     if (playback) audio_system_destroy(playback);
     *out_exit_code = result == BREAK_RUNTIME_OK ? 0 : 2;
     return result;
@@ -1022,6 +1066,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         remote_config.host = remote_host;
         remote_config.level_users = net_config.level_users;
         remote_config.world_client_view = net_config.world_client_view;
+        if (config.voice_mode != CORE_APP_VOICE_OFF && !net_config.voice_relay) {
+            return cli_error("--voice=fake|device requires --voice-relay for remote upload");
+        }
         if (net_config.voice_relay && config.audio_mode == CORE_APP_AUDIO_RECORD) {
             return cli_error("--voice-relay requires --audio=null|device for remote playback");
         }
@@ -1163,8 +1210,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         remote_config.scenario_path = config.scenario_path;
         remote_config.input_bindings_path = config.input_bindings_path;
         result = run_remote_client(&remote_config, net_config.psk_env,
-                                   config.max_frames, config.trace_path, config.audio_mode,
-                                   config.audio_device_name, net_config.voice_relay, &exit_code);
+                                   config.max_frames, config.trace_path, &config,
+                                   net_config.voice_relay, &exit_code);
 #else
         result = BREAK_RUNTIME_UNAVAILABLE;
         exit_code = 2;

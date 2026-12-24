@@ -1,0 +1,121 @@
+foreach(var CORE_APP WORK_DIR TLS_CERT TLS_KEY SCENARIO ASSET_DIR)
+    if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
+        message(FATAL_ERROR "${var} is required")
+    endif()
+endforeach()
+file(REMOVE_RECURSE "${WORK_DIR}")
+file(MAKE_DIRECTORY "${WORK_DIR}")
+set(good_psk "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+execute_process(
+    COMMAND ${CORE_APP_RUNNER} "${CORE_APP}" --render=record --audio=record --fixed-step
+            --assets "${ASSET_DIR}" --scenario "${SCENARIO}" --frames 600
+            --network --bind 127.0.0.1:0 --world-replication --voice-relay
+            --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
+            --psk-env CORE_APP_TEST_PSK --port-file "${WORK_DIR}/server.port"
+            --net-poll-ms 1 --trace "${WORK_DIR}/server.trace"
+    COMMAND "${CMAKE_COMMAND}"
+            -DCORE_APP=${CORE_APP}
+            -DPORT_FILE=${WORK_DIR}/server.port
+            -DCA_FILE=${TLS_CERT}
+            -DTRACE_FILE=${WORK_DIR}/sender.trace
+            -DCLIENT_VOICE_RELAY=ON -DCLIENT_AUDIO=null -DCLIENT_VOICE=fake
+            -P ${CMAKE_CURRENT_LIST_DIR}/test_core_app_remote_launch.cmake
+    COMMAND "${CMAKE_COMMAND}"
+            -DCORE_APP=${CORE_APP}
+            -DPORT_FILE=${WORK_DIR}/server.port
+            -DCA_FILE=${TLS_CERT}
+            -DTRACE_FILE=${WORK_DIR}/receiver.trace
+            -DCLIENT_VOICE_RELAY=ON -DCLIENT_AUDIO=null
+            -P ${CMAKE_CURRENT_LIST_DIR}/test_core_app_remote_launch.cmake
+    RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 120)
+unset(ENV{CORE_APP_TEST_PSK})
+list(GET results 0 server_rc)
+list(GET results 1 sender_rc)
+list(GET results 2 receiver_rc)
+set(server_trace "")
+set(sender_trace "")
+set(receiver_trace "")
+if(EXISTS "${WORK_DIR}/server.trace")
+    file(READ "${WORK_DIR}/server.trace" server_trace)
+endif()
+if(EXISTS "${WORK_DIR}/sender.trace")
+    file(READ "${WORK_DIR}/sender.trace" sender_trace)
+endif()
+if(EXISTS "${WORK_DIR}/receiver.trace")
+    file(READ "${WORK_DIR}/receiver.trace" receiver_trace)
+endif()
+if(NOT server_rc EQUAL 0 OR NOT sender_rc EQUAL 0 OR NOT receiver_rc EQUAL 0)
+    message(FATAL_ERROR
+        "voice_uplink: server=${server_rc} sender=${sender_rc} receiver=${receiver_rc}\n${out}\n${err}\n${server_trace}\n${sender_trace}\n${receiver_trace}")
+endif()
+if(EXISTS "${WORK_DIR}/server.port")
+    message(FATAL_ERROR "voice_uplink: server left its port file")
+endif()
+string(REGEX MATCH "event=network_stats [^\n]*" server_stats "${server_trace}")
+foreach(field voice_frames_received voice_frames_relayed)
+    if(NOT server_stats MATCHES " ${field}=([0-9]+) " OR CMAKE_MATCH_1 LESS 20)
+        message(FATAL_ERROR "voice_uplink: server did not accept/relay 20 frames\n${server_stats}")
+    endif()
+endforeach()
+if(NOT server_stats MATCHES " voice_frames_invalid=0 ")
+    message(FATAL_ERROR "voice_uplink: server failed to encode accepted input\n${server_stats}")
+endif()
+string(REGEX MATCH "event=network_client_stats [^\n]*" sender_stats "${sender_trace}")
+foreach(field "errors=0 " "voice_relays=0 " "voice_sequence_gaps=0 "
+              "voice_send_failures=0" "voice_server_accepted=0 ")
+    string(FIND "${sender_stats}" "${field}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "voice_uplink: sender missing ${field}\n${sender_stats}")
+    endif()
+endforeach()
+if(NOT sender_stats MATCHES " voice_capture_frames=([0-9]+) " OR CMAKE_MATCH_1 LESS 20)
+    message(FATAL_ERROR "voice_uplink: sender produced too few frames\n${sender_stats}")
+endif()
+set(capture "${CMAKE_MATCH_1}")
+if(NOT sender_stats MATCHES " voice_frames_sent=([0-9]+) " OR CMAKE_MATCH_1 LESS 20)
+    message(FATAL_ERROR "voice_uplink: sender sent too few frames\n${sender_stats}")
+endif()
+set(sent "${CMAKE_MATCH_1}")
+if(sent GREATER capture)
+    message(FATAL_ERROR "voice_uplink: sent exceeds capture\n${sender_stats}")
+endif()
+math(EXPR unsent "${capture}-${sent}")
+if(unsent GREATER 16)
+    message(FATAL_ERROR "voice_uplink: too many unsent frames after close\n${sender_stats}")
+endif()
+string(REGEX MATCH "event=network_client_stats [^\n]*" receiver_stats "${receiver_trace}")
+foreach(field "errors=0 " "voice_server_accepted=0 " "voice_playback_write_failures=0")
+    string(FIND "${receiver_stats}" "${field}" at)
+    if(at LESS 0)
+        message(FATAL_ERROR "voice_uplink: receiver missing ${field}\n${receiver_stats}")
+    endif()
+endforeach()
+if(NOT receiver_stats MATCHES " voice_relays=([0-9]+) " OR CMAKE_MATCH_1 LESS 20)
+    message(FATAL_ERROR "voice_uplink: receiver got too few relays\n${receiver_stats}")
+endif()
+if(NOT receiver_stats MATCHES " voice_peak=([0-9]+)( |$)" OR CMAKE_MATCH_1 LESS 1000)
+    message(FATAL_ERROR "voice_uplink: receiver is silent\n${receiver_stats}")
+endif()
+foreach(field voice_mixed_frames voice_mixed_concealed voice_playback_frames)
+    if(NOT receiver_stats MATCHES " ${field}=([0-9]+) ")
+        message(FATAL_ERROR "voice_uplink: missing ${field}\n${receiver_stats}")
+    endif()
+    set(${field} "${CMAKE_MATCH_1}")
+endforeach()
+if(voice_mixed_frames LESS 20 OR voice_playback_frames LESS 20)
+    message(FATAL_ERROR "voice_uplink: receiver mixed/played too few frames\n${receiver_stats}")
+endif()
+math(EXPR expected "${voice_mixed_frames}+${voice_mixed_concealed}")
+if(NOT voice_playback_frames EQUAL expected)
+    message(FATAL_ERROR "voice_uplink: playback=${voice_playback_frames} expected=${expected}\n${receiver_stats}")
+endif()
+if(NOT receiver_stats MATCHES " voice_playback_samples=([0-9]+) ")
+    message(FATAL_ERROR "voice_uplink: missing playback samples\n${receiver_stats}")
+endif()
+set(samples "${CMAKE_MATCH_1}")
+math(EXPR expected_samples "${voice_playback_frames}*480")
+if(NOT samples EQUAL expected_samples)
+    message(FATAL_ERROR "voice_uplink: samples=${samples} expected=${expected_samples}\n${receiver_stats}")
+endif()
+message(STATUS "production sender uploaded voice; server relayed it to the other production client")

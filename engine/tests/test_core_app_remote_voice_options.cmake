@@ -22,6 +22,12 @@ execute_process(COMMAND "${CORE_APP}" ${common_args}
     --audio=device "--audio-device=NULL Playback Device"
     RESULT_VARIABLE null_rc OUTPUT_VARIABLE null_out ERROR_VARIABLE null_err
     TIMEOUT 20)
+execute_process(COMMAND "${CORE_APP}"
+    --network --connect 127.0.0.1:1 --world-replication
+    --client-ca "${TLS_CERT}" --psk-env CORE_APP_TEST_PSK
+    --trace "${WORK_DIR}/options.trace" --audio=null --voice=fake
+    RESULT_VARIABLE upload_rc OUTPUT_VARIABLE upload_out ERROR_VARIABLE upload_err
+    TIMEOUT 20)
 unset(ENV{CORE_APP_TEST_PSK})
 if(NOT record_rc EQUAL 2)
     message(FATAL_ERROR "voice_options: record rc=${record_rc}\n${record_out}\n${record_err}")
@@ -39,6 +45,13 @@ if(device_at LESS 0)
 endif()
 if(NOT null_rc EQUAL 2)
     message(FATAL_ERROR "voice_options: null backend rc=${null_rc}\n${null_out}\n${null_err}")
+endif()
+if(NOT upload_rc EQUAL 2)
+    message(FATAL_ERROR "voice_options: fake upload without relay rc=${upload_rc}\n${upload_out}\n${upload_err}")
+endif()
+string(FIND "${upload_err}" "--voice=fake|device requires --voice-relay for remote upload" upload_at)
+if(upload_at LESS 0)
+    message(FATAL_ERROR "voice_options: fake upload without relay was not rejected explicitly\n${upload_out}\n${upload_err}")
 endif()
 string(FIND "${null_err}" "remote voice playback device unavailable" null_at)
 if(null_at LESS 0)

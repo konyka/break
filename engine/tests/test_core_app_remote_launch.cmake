@@ -42,6 +42,12 @@ endif()
 if(DEFINED CLIENT_AUDIO_DEVICE AND NOT "${CLIENT_AUDIO_DEVICE}" STREQUAL "")
     list(APPEND client_input_args --audio-device "${CLIENT_AUDIO_DEVICE}")
 endif()
+if(DEFINED CLIENT_VOICE AND NOT "${CLIENT_VOICE}" STREQUAL "")
+    list(APPEND client_input_args --voice "${CLIENT_VOICE}")
+endif()
+if(DEFINED CLIENT_VOICE_CAPTURE_DEVICE AND NOT "${CLIENT_VOICE_CAPTURE_DEVICE}" STREQUAL "")
+    list(APPEND client_input_args --voice-capture-device "${CLIENT_VOICE_CAPTURE_DEVICE}")
+endif()
 execute_process(
     COMMAND ${CORE_APP_RUNNER} "${CORE_APP}"
         --network --connect "127.0.0.1:${port}"
