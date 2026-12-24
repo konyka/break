@@ -124,6 +124,22 @@ CoreAppVoiceConfig core_app_voice_default_config(AudioSystem *playback,
     return config;
 }
 
+#ifdef CORE_APP_REMOTE_TESTING
+static AudioBackend voice_capture_backend_override = AUDIO_BACKEND_DEFAULT;
+void core_app_voice_set_capture_backend_for_test(AudioBackend backend) {
+    voice_capture_backend_override = backend;
+}
+#endif
+
+static AudioBackend voice_capture_backend(const CoreAppVoiceConfig *config) {
+#ifdef CORE_APP_REMOTE_TESTING
+    if (voice_capture_backend_override != AUDIO_BACKEND_DEFAULT) {
+        return voice_capture_backend_override;
+    }
+#endif
+    return config->capture_backend;
+}
+
 BreakRuntimeError core_app_voice_create(const CoreAppVoiceConfig *config,
                                         CoreAppVoice **out) {
     if (!out || !config || !config->playback ||
@@ -144,7 +160,7 @@ BreakRuntimeError core_app_voice_create(const CoreAppVoiceConfig *config,
     voice->max_reopen_failures = config->max_reopen_failures;
     voice->seen_playback_recoveries = audio_system_recoveries(config->playback);
     const AudioCaptureConfig capture_config = {
-        config->capture_backend, 48000u, 1u, 4096u};
+        voice_capture_backend(config), 48000u, 1u, 4096u};
     AudioResult result = audio_capture_create_named(&capture_config, voice->capture_device_name,
                                                     &voice->capture);
     if (result != AUDIO_OK) {

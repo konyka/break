@@ -69,6 +69,9 @@ typedef struct {
 
 CoreAppVoiceConfig core_app_voice_default_config(AudioSystem *playback,
                                                  AudioBackend capture);
+#ifdef CORE_APP_REMOTE_TESTING
+void core_app_voice_set_capture_backend_for_test(AudioBackend backend);
+#endif
 
 /* Only create/thread-start allocate, and pump when it reopens a lost capture
  * (ma_device_init). Manual and threaded modes share pump. */

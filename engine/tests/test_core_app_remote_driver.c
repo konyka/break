@@ -1741,6 +1741,12 @@ static bool voice_capture_options_self_test(void) {
     ok = result == BREAK_RUNTIME_OK && capture &&
          strcmp(core_app_voice_capture_backend(capture), "Null") == 0 && ok;
     core_app_voice_destroy(capture);
+    app_config.voice_null_capture = false;
+    core_app_voice_set_capture_backend_for_test(AUDIO_BACKEND_NULL);
+    const BreakRuntimeError fallback = core_app_remote_capture_create(&app_config, reference,
+                                                                       &capture);
+    core_app_voice_set_capture_backend_for_test(AUDIO_BACKEND_DEFAULT);
+    ok = fallback == BREAK_RUNTIME_UNAVAILABLE && capture == NULL && ok;
     audio_system_destroy(reference);
     return ok;
 }
