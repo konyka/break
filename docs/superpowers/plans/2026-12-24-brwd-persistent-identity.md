@@ -579,7 +579,7 @@ git diff --check
 
 Expected: 默认构建和 29 个显式 fuzz 目标成功；未过滤 CTest 0 FAIL，既有条件 SKIP 单列；七项合同 7/7。任何失败先查因，不用 focused 结果冒充全量通过。
 
-- [ ] **Step 6: 提交并在最终 HEAD 复验**
+- [x] **Step 6: 提交并在最终 HEAD 复验**
 
 先提交 Task 5 测试/实现，再提交文档：
 
