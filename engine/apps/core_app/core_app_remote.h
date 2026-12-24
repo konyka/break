@@ -13,6 +13,7 @@ extern "C" {
 #endif
 
 typedef struct CoreAppRemoteClient CoreAppRemoteClient;
+struct CoreAppVoice;
 
 typedef struct CoreAppRemoteConfig {
     const char *host;
@@ -39,6 +40,9 @@ typedef struct CoreAppRemoteConfig {
     /* Borrowed optional playback system; NULL keeps statistics-only mixing. */
     AudioSystem *voice_playback;
     bool voice_server_receive;
+    struct CoreAppVoice *voice_capture;
+    AudioSystem *voice_reference;
+    bool voice_capture_threaded;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {
@@ -170,6 +174,10 @@ typedef struct CoreAppRemoteStats {
     u64 voice_server_frames;
     u64 voice_server_concealed;
     u64 voice_server_peak;
+    u64 voice_capture_frames;
+    u64 voice_frames_sent;
+    u64 voice_sequence_gaps;
+    u64 voice_send_failures;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
@@ -213,6 +221,10 @@ void core_app_remote_destroy(CoreAppRemoteClient *client);
 #ifdef CORE_APP_REMOTE_TESTING
 #include <snow/socket.h>
 #include <snow/socket_async.h>
+typedef bool (*CoreAppRemoteMessageSendForTest)(u16 message_id, const void *payload,
+                                                 usize payload_size, void *user);
+void core_app_remote_set_message_send_for_test(CoreAppRemoteMessageSendForTest callback,
+                                               void *user);
 typedef SnowStatus (*CoreAppRemoteSocketSendForTest)(SnowSocket *socket, const void *data,
                                                       usize size, int flags, usize *sent,
                                                       void *user);

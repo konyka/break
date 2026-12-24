@@ -39,7 +39,9 @@ foreach(field "errors=0 " "voice_relays=42 " "voice_relay_invalid=1 " "voice_sou
               "voice_playback_frames=0 " "voice_playback_samples=0 "
               "voice_playback_write_failures=0 " "voice_server_accepted=0 "
               "voice_server_invalid=0 " "voice_server_frames=0 "
-              "voice_server_concealed=0 " "voice_server_peak=0")
+              "voice_server_concealed=0 " "voice_server_peak=0 "
+              "voice_capture_frames=0 " "voice_frames_sent=0 "
+              "voice_sequence_gaps=0 " "voice_send_failures=0")
     string(FIND "${stats}" "${field}" at)
     if(at LESS 0)
         message(FATAL_ERROR "voice_mix: missing ${field}\n${stats}")

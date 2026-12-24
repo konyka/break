@@ -92,6 +92,38 @@ static BreakRuntimeError voice_capture_error(AudioResult result) {
     return result == AUDIO_FAILED ? BREAK_RUNTIME_UNAVAILABLE : voice_audio_error(result);
 }
 
+CoreAppVoiceConfig core_app_voice_default_config(AudioSystem *playback,
+                                                 AudioBackend capture) {
+    CoreAppVoiceConfig config;
+    memset(&config, 0, sizeof(config));
+    config.playback = playback;
+    config.capture_backend = capture;
+    config.aligner.tracker.sample_rate = 48000u;
+    config.aligner.tracker.max_delay_frames = 64u;
+    config.aligner.tracker.window_frames = 256u;
+    config.aligner.tracker.min_abs_correlation = 0.2f;
+    config.aligner.tracker.max_slew_frames_per_s = 100.0f;
+    config.aligner.tracker.lock_count = 1u;
+    config.aligner.tracker.hold_updates = 2u;
+    config.aligner.update_period_frames = CORE_APP_VOICE_FRAME_FRAMES;
+    config.drift_enabled = true;
+    config.drift.estimator.window_size = 32u;
+    config.drift.estimator.min_abs_correlation = 0.5f;
+    config.drift.estimator.max_abs_drift_ppm = 1000.0f;
+    config.drift.min_samples = 32u;
+    config.drift.max_correction_ppm = 300.0f;
+    config.drift.gain = 0.5f;
+    config.drift_observe_packets = 10u;
+    config.processor = (AudioVoiceProcessorConfig){
+        .echo = {48000u, 64u, 0.2f, 0.0f, 0.0f},
+        .residual = {48000u, 0.0f, 6.0f, 5.0f, 20.0f, 60.0f, -60.0f, -40.0f, 20.0f},
+        .noise = {48000u, 64u, 0.0f, 10.0f, -60.0f},
+        .gate = {48000u, 1u, 6.0f, 0.0f, 5.0f, 20.0f, 10.0f, -80.0f},
+        .agc = {48000u, 1u, -18.0f, 0.0f, 10.0f, 100.0f, -60.0f},
+    };
+    return config;
+}
+
 BreakRuntimeError core_app_voice_create(const CoreAppVoiceConfig *config,
                                         CoreAppVoice **out) {
     if (!out || !config || !config->playback ||

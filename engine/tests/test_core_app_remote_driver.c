@@ -4,6 +4,7 @@
 
 #include "core_app_remote.h"
 #include "core_app_network.h"
+#include "core_app_voice.h"
 
 #include <audio/audio_extended.h>
 #include <ecs/world_delta.h>
@@ -22,6 +23,19 @@ static u64 driver_now_ms(void) {
     struct timespec now;
     (void)clock_gettime(CLOCK_MONOTONIC, &now);
     return (u64)now.tv_sec * 1000u + (u64)now.tv_nsec / 1000000u;
+}
+
+typedef struct VoiceSendFailure {
+    u32 calls;
+} VoiceSendFailure;
+
+static bool driver_fail_third_voice(u16 message_id, const void *payload, usize size,
+                                    void *user) {
+    VoiceSendFailure *state = (VoiceSendFailure *)user;
+    (void)payload;
+    (void)size;
+    if (message_id == BREAK_NET_MESSAGE_ID_CORE_VOICE) state->calls++;
+    return state->calls != 3u;
 }
 
 typedef struct RemoteSendReset {
@@ -1330,6 +1344,84 @@ static int run_poller_failure(const char *port_path, const char *report_path,
     return ok ? 0 : 1;
 }
 
+static int run_voice_upload(const char *port_path, const char *report_path,
+                            const char *ca_file, bool fail_third_voice) {
+    FILE *report = fopen(report_path, "wb");
+    if (!report) return 2;
+    u16 port = 0u;
+    if (!wait_port(port_path, &port)) {
+        fprintf(report, "voice_upload error=port_timeout\n");
+        fclose(report);
+        return 1;
+    }
+    AudioSystem *reference = audio_system_create_ex(AUDIO_BACKEND_FAKE);
+    if (!reference) {
+        fprintf(report, "voice_upload error=audio_create\n");
+        fclose(report);
+        return 2;
+    }
+    CoreAppVoiceConfig voice_config = core_app_voice_default_config(reference,
+                                                                     AUDIO_BACKEND_FAKE);
+    CoreAppVoice *capture = NULL;
+    BreakRuntimeError result = core_app_voice_create(&voice_config, &capture);
+    if (result != BREAK_RUNTIME_OK) {
+        fprintf(report, "voice_upload error=capture_create result=%d\n", (int)result);
+        fclose(report);
+        audio_system_destroy(reference);
+        return 2;
+    }
+    CoreAppRemoteConfig config = valid_config("127.0.0.1", port, ca_file);
+    config.voice_capture = capture;
+    config.voice_reference = reference;
+    config.voice_capture_threaded = true;
+    if (!core_app_net_take_secret_env("CORE_APP_TEST_PSK", config.psk,
+                                      sizeof(config.psk))) {
+        fprintf(report, "voice_upload error=missing_psk\n");
+        fclose(report);
+        core_app_voice_destroy(capture);
+        audio_system_destroy(reference);
+        return 2;
+    }
+    CoreAppRemoteClient *client = core_app_remote_create(&config);
+    result = client ? core_app_remote_connect(client) : BREAK_RUNTIME_OOM;
+    VoiceSendFailure send_failure = {0u};
+    if (result == BREAK_RUNTIME_OK && fail_third_voice) {
+        core_app_remote_set_message_send_for_test(driver_fail_third_voice, &send_failure);
+    }
+    if (result == BREAK_RUNTIME_OK) result = core_app_remote_run(client, 0u, report);
+    core_app_remote_set_message_send_for_test(NULL, NULL);
+    CoreAppRemoteStats stats;
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_stats(client, &stats);
+    const bool normal_ok = result == BREAK_RUNTIME_OK && stats.protocol_errors == 0u &&
+                           stats.voice_capture_frames >= 20u &&
+                           stats.voice_frames_sent >= 20u &&
+                           stats.voice_capture_frames >= stats.voice_frames_sent &&
+                           stats.voice_capture_frames - stats.voice_frames_sent <=
+                               CORE_APP_VOICE_QUEUE_CAPACITY &&
+                           stats.voice_sequence_gaps == 0u &&
+                           stats.voice_send_failures == 0u && stats.voice_relays == 0u;
+    const bool failure_ok = result == BREAK_RUNTIME_FAILED && stats.protocol_errors == 0u &&
+                            stats.voice_capture_frames >= 3u && stats.voice_frames_sent == 2u &&
+                            stats.voice_send_failures == 1u;
+    const bool ok = fail_third_voice ? failure_ok : normal_ok;
+    fprintf(report,
+            "voice_upload result=%d errors=%llu capture=%llu sent=%llu"
+            " gaps=%llu send_failures=%llu relays=%llu\n",
+            (int)result, (unsigned long long)stats.protocol_errors,
+            (unsigned long long)stats.voice_capture_frames,
+            (unsigned long long)stats.voice_frames_sent,
+            (unsigned long long)stats.voice_sequence_gaps,
+            (unsigned long long)stats.voice_send_failures,
+            (unsigned long long)stats.voice_relays);
+    fprintf(report, "client failures=%d\n", ok ? 0 : 1);
+    fclose(report);
+    core_app_remote_destroy(client);
+    core_app_voice_destroy(capture);
+    audio_system_destroy(reference);
+    return ok ? 0 : 1;
+}
+
 static int run_voice_server_stats(const char *port_path, const char *report_path,
                                   const char *ca_file, bool enable_native) {
     FILE *report = fopen(report_path, "wb");
@@ -1585,6 +1677,12 @@ int main(int argc, char **argv) {
         return run_stats_failure(argv[1], argv[2], argv[5]);
     }
     if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
+        (strcmp(argv[3], "voice_upload") == 0 ||
+         strcmp(argv[3], "voice_upload_send_failure") == 0)) {
+        return run_voice_upload(argv[1], argv[2], argv[5],
+                                strcmp(argv[3], "voice_upload_send_failure") == 0);
+    }
+    if (argc == 6 && strcmp(argv[4], "--ca") == 0 &&
         (strcmp(argv[3], "voice_server") == 0 || strcmp(argv[3], "voice_server_off") == 0)) {
         return run_voice_server_stats(argv[1], argv[2], argv[5],
                                       strcmp(argv[3], "voice_server") == 0);
@@ -1639,7 +1737,7 @@ int main(int argc, char **argv) {
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_open_oom|aspect_open_failed --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT aspect_trace_failure --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT send_failure|poller_mod|stats_failure --ca PATH\n"
-            "       test_core_app_remote_driver PORT_FILE REPORT voice_server|voice_playback|voice_server_playback --ca PATH\n"
+            "       test_core_app_remote_driver PORT_FILE REPORT voice_upload|voice_upload_send_failure|voice_server|voice_playback|voice_server_playback --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT welcome_rejected|welcome_invalid --ca PATH\n");
     return 2;
 }

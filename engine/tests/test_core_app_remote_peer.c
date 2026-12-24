@@ -695,6 +695,58 @@ static bool peer_send_voice_relay(RemoteTestPeer *peer, u64 source, u32 sequence
     return peer_send(peer, CORE_APP_VOICE_RELAY_MESSAGE_ID, 1u, wire, wire_size);
 }
 
+static bool peer_receive_voice_upload(RemoteTestPeer *peer) {
+    const BreakVoiceStreamConfig config = {
+        .sample_rate = 48000u,
+        .channels = 1u,
+        .sample_count = BREAK_VOICE_MAX_SAMPLES,
+        .jitter_delay_ms = 40u,
+        .jitter_capacity = 64u,
+        .queue_capacity = 4u,
+    };
+    BreakVoiceReceiver *receiver = NULL;
+    bool ok = break_voice_receiver_create(NULL, &config, &receiver) == BREAK_RUNTIME_OK;
+    u32 received = 0u;
+    while (ok && received < 20u) {
+        BreakNetEnvelope envelope;
+        ok = peer_next(peer, &envelope);
+        if (!ok) break;
+        if (envelope.message_id == BREAK_NET_MESSAGE_ID_WORLD_CONTROL) continue;
+        if (envelope.message_id != BREAK_NET_MESSAGE_ID_CORE_VOICE ||
+            envelope.protocol_version != 1u) {
+            ok = false;
+            break;
+        }
+        const BreakRuntimeError pushed = break_voice_receiver_push(
+            receiver, envelope.payload, (u32)envelope.payload_size);
+        const BreakRuntimeError pumped = break_voice_receiver_pump(
+            receiver, 64u, SnowNowMonotonicMs());
+        if (pushed != BREAK_RUNTIME_OK || pumped != BREAK_RUNTIME_OK) {
+            ok = false;
+            break;
+        }
+        received++;
+    }
+    u64 peak = 0u;
+    for (u32 i = 0u; ok && i < 64u; ++i) {
+        BreakVoicePlayback playback;
+        bool ready = false;
+        ok = break_voice_receiver_pop(receiver, UINT64_MAX, &playback, &ready) == BREAK_RUNTIME_OK;
+        if (!ok || !ready) break;
+        for (u32 sample = 0u; sample < playback.sample_count; ++sample) {
+            const i32 value = playback.samples[sample];
+            const u64 magnitude = (u64)(value < 0 ? -value : value);
+            if (magnitude > peak) peak = magnitude;
+        }
+    }
+    BreakVoiceReceiverStats stats;
+    memset(&stats, 0, sizeof(stats));
+    ok = ok && break_voice_receiver_stats(receiver, &stats) == BREAK_RUNTIME_OK &&
+         stats.accepted == 20u && stats.invalid == 0u && peak > 1000u;
+    break_voice_receiver_destroy(receiver);
+    return ok;
+}
+
 /* The client answers a clock probe only after it has handled every message
  * sent before it on the ordered stream. */
 static bool peer_clock_barrier(RemoteTestPeer *peer) {
@@ -754,6 +806,7 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool combat_illegal_field = strcmp(mode, "combat_illegal_field") == 0;
     bool voice_server_mix = strcmp(mode, "voice_server_mix") == 0;
     bool voice_mix = strcmp(mode, "voice_mix") == 0 || voice_server_mix;
+    bool voice_upload = strcmp(mode, "voice_upload") == 0;
     bool combat_invalid = combat_wrong_outer_version || combat_truncated ||
                           combat_trailing_zero || combat_illegal_field;
     if (!coalesce && !partial && !welcome_rejected && !welcome_invalid && !trace_failure &&
@@ -761,7 +814,7 @@ static int peer_run(const char *port_path, const char *cert_file,
         !fire_timeout && !fire_eof && !fire_rejected && !projectile &&
         !projectile_before_snapshot && !combat && !combat_before_snapshot &&
         !combat_conflicting_replay && !combat_trace_failure && !aspect_mode &&
-        !combat_invalid && !voice_mix) return 2;
+        !combat_invalid && !voice_mix && !voice_upload) return 2;
     if (!peer_accept(&peer, port_path, cert_file, key_file)) {
         peer_free(&peer);
         return 1;
@@ -779,7 +832,8 @@ static int peer_run(const char *port_path, const char *cert_file,
         peer_free(&peer);
         return 1;
     }
-    peer.bounded_reads = fire || fire_reload || fire_timeout || fire_eof || fire_rejected;
+    peer.bounded_reads = fire || fire_reload || fire_timeout || fire_eof || fire_rejected ||
+                         voice_upload;
     if (peer.bounded_reads && SnowSocketSetBlocking(peer.socket, false) != SNOW_OK) {
         peer_free(&peer);
         return 1;
@@ -877,6 +931,9 @@ static int peer_run(const char *port_path, const char *cert_file,
         ok = ok && peer_send_voice_relay(&peer, 7u, 20u, true, false);
         ok = ok && peer_send_voice_relay(&peer, 9u, 20u, false, true);
         ok = ok && peer_clock_barrier(&peer);
+    } else if (voice_upload) {
+        ok = peer_send_snapshot(&peer, 1u, 1u) && peer_send_full(&peer, 1u, 1u);
+        if (ok) ok = peer_receive_voice_upload(&peer);
     } else if (combat_invalid) {
         ok = peer_send_snapshot(&peer, 1u, 1u) && peer_send_combat_invalid(&peer, mode);
     } else if (combat_before_snapshot) {
@@ -1025,7 +1082,7 @@ int main(int argc, char **argv) {
                 "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure|"
                 "combat_aspect|combat_aspect_before_snapshot|combat_aspect_schema_mismatch|"
                 "combat_aspect_trace_failure|combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
-                "combat_illegal_field|voice_mix|voice_server_mix\n");
+                "combat_illegal_field|voice_mix|voice_server_mix|voice_upload\n");
         return 2;
     }
     return peer_run(argv[1], argv[2], argv[3], argv[4]);

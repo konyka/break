@@ -16,7 +16,7 @@ Spec: `docs/superpowers/specs/2026-12-24-remote-client-voice-uplink-design.md`.
 - Reuse `CoreAppVoice`; do not implement a second voice pump or a test-only packet generator.
 - `voice_capture == NULL` means no upload and no worker. `voice_reference == NULL` means no fake injection. `voice_capture_threaded` selects the existing worker, including fake-backend worker tests.
 - Start capture only after welcome. Stop/join before draining, socket/client teardown, capture destruction, fake-reference destruction and output-system destruction, in that order.
-- `voice_capture_frames` is `CoreAppVoiceStats.produced`, including queued frames; `voice_frames_sent` counts only successful sends. Normal completion requires equality, zero gaps and zero send failures.
+- `voice_capture_frames` is `CoreAppVoiceStats.produced`, including queued frames; `voice_frames_sent` counts only successful sends. A live transport and complete drain require equality; a peer already closed permits at most `CORE_APP_VOICE_QUEUE_CAPACITY` unsent real-time frames. Gaps and send failures must remain zero in both paths.
 - Do not report failed sends as successful. If the peer already closed, stop capture and leave unsent real-time frames unsent without turning normal close into a new error.
 - `--voice=off` preserves old behavior. Remote `--voice=fake|device` requires `--voice-relay`; unknown/Null real devices fail explicitly and are not replaced by fake evidence.
 - Fake tone, fake backend and null output are not real microphone, speaker, sound-card or listening evidence.
@@ -105,10 +105,10 @@ Add a driver `voice_upload` mode that:
 - obtains `CoreAppVoiceConfig` from the new shared default with FAKE capture;
 - creates `CoreAppVoice` and assigns `config.voice_capture`, `config.voice_reference`, and `config.voice_capture_threaded=true`;
 - runs the real `CoreAppRemoteClient` against that peer;
-- requires `protocol_errors=0`, `voice_capture_frames >= 20`, `voice_frames_sent == voice_capture_frames`, `voice_sequence_gaps=0`, `voice_send_failures=0` and `voice_relays=0`;
+- requires `protocol_errors=0`, `voice_capture_frames >= 20`, `voice_frames_sent >= 20`, `0 <= voice_capture_frames - voice_frames_sent <= CORE_APP_VOICE_QUEUE_CAPACITY`, `voice_sequence_gaps=0`, `voice_send_failures=0` and `voice_relays=0`; the bounded unsent tail is allowed only because the peer closes after its 20-frame contract;
 - destroys client, capture and reference in that order on every path.
 
-Add `apps/core_app/core_app_voice.c` to `core_app_remote_test` sources so the driver uses the real pump/worker, not a stub. Append `runtime_core engine` to `core_app_remote_test` link libraries, matching the existing runtime-bus/profiler archive-link requirements. Register `test_core_app_network_remote_voice_upload` with labels `network;snowflake;core_app;voice` and timeout 180. Add it to the Snowflake selection and set registration/execution counts to 70.
+Add `apps/core_app/core_app_voice.c` to `core_app_remote_test` sources so the driver uses the real pump/worker, not a stub. Append `runtime_core engine` to the final `test_core_app_remote_driver` link libraries, matching the existing runtime-bus/profiler archive-link requirements; do not rely on a duplicate `engine` in the static library's transitive interface. Register `test_core_app_network_remote_voice_upload` with labels `network;snowflake;core_app;voice` and timeout 180. Add it to the Snowflake selection and set registration/execution counts to 70.
 
 - [ ] **Step 3: Observe real upload RED**
 
@@ -151,7 +151,7 @@ The actual implementation must preserve the pop error instead of treating it as 
 
 Implement fake 480-frame 440 Hz injection and 480-frame reference render on every step with non-NULL reference. Manual mode then calls `core_app_voice_pump(...,4)`; threaded mode does not pump directly but checks `core_app_voice_worker_error`. Pop/send after inbound voice tick only while the step is otherwise healthy.
 
-At run end, stop capture and join worker before draining. Drain only if transport is still usable; if result is CLOSED, stop and leave queued real-time frames unsent. Preserve a genuine stop/worker error. Normalize ordinary CLOSED only after this stop handling, then perform the existing inbound flush and final stats. `core_app_remote_destroy` must stop a non-NULL borrowed capture on failed/unentered-run paths, but never destroy it.
+At run end, stop capture and join worker before draining. Drain only when the run result is `BREAK_RUNTIME_OK`; FAILED or CLOSED must stop without retrying failed frames or sending later queued frames. Preserve a genuine stop/worker error. Normalize ordinary CLOSED only after this stop handling, then perform the existing inbound flush and final stats. `core_app_remote_destroy` must stop a non-NULL borrowed capture on failed/unentered-run paths, but never destroy it.
 
 - [ ] **Step 5: Run GREEN and existing voice regressions**
 
@@ -160,10 +160,10 @@ cmake --build build-voice-uplink --target \
   test_core_app_remote_driver test_core_app_remote_peer core_app \
   test_core_app_voice test_break_voice_mixer test_break_online_voice -j16
 ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error \
-  -R '^(test_core_app_network_remote_voice_upload|test_core_app_network_remote_voice_mix|test_core_app_network_remote_voice_server|test_core_app_network_remote_voice_server_playback|test_core_app_network_remote_voice_server_null|test_core_app_remote_voice_playback_unit|test_core_app_voice|test_break_voice_mixer|test_break_online_voice)$'
+  -R '^(test_core_app_network_remote_voice_upload|test_core_app_network_remote_voice_mix|test_core_app_network_remote_voice_server|test_core_app_network_remote_voice_server_playback|test_core_app_network_remote_voice_server_null|test_core_app_network_remote_voice_playback|test_core_app_network_remote_voice_playback_null|test_core_app_remote_voice_options|test_core_app_remote_voice_playback_unit|test_core_app_voice|test_break_voice_mixer|test_break_online_voice)$'
 ```
 
-Expected: 9/9 PASS. Real peer independently decodes 20 frames and fake worker joins cleanly. Old no-upload configs retain zero new fields.
+Expected: 12/12 PASS, including both legacy relay playback regressions. Real peer independently decodes 20 frames and fake worker joins cleanly. Old no-upload configs retain zero new fields.
 
 - [ ] **Step 6: Run mutations and commit**
 
@@ -208,7 +208,7 @@ Create `test_core_app_remote_voice_uplink.cmake` using one `execute_process` wit
 Use `SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario` and `ASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app`. Require all three exit codes zero and port-file cleanup. Assert:
 
 ```text
-sender: errors=0, capture>=20, capture==sent, gaps=0, send_failures=0, relays=0
+sender: errors=0, capture>=20, sent>=20, capture-sent<=16, gaps=0, send_failures=0, relays=0
 server: received>=20, relayed>=20, invalid=0
 receiver: errors=0, relays>=20, mixed/playback/peak nonzero,
           samples=480*playback_frames, write_failures=0
@@ -248,10 +248,10 @@ cmake --build build-voice-uplink --target \
   core_app test_core_app_remote_driver test_core_app_remote_peer \
   test_core_app_voice -j16
 ctest --test-dir build-voice-uplink --output-on-failure --no-tests=error \
-  -R '^(test_core_app_network_remote_voice_upload|test_core_app_network_remote_voice_uplink|test_core_app_remote_voice_options|test_core_app_network_remote_voice_mix|test_core_app_network_remote_voice_server|test_core_app_network_remote_voice_server_playback|test_core_app_network_remote_voice_server_null|test_core_app_remote_voice_playback_unit|test_core_app_voice)$'
+  -R '^(test_core_app_network_remote_voice_upload|test_core_app_network_remote_voice_uplink|test_core_app_remote_voice_options|test_core_app_network_remote_voice_mix|test_core_app_network_remote_voice_server|test_core_app_network_remote_voice_server_playback|test_core_app_network_remote_voice_server_null|test_core_app_network_remote_voice_playback|test_core_app_network_remote_voice_playback_null|test_core_app_remote_voice_options|test_core_app_remote_voice_playback_unit|test_core_app_voice)$'
 ```
 
-Expected: 9/9 PASS. Sender generates at least 20 real BRV2 frames, server relays them only to the other client, receiver plays non-silent PCM, and source client gets no echo.
+Expected: 13/13 PASS, including both legacy relay playback regressions. Sender generates at least 20 real BRV2 frames, server relays them only to the other client, receiver plays non-silent PCM, and source client gets no echo.
 
 - [ ] **Step 5: Verify ownership mutations and commit**
 
@@ -303,10 +303,10 @@ cmake --build build-voice-uplink-asan --target \
   test_core_app_voice test_break_voice_mixer test_break_online_voice -j16
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
 ctest --test-dir build-voice-uplink-asan --output-on-failure --no-tests=error \
-  -R '^(test_core_app_network_remote_voice_upload|test_core_app_network_remote_voice_uplink|test_core_app_remote_voice_options|test_core_app_network_remote_voice_mix|test_core_app_network_remote_voice_server|test_core_app_network_remote_voice_server_playback|test_core_app_network_remote_voice_server_null|test_core_app_remote_voice_playback_unit|test_core_app_voice|test_break_voice_mixer|test_break_online_voice)$'
+  -R '^(test_core_app_network_remote_voice_upload|test_core_app_network_remote_voice_uplink|test_core_app_remote_voice_options|test_core_app_network_remote_voice_mix|test_core_app_network_remote_voice_server|test_core_app_network_remote_voice_server_playback|test_core_app_network_remote_voice_server_null|test_core_app_network_remote_voice_playback|test_core_app_network_remote_voice_playback_null|test_core_app_remote_voice_options|test_core_app_remote_voice_playback_unit|test_core_app_voice|test_break_voice_mixer|test_break_online_voice)$'
 ```
 
-Expected: 11/11 PASS, no sanitizer/leak diagnostics. Record each premature capture/reference/output destruction diagnostic, restore and rerun this full set. Do not call fake threaded evidence a real microphone test.
+Expected: 13/13 PASS, no sanitizer/leak diagnostics. Record each premature capture/reference/output destruction diagnostic, restore and rerun this full set. Do not call fake threaded evidence a real microphone test.
 
 - [ ] **Step 3: Build all targets/fuzz and run full CTest**
 

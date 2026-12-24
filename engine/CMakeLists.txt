@@ -6745,7 +6745,7 @@ endif()
         set_tests_properties(test_core_app_remote_aspect PROPERTIES
             LABELS "headless;core_app;combat;aspect" TIMEOUT 30)
         add_library(core_app_remote_test STATIC EXCLUDE_FROM_ALL apps/core_app/core_app_remote.c
-            apps/core_app/core_app_remote_input.c)
+            apps/core_app/core_app_remote_input.c apps/core_app/core_app_voice.c)
         set_property(TARGET core_app_remote_test PROPERTY C_STANDARD 11)
         target_include_directories(core_app_remote_test PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app)
@@ -6759,7 +6759,7 @@ endif()
         target_include_directories(test_core_app_remote_driver PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/apps/core_app ${CMAKE_CURRENT_SOURCE_DIR}/src)
         target_link_libraries(test_core_app_remote_driver PRIVATE core_app_remote_test core_app_network break_net
-            core_app_character_prediction engine m)
+            core_app_character_prediction engine m runtime_core engine)
         target_compile_definitions(test_core_app_remote_driver PRIVATE
             CORE_APP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
         add_executable(test_core_app_remote_peer tests/test_core_app_remote_peer.c)
@@ -6821,6 +6821,17 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_combat.cmake)
         set_tests_properties(test_core_app_network_remote_combat PROPERTIES
             LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_voice_upload
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_PEER=$<TARGET_FILE:test_core_app_remote_peer>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_voice_upload
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_voice_upload.cmake)
+        set_tests_properties(test_core_app_network_remote_voice_upload PROPERTIES
+            LABELS "network;snowflake;core_app;voice" TIMEOUT 180)
         add_test(NAME test_core_app_network_remote_voice_mix
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>

@@ -67,6 +67,9 @@ typedef struct {
     i64 drift_correction_ppb;
 } CoreAppVoiceStats;
 
+CoreAppVoiceConfig core_app_voice_default_config(AudioSystem *playback,
+                                                 AudioBackend capture);
+
 /* Only create/thread-start allocate, and pump when it reopens a lost capture
  * (ma_device_init). Manual and threaded modes share pump. */
 BreakRuntimeError core_app_voice_create(const CoreAppVoiceConfig *config,
