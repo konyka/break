@@ -80,6 +80,9 @@ BreakNetEntityResult break_net_entity_map_release(BreakNetEntityMap *map, BreakN
 
 BreakNetEntityResult break_net_entity_map_entity(const BreakNetEntityMap *map, BreakNetEntityId id,
                                                  u32 *out_world_key, Entity *out_entity);
+BreakNetEntityResult break_net_entity_map_binding_at(
+    const BreakNetEntityMap *map, u32 index, BreakNetEntityId *out_id,
+    u32 *out_world_key, Entity *out_entity);
 BreakNetEntityResult break_net_entity_map_id(const BreakNetEntityMap *map, u32 world_key,
                                              Entity entity, BreakNetEntityId *out_id);
 BreakNetEntityResult break_net_entity_map_stats(const BreakNetEntityMap *map,

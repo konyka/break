@@ -294,6 +294,7 @@ git commit -m "feat: add BRWD v2 identity codec"
 - Modify: `engine/src/ecs/world_delta_wire.h`
 - Modify: `engine/src/ecs/world_delta_wire.c`
 - Modify: `engine/tests/test_world_delta_wire.c`
+- Modify: `engine/CMakeLists.txt`（启用既有 World mutation failpoint）
 
 **Interfaces:**
 - Consumes: Task 1 全部 map 事务 API；Task 2 的 v2 message 和 records。
@@ -307,7 +308,7 @@ BreakWorldDeltaWireResult break_world_delta_wire_apply_identity(
     BreakWorldSnapshot **out_target);
 ```
 
-- [ ] **Step 1: 写 full/delta 联合提交和回滚 RED**
+- [x] **Step 1: 写 full/delta 联合提交和回滚 RED**
 
 用现有 `Fixture` 创建 live map：旧 id 100 绑定 base Entity，再准备 expected map。full 的 BIND id 900 指向 target 中实际 Entity，identity_hash 取 expected hash。测试前置声明与绑定构造如下：
 
@@ -356,7 +357,7 @@ fixture_destroy(&fixture);
 
 将 `identity_hash ^= 1` 后重跑，预期 APPLY_FAILED、out_target=NULL、caller World snapshot id 和 live map 全部绑定/next_id 不变。再覆盖：delta BIND 新 id、精确 UNBIND、id 重绑、两个 id 交换 Entity、无身份变更 hash、UNBIND 错误旧 Entity、BIND 不存在 Entity、DESTROY 后仍绑定、容量冲突。旧 `break_world_delta_wire_rebuild/apply_full` 遇到任何 v2 必须 INVALID。
 
-- [ ] **Step 2: 编译并确认 RED**
+- [x] **Step 2: 编译并确认 RED**
 
 Run:
 
@@ -367,9 +368,9 @@ cmake --build /home/timeshift/opensource/break/build-brwd-identity-session-v2 \
 
 Expected: FAIL，缺少联合 apply 声明。
 
-- [ ] **Step 3: 实现候选构造与复用 World 提交**
+- [x] **Step 3: 实现候选构造与复用 World 提交**
 
-把当前 `break_world_delta_wire_rebuild` 主体提为内部 `rebuild_world`，公开 v1 包装先拒绝 version 2；`apply_full` 同样提为内部版本，供 v1 包装和联合事务调用。联合函数先调用内部 rebuild 得 target，再执行：
+保留公开 v1 rebuild/apply 的版本拒绝。联合函数构造 `world_records_only` 浅视图，仅剥离 version/identity 扩展字段并复用既有 World rebuild/full apply，旧公开入口本身仍不会接受 v2。先由该视图重建并验证 target，再构造映射候选：
 
 ```c
 candidate = break_net_entity_map_clone(identity_map);
@@ -393,7 +394,7 @@ BreakNetEntityResult break_net_entity_map_binding_at(
 
 该 API 只暴露内部数组当前顺序，调用方不得将其当规范顺序或修改 map。比较 candidate hash 与 message hash；校验通过后 full 调内部 full apply，delta 用既有 `break_world_delta_diff(base,target)` 和 `break_world_delta_apply`。World 成功后 `break_net_entity_map_commit(identity_map,&candidate)`，再返回 target；所有失败出口释放 candidate/target。
 
-- [ ] **Step 4: 运行 GREEN 与生产变异**
+- [x] **Step 4: 运行 GREEN 与生产变异**
 
 Run:
 
@@ -406,7 +407,7 @@ ctest --test-dir /home/timeshift/opensource/break/build-brwd-identity-session-v2
 
 Expected: 2/2 PASS。分别验证“忽略 identity_hash”“delta 按线上顺序直接 rebind”“full 不 reset”“World apply 前 commit map”判红；恢复后 GREEN。
 
-- [ ] **Step 5: 提交 Task 3**
+- [x] **Step 5: 提交 Task 3**
 
 ```bash
 git add engine/src/ecs/net_entity_map.h engine/src/ecs/net_entity_map.c \

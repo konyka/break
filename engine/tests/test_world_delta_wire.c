@@ -1,5 +1,6 @@
 #include "test_framework.h"
 #include <ecs/ecs_internal.h>
+#include <ecs/net_entity_map.h>
 #include <ecs/world_delta_wire.h>
 
 #include <stdint.h>
@@ -1774,6 +1775,389 @@ TEST(world_delta_wire_v1_rebuild_rejects_v2_without_world_mutation) {
     fixture_destroy(&fixture);
 }
 
+static BreakNetEntityMap *wire_map(u32 capacity) {
+    BreakNetEntityMapConfig config = {capacity, 1u};
+    BreakNetEntityMap *map = NULL;
+    return break_net_entity_map_create(&config, &map) ? map : NULL;
+}
+
+static BreakWorldDeltaWireIdentityRecord wire_identity(
+    BreakWorldDeltaWireIdentityKind kind, u64 id, Entity entity) {
+    BreakWorldDeltaWireIdentityRecord record;
+    memset(&record, 0, sizeof(record));
+    record.kind = kind;
+    record.identity = id;
+    record.entity = entity;
+    return record;
+}
+
+static void prepare_v2_message(BreakWorldDeltaWire *message,
+                               BreakWorldDeltaWireIdentityRecord *identities, u32 count,
+                               const BreakNetEntityMap *expected) {
+    message->version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message->identity_records = identities;
+    message->identity_record_count = count;
+    message->identity_hash = break_net_entity_map_binding_hash(expected);
+}
+
+static void check_joint_apply_rejection(Fixture *fixture, BreakWorldDeltaWire *message,
+                                        BreakNetEntityMap *live,
+                                        BreakWorldDeltaWireResult expected) {
+    BreakWorldSnapshot *target = (BreakWorldSnapshot *)(uintptr_t)1u;
+    BreakWorldSnapshot *after;
+    BreakNetEntityMapStats before, after_stats;
+    u64 before_hash = break_net_entity_map_binding_hash(live);
+    ASSERT_EQ(break_net_entity_map_stats(live, &before), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_world_delta_wire_apply_identity(message, fixture->base_world, fixture->base,
+                                                    fixture->schemas, TEST_LEVEL, live, 7u,
+                                                    &target),
+              expected);
+    ASSERT_TRUE(target == NULL);
+    after = break_world_snapshot_build(fixture->base_world, fixture->schemas,
+                                       break_world_snapshot_tick(fixture->base));
+    ASSERT_NOT_NULL(after);
+    ASSERT_EQ(break_world_snapshot_id(after), break_world_snapshot_id(fixture->base));
+    break_world_snapshot_release(after);
+    ASSERT_EQ(break_net_entity_map_stats(live, &after_stats), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(after_stats.bound, before.bound);
+    ASSERT_EQ(after_stats.next_id, before.next_id);
+    ASSERT_EQ(after_stats.conflicts, before.conflicts);
+    ASSERT_EQ(after_stats.overloads, before.overloads);
+    ASSERT_EQ(break_net_entity_map_binding_hash(live), before_hash);
+}
+
+TEST(world_delta_wire_v2_full_commits_world_and_replaces_identity_map) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakNetEntityMap *expected;
+    BreakWorldDeltaWireIdentityRecord binds[1];
+    BreakWorldDeltaWire message;
+    BreakWorldSnapshot *target = NULL;
+    Entity target_entity;
+    Entity bound = ENTITY_NULL;
+    u32 world_key = 0u;
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    expected = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    target_entity = break_world_snapshot_entity_at(fixture.target, 0u);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(expected, 900u, 7u, target_entity),
+              BREAK_NET_ENTITY_OK);
+    binds[0] = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 900u, target_entity);
+    message = fixture.full_message;
+    prepare_v2_message(&message, binds, 1u, expected);
+    ASSERT_EQ(break_world_delta_wire_apply_identity(&message, fixture.base_world, NULL,
+                                                    fixture.schemas, TEST_LEVEL, live, 7u,
+                                                    &target),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_NOT_NULL(target);
+    ASSERT_EQ(break_world_snapshot_id(target), break_world_snapshot_id(fixture.target));
+    ASSERT_EQ(break_net_entity_map_entity(live, 900u, &world_key, &bound),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(world_key, 7u);
+    ASSERT_EQ(bound.index, target_entity.index);
+    ASSERT_EQ(bound.generation, target_entity.generation);
+    ASSERT_EQ(break_net_entity_map_entity(live, 100u, &world_key, &bound),
+              BREAK_NET_ENTITY_NOT_FOUND);
+    break_world_snapshot_release(target);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_delta_applies_bind_unbind_rebind_and_swap) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakNetEntityMap *expected;
+    BreakWorldDeltaWireIdentityRecord identities[4];
+    BreakWorldDeltaWire message;
+    BreakWorldSnapshot *target = NULL;
+    Entity entities[3];
+    Entity bound = ENTITY_NULL;
+    u32 world_key = 0u;
+    ASSERT_TRUE(fixture_init(&fixture));
+    for (usize i = 0u; i < 3u; ++i) {
+        entities[i] = break_world_snapshot_entity_at(fixture.base, i);
+    }
+    live = wire_map(4u);
+    expected = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(live, 100u, 7u, entities[0]), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(live, 200u, 7u, entities[1]), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(live, 300u, 7u, entities[2]), BREAK_NET_ENTITY_OK);
+    entities[0] = break_world_snapshot_entity_at(fixture.target, 0u);
+    entities[1] = break_world_snapshot_entity_at(fixture.target, 1u);
+    entities[2] = break_world_snapshot_entity_at(fixture.target, 2u);
+    ASSERT_EQ(break_net_entity_map_adopt(expected, 100u, 7u, entities[1]),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(expected, 300u, 7u, entities[2]),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(expected, 400u, 7u, entities[0]),
+              BREAK_NET_ENTITY_OK);
+    identities[0] = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 100u, entities[1]);
+    identities[1] = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND, 200u,
+                                  break_world_snapshot_entity_at(fixture.base, 1u));
+    identities[2] = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 300u, entities[2]);
+    identities[3] = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 400u, entities[0]);
+    message = fixture.delta_message;
+    prepare_v2_message(&message, identities, 4u, expected);
+    ASSERT_EQ(break_world_delta_wire_apply_identity(&message, fixture.base_world, fixture.base,
+                                                    fixture.schemas, TEST_LEVEL, live, 7u,
+                                                    &target),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(break_world_snapshot_id(target), break_world_snapshot_id(fixture.target));
+    ASSERT_EQ(break_net_entity_map_entity(live, 100u, &world_key, &bound),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(bound.index, entities[1].index);
+    ASSERT_EQ(break_net_entity_map_entity(live, 200u, &world_key, &bound),
+              BREAK_NET_ENTITY_NOT_FOUND);
+    ASSERT_EQ(break_net_entity_map_entity(live, 300u, &world_key, &bound),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(bound.generation, entities[2].generation);
+    ASSERT_EQ(break_net_entity_map_entity(live, 400u, &world_key, &bound),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(bound.index, entities[0].index);
+    break_world_snapshot_release(target);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_delta_swaps_identities_independent_of_record_order) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakNetEntityMap *expected;
+    BreakWorldDeltaWireIdentityRecord identities[2];
+    BreakWorldDeltaWire message;
+    BreakWorldSnapshot *target = NULL;
+    Entity first = ENTITY_NULL;
+    Entity second = ENTITY_NULL;
+    Entity bound = ENTITY_NULL;
+    u32 world_key = 0u;
+    ASSERT_TRUE(fixture_init(&fixture));
+    first = break_world_snapshot_entity_at(fixture.base, 0u);
+    second = break_world_snapshot_entity_at(fixture.base, 1u);
+    live = wire_map(2u);
+    expected = wire_map(2u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(live, 100u, 7u, first), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(live, 200u, 7u, second), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(expected, 100u, 7u, second), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(expected, 200u, 7u, first), BREAK_NET_ENTITY_OK);
+    identities[0] = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 100u, second);
+    identities[1] = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 200u, first);
+    message = fixture.delta_message;
+    prepare_v2_message(&message, identities, 2u, expected);
+    ASSERT_EQ(break_world_delta_wire_apply_identity(&message, fixture.base_world, fixture.base,
+                                                    fixture.schemas, TEST_LEVEL, live, 7u,
+                                                    &target),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(break_net_entity_map_entity(live, 100u, &world_key, &bound),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(bound.index, second.index);
+    ASSERT_EQ(break_net_entity_map_entity(live, 200u, &world_key, &bound),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(bound.index, first.index);
+    break_world_snapshot_release(target);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_delta_without_changes_hashes_unchanged_bindings) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakNetEntityMap *expected;
+    BreakWorldDeltaWire message;
+    BreakWorldSnapshot *target = NULL;
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(2u);
+    expected = wire_map(2u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 200u, 7u, break_world_snapshot_entity_at(fixture.base, 1u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 200u, 7u, break_world_snapshot_entity_at(fixture.base, 1u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.delta_message;
+    prepare_v2_message(&message, NULL, 0u, expected);
+    ASSERT_EQ(break_world_delta_wire_apply_identity(&message, fixture.base_world, fixture.base,
+                                                    fixture.schemas, TEST_LEVEL, live, 7u,
+                                                    &target),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(break_world_snapshot_id(target), break_world_snapshot_id(fixture.target));
+    ASSERT_EQ(break_net_entity_map_binding_hash(live),
+              break_net_entity_map_binding_hash(expected));
+    break_world_snapshot_release(target);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_full_hash_mismatch_rolls_back_world_and_map) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakNetEntityMap *expected;
+    BreakWorldDeltaWireIdentityRecord bind;
+    BreakWorldDeltaWire message;
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    expected = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 900u, 7u, break_world_snapshot_entity_at(fixture.target, 0u)),
+              BREAK_NET_ENTITY_OK);
+    bind = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 900u,
+                         break_world_snapshot_entity_at(fixture.target, 0u));
+    message = fixture.full_message;
+    prepare_v2_message(&message, &bind, 1u, expected);
+    message.identity_hash ^= 1u;
+    check_joint_apply_rejection(&fixture, &message, live,
+                                BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_rejects_bad_unbind_missing_entity_destroy_and_capacity) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakNetEntityMap *expected;
+    BreakWorldDeltaWireIdentityRecord identity;
+    BreakWorldDeltaWire message;
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    identity = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND, 100u,
+                             break_world_snapshot_entity_at(fixture.base, 1u));
+    message = fixture.delta_message;
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_records = &identity;
+    message.identity_record_count = 1u;
+    message.identity_hash = 1u;
+    check_joint_apply_rejection(&fixture, &message, live,
+                                BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    expected = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(expected, 900u, 7u, (Entity){99u, 1u}),
+              BREAK_NET_ENTITY_OK);
+    identity = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 900u, (Entity){99u, 1u});
+    message = fixture.delta_message;
+    prepare_v2_message(&message, &identity, 1u, expected);
+    check_joint_apply_rejection(&fixture, &message, live,
+                                BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(2u);
+    expected = wire_map(2u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 300u, 7u, break_world_snapshot_entity_at(fixture.base, 2u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 300u, 7u, break_world_snapshot_entity_at(fixture.base, 2u)),
+              BREAK_NET_ENTITY_OK);
+    message = fixture.delta_message;
+    prepare_v2_message(&message, NULL, 0u, expected);
+    check_joint_apply_rejection(&fixture, &message, live,
+                                BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(1u);
+    expected = wire_map(2u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 900u, 7u, break_world_snapshot_entity_at(fixture.target, 1u)),
+              BREAK_NET_ENTITY_OK);
+    identity = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 900u,
+                             break_world_snapshot_entity_at(fixture.target, 1u));
+    message = fixture.delta_message;
+    prepare_v2_message(&message, &identity, 1u, expected);
+    check_joint_apply_rejection(&fixture, &message, live,
+                                BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
+TEST(world_delta_wire_v2_world_commit_fault_discards_identity_candidate) {
+    Fixture fixture;
+    BreakNetEntityMap *live;
+    BreakNetEntityMap *expected;
+    BreakWorldDeltaWireIdentityRecord bind;
+    BreakWorldDeltaWire message;
+    ASSERT_TRUE(fixture_init(&fixture));
+    live = wire_map(4u);
+    expected = wire_map(4u);
+    ASSERT_NOT_NULL(live);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  live, 100u, 7u, break_world_snapshot_entity_at(fixture.base, 0u)),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_adopt(
+                  expected, 900u, 7u, break_world_snapshot_entity_at(fixture.target, 0u)),
+              BREAK_NET_ENTITY_OK);
+    bind = wire_identity(BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 900u,
+                         break_world_snapshot_entity_at(fixture.target, 0u));
+    message = fixture.full_message;
+    prepare_v2_message(&message, &bind, 1u, expected);
+    break_world_delta_wire_test_fail_after_mutation(2u);
+    check_joint_apply_rejection(&fixture, &message, live,
+                                BREAK_WORLD_DELTA_WIRE_APPLY_FAILED);
+    break_world_delta_wire_test_fail_after_mutation(0u);
+    break_net_entity_map_destroy(expected);
+    break_net_entity_map_destroy(live);
+    fixture_destroy(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_golden_full_layout_and_round_trip);
     RUN_TEST(world_delta_wire_unaligned_decode_borrows_input);
@@ -1809,4 +2193,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_v2_rejects_invalid_identity_shapes);
     RUN_TEST(world_delta_wire_v1_rejects_identity_fields_and_unknown_versions);
     RUN_TEST(world_delta_wire_v1_rebuild_rejects_v2_without_world_mutation);
+    RUN_TEST(world_delta_wire_v2_full_commits_world_and_replaces_identity_map);
+    RUN_TEST(world_delta_wire_v2_delta_applies_bind_unbind_rebind_and_swap);
+    RUN_TEST(world_delta_wire_v2_delta_swaps_identities_independent_of_record_order);
+    RUN_TEST(world_delta_wire_v2_delta_without_changes_hashes_unchanged_bindings);
+    RUN_TEST(world_delta_wire_v2_full_hash_mismatch_rolls_back_world_and_map);
+    RUN_TEST(world_delta_wire_v2_rejects_bad_unbind_missing_entity_destroy_and_capacity);
+    RUN_TEST(world_delta_wire_v2_world_commit_fault_discards_identity_candidate);
 TEST_MAIN_END()

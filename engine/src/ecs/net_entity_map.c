@@ -173,6 +173,20 @@ BreakNetEntityResult break_net_entity_map_entity(const BreakNetEntityMap *map, B
     return BREAK_NET_ENTITY_OK;
 }
 
+BreakNetEntityResult break_net_entity_map_binding_at(
+    const BreakNetEntityMap *map, u32 index, BreakNetEntityId *out_id,
+    u32 *out_world_key, Entity *out_entity) {
+    if (out_id) *out_id = 0u;
+    if (out_world_key) *out_world_key = 0u;
+    if (out_entity) *out_entity = ENTITY_NULL;
+    if (!map || !out_id || !out_world_key || !out_entity) return BREAK_NET_ENTITY_INVALID;
+    if (index >= map->count) return BREAK_NET_ENTITY_NOT_FOUND;
+    *out_id = map->slots[index].id;
+    *out_world_key = map->slots[index].world_key;
+    *out_entity = map->slots[index].entity;
+    return BREAK_NET_ENTITY_OK;
+}
+
 BreakNetEntityResult break_net_entity_map_id(const BreakNetEntityMap *map, u32 world_key,
                                              Entity entity, BreakNetEntityId *out_id) {
     i64 at;

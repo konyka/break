@@ -711,6 +711,139 @@ done:
     return result;
 }
 
+static BreakWorldDeltaWire world_records_only(const BreakWorldDeltaWire *message) {
+    BreakWorldDeltaWire world_message = *message;
+    world_message.version = BREAK_WORLD_DELTA_WIRE_VERSION;
+    world_message.identity_hash = 0u;
+    world_message.identity_record_count = 0u;
+    world_message.identity_records = NULL;
+    return world_message;
+}
+
+static bool identities_match(const Entity left, const Entity right) {
+    return left.index == right.index && left.generation == right.generation;
+}
+
+static bool identity_candidate_matches_target(const BreakNetEntityMap *candidate,
+                                              const BreakWorldSnapshot *target,
+                                              u32 identity_world_key) {
+    BreakNetEntityMapStats stats;
+    if (break_net_entity_map_stats(candidate, &stats) != BREAK_NET_ENTITY_OK) return false;
+    for (u32 i = 0u; i < stats.bound; ++i) {
+        BreakNetEntityId id = 0u;
+        u32 world_key = 0u;
+        Entity entity = ENTITY_NULL;
+        if (break_net_entity_map_binding_at(candidate, i, &id, &world_key, &entity) !=
+                BREAK_NET_ENTITY_OK ||
+            world_key != identity_world_key ||
+            !break_world_snapshot_has_entity(target, entity)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool prepare_identity_candidate(const BreakWorldDeltaWire *message,
+                                       const BreakWorldSnapshot *target,
+                                       BreakNetEntityMap *candidate,
+                                       u32 identity_world_key) {
+    if (message->kind == BREAK_WORLD_DELTA_WIRE_FULL &&
+        !break_net_entity_map_reset_bindings(candidate)) {
+        return false;
+    }
+    for (u32 i = 0u; i < message->identity_record_count; ++i) {
+        const BreakWorldDeltaWireIdentityRecord *record = &message->identity_records[i];
+        u32 world_key = 0u;
+        Entity current = ENTITY_NULL;
+        if (record->kind != BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND) continue;
+        if (break_net_entity_map_entity(candidate, record->identity, &world_key, &current) !=
+                BREAK_NET_ENTITY_OK ||
+            world_key != identity_world_key || !identities_match(current, record->entity) ||
+            break_net_entity_map_release(candidate, record->identity) != BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+    }
+    for (u32 i = 0u; i < message->identity_record_count; ++i) {
+        const BreakWorldDeltaWireIdentityRecord *record = &message->identity_records[i];
+        u32 world_key = 0u;
+        Entity current = ENTITY_NULL;
+        BreakNetEntityResult result;
+        if (record->kind != BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND) continue;
+        result = break_net_entity_map_entity(candidate, record->identity, &world_key, &current);
+        if (result == BREAK_NET_ENTITY_OK &&
+            break_net_entity_map_release(candidate, record->identity) != BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+        if (result != BREAK_NET_ENTITY_OK && result != BREAK_NET_ENTITY_NOT_FOUND) return false;
+    }
+    for (u32 i = 0u; i < message->identity_record_count; ++i) {
+        const BreakWorldDeltaWireIdentityRecord *record = &message->identity_records[i];
+        if (record->kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
+            break_net_entity_map_adopt(candidate, record->identity, identity_world_key,
+                                       record->entity) != BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+    }
+    return identity_candidate_matches_target(candidate, target, identity_world_key) &&
+           break_net_entity_map_binding_hash(candidate) == message->identity_hash;
+}
+
+BreakWorldDeltaWireResult break_world_delta_wire_apply_identity(
+    const BreakWorldDeltaWire *message, World *world, const BreakWorldSnapshot *base,
+    const BreakComponentSchemaRegistry *schemas, u64 level_generation,
+    BreakNetEntityMap *identity_map, u32 identity_world_key,
+    BreakWorldSnapshot **out_target) {
+    BreakWorldDeltaWire world_message;
+    BreakWorldDeltaWireResult result = BREAK_WORLD_DELTA_WIRE_INVALID;
+    BreakWorldSnapshot *target = NULL;
+    BreakWorldSnapshot *applied_target = NULL;
+    BreakNetEntityMap *candidate = NULL;
+    BreakWorldDelta *delta = NULL;
+    if (out_target) *out_target = NULL;
+    if (!world || !identity_map || !out_target ||
+        wire_version(message) != BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
+        return BREAK_WORLD_DELTA_WIRE_INVALID;
+    }
+    world_message = world_records_only(message);
+    result = break_world_delta_wire_rebuild(&world_message, world, base, schemas,
+                                            level_generation, &target);
+    if (result != BREAK_WORLD_DELTA_WIRE_OK) goto done;
+    candidate = break_net_entity_map_clone(identity_map);
+    if (!candidate ||
+        !prepare_identity_candidate(message, target, candidate, identity_world_key)) {
+        result = BREAK_WORLD_DELTA_WIRE_APPLY_FAILED;
+        goto done;
+    }
+    if (message->kind == BREAK_WORLD_DELTA_WIRE_FULL) {
+        result = break_world_delta_wire_apply_full(&world_message, schemas, level_generation,
+                                                   world, &applied_target);
+        if (result != BREAK_WORLD_DELTA_WIRE_OK) goto done;
+    } else {
+        BreakDeltaApplyResult apply_result;
+        delta = break_world_delta_diff(base, target);
+        if (!delta) {
+            result = BREAK_WORLD_DELTA_WIRE_APPLY_FAILED;
+            goto done;
+        }
+        apply_result = break_world_delta_apply(world, delta);
+        if (apply_result != BREAK_DELTA_OK && apply_result != BREAK_DELTA_ALREADY_APPLIED) {
+            result = BREAK_WORLD_DELTA_WIRE_APPLY_FAILED;
+            goto done;
+        }
+    }
+    (void)break_net_entity_map_commit(identity_map, &candidate);
+    *out_target = target;
+    target = NULL;
+    result = BREAK_WORLD_DELTA_WIRE_OK;
+
+done:
+    break_world_delta_release(delta);
+    break_world_snapshot_release(applied_target);
+    break_net_entity_map_destroy(candidate);
+    break_world_snapshot_release(target);
+    return result;
+}
+
 BreakWorldDeltaWireResult break_world_delta_wire_encode_full_snapshot(
     const BreakWorldSnapshot *snapshot, u64 level_generation, u8 **out_wire,
     usize *out_size) {

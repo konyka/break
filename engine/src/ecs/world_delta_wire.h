@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ecs/world_delta.h>
+#include <ecs/net_entity_map.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -91,6 +92,15 @@ BreakWorldDeltaWireResult break_world_delta_wire_rebuild(
 BreakWorldDeltaWireResult break_world_delta_wire_apply_full(
     const BreakWorldDeltaWire *message, const BreakComponentSchemaRegistry *schemas,
     u64 level_generation, World *world, BreakWorldSnapshot **out_target);
+
+/* Applies only v2. Rebuilds and validates target plus an identity-map candidate
+ * before committing World, then commits the candidate without further failure.
+ * Every rejection preserves World, identity_map and *out_target == NULL. */
+BreakWorldDeltaWireResult break_world_delta_wire_apply_identity(
+    const BreakWorldDeltaWire *message, World *world, const BreakWorldSnapshot *base,
+    const BreakComponentSchemaRegistry *schemas, u64 level_generation,
+    BreakNetEntityMap *identity_map, u32 identity_world_key,
+    BreakWorldSnapshot **out_target);
 
 #ifdef BREAK_WORLD_DELTA_TESTING
 void break_world_delta_wire_test_fail_after_mutation(usize mutation_count);

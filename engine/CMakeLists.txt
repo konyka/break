@@ -8181,6 +8181,7 @@ endif()
 
     add_executable(test_world_delta_wire tests/test_world_delta_wire.c)
     target_include_directories(test_world_delta_wire PRIVATE ${TEST_INCLUDE_DIRS})
+    target_compile_definitions(test_world_delta_wire PRIVATE BREAK_WORLD_DELTA_TESTING=1)
     target_link_libraries(test_world_delta_wire PRIVATE break_ecs_replication_test)
     add_test(NAME test_world_delta_wire COMMAND test_world_delta_wire)
     set_tests_properties(test_world_delta_wire PROPERTIES

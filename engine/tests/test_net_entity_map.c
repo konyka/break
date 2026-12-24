@@ -472,6 +472,29 @@ TEST(allocation_failures_leave_map_and_transaction_source_unchanged) {
     break_net_entity_map_destroy(source);
 }
 
+TEST(binding_at_iterates_current_bindings_with_bounds) {
+    BreakNetEntityMap *map = make_map(2u);
+    BreakNetEntityId id = 0u;
+    u32 world_key = 0u;
+    Entity entity = ENTITY_NULL;
+    ASSERT_NOT_NULL(map);
+    ASSERT_EQ(break_net_entity_map_adopt(map, 900u, 7u, (Entity){1u, 1u}),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(break_net_entity_map_binding_at(map, 0u, &id, &world_key, &entity),
+              BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(id, 900u);
+    ASSERT_EQ(world_key, 7u);
+    ASSERT_EQ(entity.index, 1u);
+    ASSERT_EQ(entity.generation, 1u);
+    ASSERT_EQ(break_net_entity_map_binding_at(map, 1u, &id, &world_key, &entity),
+              BREAK_NET_ENTITY_NOT_FOUND);
+    ASSERT_EQ(id, 0u);
+    ASSERT_TRUE(entity.index == 0u && entity.generation == 0u);
+    ASSERT_EQ(break_net_entity_map_binding_at(NULL, 0u, &id, &world_key, &entity),
+              BREAK_NET_ENTITY_INVALID);
+    break_net_entity_map_destroy(map);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(create_validates_config);
     RUN_TEST(allocated_ids_are_unique_monotonic_and_never_reused);
@@ -487,4 +510,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(reset_preserves_allocator_and_rejects_invalid_commit);
     RUN_TEST(binding_hash_is_canonical_content_sensitive_and_world_key_independent);
     RUN_TEST(allocation_failures_leave_map_and_transaction_source_unchanged);
+    RUN_TEST(binding_at_iterates_current_bindings_with_bounds);
 TEST_MAIN_END()
