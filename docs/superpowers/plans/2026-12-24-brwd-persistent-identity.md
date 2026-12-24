@@ -432,7 +432,7 @@ git commit -m "feat: commit BRWD identity with world snapshots"
   - `bool break_world_session_identity_entity(const BreakWorldSession *, BreakConnectionKey, BreakNetEntityId, Entity *);`
   - `bool break_world_session_identity_id(const BreakWorldSession *, BreakConnectionKey, Entity, BreakNetEntityId *);`
 
-- [ ] **Step 1: 写 Session 生命周期与 drain RED**
+- [x] **Step 1: 写 Session 生命周期与 drain RED**
 
 测试 config 使用 `identity_capacity=8`、first_id=1、world_key=7。增加 helper 将 v2 full/delta 编为 wire，再用现有 `push_bytes` 走 BRFG bridge。核心断言：
 
@@ -448,7 +448,7 @@ ASSERT_EQ(id, 900u);
 
 继续验证：drain 前查询 false；A/B 不同 full 不串映射；错误 B delta 保留 B World/map/baseline 且无 ACK；A 正常 delta 不受影响；close/reopen 后旧 id 不存在；rebaseline 请求后、full 成功前保留最后确认 map；identity_capacity=0 时 v1 原测试不变、v2 rejected/need_full 增加且无 ACK；capacity>65536 create 返回 NULL；identity map 分配预算使 open false 时 bridge 不留下可接收连接。
 
-- [ ] **Step 2: 编译并确认 RED**
+- [x] **Step 2: 编译并确认 RED**
 
 Run:
 
@@ -459,13 +459,13 @@ cmake --build /home/timeshift/opensource/break/build-brwd-identity-session-v2 \
 
 Expected: FAIL，缺少配置字段和身份查询 API。
 
-- [ ] **Step 3: 实现每连接 map 生命周期与 v2 分支**
+- [x] **Step 3: 实现每连接 map 生命周期与 v2 分支**
 
 `BreakWorldSessionConnection` 增加 `BreakNetEntityMap *identity_map`，Session 保存配置。create 校验容量；open 先分配 history/map，再 open bridge，失败逆序清理；close/destroy 释放 map；rebaseline 不提前释放最后确认 map。
 
 `world_session_apply_completion` decode 后按 version 分支：v1 保持当前代码；v2 且无 map 时 reject+NEED_FULL；有 map 时调用 Task 3 API。只有返回 OK 才执行现有 baseline=target、ack_pending=true 和 applied++。查询先解析 connection slot，再调用 map query，失败输出清零。
 
-- [ ] **Step 4: 运行 Session 与既有网络回归**
+- [x] **Step 4: 运行 Session 与既有网络回归**
 
 Run:
 
@@ -477,9 +477,9 @@ ctest --test-dir /home/timeshift/opensource/break/build-brwd-identity-session-v2
   -R '^(test_world_session|test_world_session_recovery|test_world_session_loopback)$'
 ```
 
-Expected: 3/3 PASS。变异“v2 无 map 也走 v1”“open map 失败不回滚 history”“close 不释放 map”“v2 apply 失败仍 ACK”均须 RED，恢复后 GREEN。
+Expected: 3/3 PASS。变异“open 失败后 bridge 残留”“close 不释放 map”“v2 apply 失败仍 ACK”“A/B 共享 map”均须 RED，恢复后 GREEN。默认禁用 v2 由独立负例覆盖；旧 v1 apply 自身也拒绝 v2，不把重复的版本分支变异当成额外证据。
 
-- [ ] **Step 5: 提交 Task 4**
+- [x] **Step 5: 提交 Task 4**
 
 ```bash
 git add engine/src/ecs/world_session.h engine/src/ecs/world_session.c \

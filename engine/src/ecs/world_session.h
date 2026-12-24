@@ -24,6 +24,9 @@ typedef struct {
     size_t history_byte_limit;
     size_t packet_byte_limit;
     u64 need_full_tick_interval;
+    u32 identity_capacity;
+    u64 identity_first_id;
+    u32 identity_world_key;
 } BreakWorldSessionConfig;
 
 #define BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE 32u
@@ -80,6 +83,15 @@ bool break_world_session_close(BreakWorldSession *session, BreakConnectionKey co
 bool break_world_session_baseline(const BreakWorldSession *session,
                                   BreakConnectionKey connection,
                                   u64 *out_snapshot_id, u64 *out_tick);
+/* Returns only this connection's last-confirmed BRWD/v2 identity binding.
+ * False for unknown connections, disabled identity receive or missing bindings;
+ * outputs are cleared on every failure. */
+bool break_world_session_identity_entity(const BreakWorldSession *session,
+                                         BreakConnectionKey connection,
+                                         BreakNetEntityId id, Entity *out_entity);
+bool break_world_session_identity_id(const BreakWorldSession *session,
+                                     BreakConnectionKey connection, Entity entity,
+                                     BreakNetEntityId *out_id);
 /* Drains only this connection, preserving every other connection's queue order.
  * Decode failures increment rejected_packets. Valid BRWD packets rejected for
  * base/schema/level/target/apply also increment need_full_packets; rejected is

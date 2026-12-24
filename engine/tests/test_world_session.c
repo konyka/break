@@ -79,7 +79,7 @@ static u32 remote_value(Fixture *fixture)
     return component ? component->value : 0u;
 }
 
-static bool fixture_init(Fixture *fixture)
+static bool fixture_init_with_identity(Fixture *fixture, u32 identity_capacity)
 {
     BreakComponentSchema schema;
     BreakWorldSessionConfig config;
@@ -100,11 +100,19 @@ static bool fixture_init(Fixture *fixture)
     world_register_component(fixture->authoritative, TEST_COMPONENT, sizeof(Value));
     world_register_component(fixture->remote, TEST_COMPONENT, sizeof(Value));
     config = test_config(fixture);
+    config.identity_capacity = identity_capacity;
+    config.identity_first_id = 1u;
+    config.identity_world_key = 7u;
     fixture->session = break_world_session_create(&config);
     if (!fixture->session) return false;
     fixture->epoch = break_world_session_stream_epoch(
         TEST_PROTOCOL, break_schema_hash(fixture->schemas), TEST_LEVEL);
     return true;
+}
+
+static bool fixture_init(Fixture *fixture)
+{
+    return fixture_init_with_identity(fixture, 0u);
 }
 
 static void fixture_dispose(Fixture *fixture)
@@ -122,16 +130,19 @@ static bool encode_message(BreakWorldDeltaWire *message, u8 **out_wire, usize *o
     u8 *wire;
     bool ok;
     if (break_world_delta_wire_encoded_size(message, &size) != BREAK_WORLD_DELTA_WIRE_OK) {
+        free(message->identity_records);
         free(message->records);
         return false;
     }
     wire = (u8 *)malloc(size);
     if (!wire) {
+        free(message->identity_records);
         free(message->records);
         return false;
     }
     ok = break_world_delta_wire_encode(message, wire, size, &size) ==
          BREAK_WORLD_DELTA_WIRE_OK;
+    free(message->identity_records);
     free(message->records);
     if (!ok) {
         free(wire);
@@ -246,6 +257,114 @@ static bool encode_delta(const BreakWorldSnapshot *base, const BreakWorldSnapsho
                          u8 **out_wire, usize *out_size)
 {
     return encode_delta_at_level(base, target, TEST_LEVEL, out_wire, out_size);
+}
+
+typedef struct {
+    u64 id;
+    u32 snapshot_index;
+} SessionIdentitySpec;
+
+static BreakNetEntityMap *session_identity_expected(const BreakWorldSnapshot *snapshot,
+                                                     const SessionIdentitySpec *specs,
+                                                     usize count) {
+    BreakNetEntityMapConfig config = {count != 0u ? (u32)count : 1u, 1u};
+    BreakNetEntityMap *map = NULL;
+    if (!break_net_entity_map_create(&config, &map)) return NULL;
+    for (usize i = 0u; i < count; ++i) {
+        Entity entity = break_world_snapshot_entity_at(snapshot, specs[i].snapshot_index);
+        if (break_net_entity_map_adopt(map, specs[i].id, 7u, entity) != BREAK_NET_ENTITY_OK) {
+            break_net_entity_map_destroy(map);
+            return NULL;
+        }
+    }
+    return map;
+}
+
+static bool encode_identity_from_v1(u8 *v1, usize v1_size, bool full,
+                                    const BreakNetEntityMap *expected,
+                                    const BreakWorldDeltaWireIdentityRecord *changes,
+                                    u32 change_count, u8 **out_wire, usize *out_size) {
+    BreakWorldDeltaWire message;
+    BreakNetEntityMapStats stats;
+    bool ok = false;
+    memset(&message, 0, sizeof(message));
+    if (break_world_delta_wire_decode(v1, v1_size, &message) != BREAK_WORLD_DELTA_WIRE_OK) {
+        free(v1);
+        return false;
+    }
+    message.version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message.identity_hash = break_net_entity_map_binding_hash(expected);
+    if (full) {
+        if (break_net_entity_map_stats(expected, &stats) != BREAK_NET_ENTITY_OK) goto done;
+        change_count = stats.bound;
+        if (change_count != 0u) {
+            message.identity_records = calloc(change_count, sizeof(*message.identity_records));
+            if (!message.identity_records) goto done;
+            for (u32 i = 0u; i < change_count; ++i) {
+                BreakWorldDeltaWireIdentityRecord *record = &message.identity_records[i];
+                record->kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+                if (break_net_entity_map_binding_at(expected, i, &record->identity,
+                                                    &(u32){0u}, &record->entity) !=
+                    BREAK_NET_ENTITY_OK) {
+                    goto done;
+                }
+            }
+        }
+    } else if (change_count != 0u) {
+        message.identity_records = calloc(change_count, sizeof(*message.identity_records));
+        if (!message.identity_records) goto done;
+        memcpy(message.identity_records, changes,
+               change_count * sizeof(*message.identity_records));
+    }
+    message.identity_record_count = change_count;
+    if (message.identity_hash != 0u) {
+        ok = encode_message(&message, out_wire, out_size);
+        message.records = NULL;
+        message.identity_records = NULL;
+    }
+
+done:
+    if (!ok) break_world_delta_wire_clear(&message);
+    free(v1);
+    return ok;
+}
+
+static bool encode_identity_full_at_level(const BreakWorldSnapshot *snapshot,
+                                          u64 level_generation,
+                                          const BreakNetEntityMap *expected,
+                                          u8 **out_wire, usize *out_size) {
+    u8 *v1 = NULL;
+    usize v1_size = 0u;
+    if (!encode_full_at_level(snapshot, level_generation, &v1, &v1_size)) return false;
+    return encode_identity_from_v1(v1, v1_size, true, expected, NULL, 0u, out_wire, out_size);
+}
+
+static bool encode_identity_full(const BreakWorldSnapshot *snapshot,
+                                 const BreakNetEntityMap *expected,
+                                 u8 **out_wire, usize *out_size) {
+    return encode_identity_full_at_level(snapshot, TEST_LEVEL, expected, out_wire, out_size);
+}
+
+static bool encode_identity_delta_at_level(const BreakWorldSnapshot *base,
+                                           const BreakWorldSnapshot *target,
+                                           u64 level_generation,
+                                           const BreakNetEntityMap *expected,
+                                           const BreakWorldDeltaWireIdentityRecord *changes,
+                                           u32 change_count, u8 **out_wire, usize *out_size) {
+    u8 *v1 = NULL;
+    usize v1_size = 0u;
+    if (!encode_delta_at_level(base, target, level_generation, &v1, &v1_size)) return false;
+    return encode_identity_from_v1(v1, v1_size, false, expected, changes, change_count,
+                                   out_wire, out_size);
+}
+
+static bool encode_identity_delta(const BreakWorldSnapshot *base,
+                                  const BreakWorldSnapshot *target,
+                                  const BreakNetEntityMap *expected,
+                                  const BreakWorldDeltaWireIdentityRecord *changes,
+                                  u32 change_count, u8 **out_wire, usize *out_size) {
+    return encode_identity_delta_at_level(base, target, TEST_LEVEL, expected, changes,
+                                          change_count, out_wire, out_size);
 }
 
 static bool push_bytes_with_epoch(Fixture *fixture, BreakConnectionKey connection,
@@ -1069,6 +1188,266 @@ TEST(world_session_control_encoding_failures_leave_output_untouched)
     fixture_dispose(&fixture);
 }
 
+TEST(world_session_identity_maps_are_per_connection_and_drain_only)
+{
+    Fixture fixture;
+    World *remote_b = NULL;
+    BreakWorldSnapshot *snapshot = NULL;
+    BreakWorldSnapshot *remote_snapshot = NULL;
+    BreakNetEntityMap *expected_a = NULL;
+    BreakNetEntityMap *expected_b = NULL;
+    SessionIdentitySpec specs_a[] = {{100u, 0u}, {200u, 1u}};
+    SessionIdentitySpec specs_b[] = {{300u, 0u}};
+    Entity bound = ENTITY_NULL;
+    Entity other = {9u, 9u};
+    BreakNetEntityId id = 0u;
+    u8 *wire_a = NULL;
+    u8 *wire_b = NULL;
+    usize size_a = 0u;
+    usize size_b = 0u;
+    ASSERT_TRUE(fixture_init_with_identity(&fixture, 8u));
+    remote_b = world_create();
+    ASSERT_NOT_NULL(remote_b);
+    world_register_component(remote_b, TEST_COMPONENT, sizeof(Value));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 11u));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 22u));
+    ASSERT_TRUE(add_value(fixture.authoritative, world_create_entity(fixture.authoritative), 10u));
+    ASSERT_TRUE(add_value(fixture.authoritative, world_create_entity(fixture.authoritative), 20u));
+    snapshot = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(snapshot);
+    expected_a = session_identity_expected(snapshot, specs_a, 2u);
+    expected_b = session_identity_expected(snapshot, specs_b, 1u);
+    ASSERT_NOT_NULL(expected_a);
+    ASSERT_NOT_NULL(expected_b);
+    ASSERT_TRUE(encode_identity_full(snapshot, expected_a, &wire_a, &size_a));
+    ASSERT_TRUE(encode_identity_full(snapshot, expected_b, &wire_b, &size_b));
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 100u, wire_a, size_a));
+    ASSERT_TRUE(push_bytes(&fixture, 22u, 100u, wire_b, size_b));
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 22u, 300u, &other));
+
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    ASSERT_EQ(break_world_entity_count(fixture.remote), 2u);
+    ASSERT_EQ(break_world_entity_count(remote_b), 0u);
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_EQ(bound.index, 1u);
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 200u, &bound));
+    ASSERT_EQ(bound.index, 2u);
+    ASSERT_TRUE(break_world_session_identity_id(fixture.session, 11u, bound, &id));
+    ASSERT_EQ(id, 200u);
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 300u, &other));
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 22u, 100u, &other));
+    ASSERT_TRUE(other.index == 0u && other.generation == 0u);
+
+    ASSERT_EQ(break_world_session_drain(fixture.session, 22u, remote_b, 1u), 1u);
+    remote_snapshot = break_world_snapshot_build(remote_b, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(remote_snapshot);
+    ASSERT_EQ(break_world_snapshot_id(remote_snapshot), break_world_snapshot_id(snapshot));
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 22u, 300u, &bound));
+    ASSERT_EQ(bound.index, 1u);
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 22u, 200u, &other));
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 300u, &other));
+
+    ASSERT_TRUE(break_world_session_close(fixture.session, 11u));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 11u));
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 100u, &other));
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 22u, 300u, &bound));
+    break_world_snapshot_release(remote_snapshot);
+    break_world_snapshot_release(snapshot);
+    break_net_entity_map_destroy(expected_b);
+    break_net_entity_map_destroy(expected_a);
+    free(wire_b);
+    free(wire_a);
+    world_destroy(remote_b);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_identity_rejection_preserves_last_good_and_recovers)
+{
+    Fixture fixture;
+    BreakWorldSnapshot *base = NULL;
+    BreakWorldSnapshot *target = NULL;
+    BreakNetEntityMap *expected = NULL;
+    SessionIdentitySpec spec = {100u, 0u};
+    BreakWorldSessionControl control;
+    BreakWorldSessionStats stats;
+    Value *value;
+    Entity bound = ENTITY_NULL;
+    u8 *wire = NULL;
+    usize size = 0u;
+    ASSERT_TRUE(fixture_init_with_identity(&fixture, 8u));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 11u));
+    ASSERT_TRUE(add_value(fixture.authoritative, world_create_entity(fixture.authoritative), 10u));
+    base = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(base);
+    expected = session_identity_expected(base, &spec, 1u);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_TRUE(encode_identity_full(base, expected, &wire, &size));
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 100u, wire, size));
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    ASSERT_TRUE(break_world_session_poll_control(fixture.session, 11u, &control));
+    ASSERT_EQ(control.kind, BREAK_WORLD_SESSION_CONTROL_ACK);
+    free(wire);
+    wire = NULL;
+
+    value = (Value *)world_get_component(fixture.authoritative, (Entity){1u, 1u},
+                                         TEST_COMPONENT);
+    ASSERT_NOT_NULL(value);
+    value->value = 11u;
+    target = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 20u);
+    ASSERT_NOT_NULL(target);
+    size = 0u;
+    ASSERT_TRUE(encode_identity_delta(base, target, expected, NULL, 0u, &wire, &size));
+    wire[60] ^= 1u;
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 101u, wire, size));
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    break_world_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.applied_packets, 1u);
+    ASSERT_EQ(stats.rejected_packets, 1u);
+    ASSERT_EQ(stats.need_full_packets, 1u);
+    ASSERT_TRUE(remote_matches(&fixture, 10u, break_world_snapshot_id(base)));
+    ASSERT_TRUE(baseline_matches(&fixture, 11u, break_world_snapshot_id(base), 10u));
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_TRUE(break_world_session_poll_control(fixture.session, 11u, &control));
+    ASSERT_EQ(control.kind, BREAK_WORLD_SESSION_CONTROL_NEED_FULL);
+    free(wire);
+    wire = NULL;
+
+    size = 0u;
+    ASSERT_TRUE(encode_identity_full(target, expected, &wire, &size));
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 102u, wire, size));
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    ASSERT_TRUE(remote_matches(&fixture, 20u, break_world_snapshot_id(target)));
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_TRUE(break_world_session_poll_control(fixture.session, 11u, &control));
+    ASSERT_EQ(control.kind, BREAK_WORLD_SESSION_CONTROL_ACK);
+    ASSERT_EQ(control.delta_id, 102u);
+    break_world_snapshot_release(target);
+    break_world_snapshot_release(base);
+    break_net_entity_map_destroy(expected);
+    free(wire);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_identity_rebaseline_keeps_last_good_until_full)
+{
+    Fixture fixture;
+    BreakWorldSnapshot *snapshot = NULL;
+    BreakNetEntityMap *initial = NULL;
+    BreakNetEntityMap *next = NULL;
+    SessionIdentitySpec initial_spec = {100u, 0u};
+    SessionIdentitySpec next_spec = {900u, 0u};
+    Entity bound = ENTITY_NULL;
+    u8 *wire = NULL;
+    usize size = 0u;
+    ASSERT_TRUE(fixture_init_with_identity(&fixture, 8u));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 11u));
+    ASSERT_TRUE(add_value(fixture.authoritative, world_create_entity(fixture.authoritative), 10u));
+    snapshot = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(snapshot);
+    initial = session_identity_expected(snapshot, &initial_spec, 1u);
+    next = session_identity_expected(snapshot, &next_spec, 1u);
+    ASSERT_NOT_NULL(initial);
+    ASSERT_NOT_NULL(next);
+    ASSERT_TRUE(encode_identity_full(snapshot, initial, &wire, &size));
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 100u, wire, size));
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_TRUE(baseline_matches(&fixture, 11u, break_world_snapshot_id(snapshot), 10u));
+
+    ASSERT_TRUE(break_world_session_rebaseline(fixture.session, 8u));
+    fixture.epoch = break_world_session_stream_epoch(
+        TEST_PROTOCOL, break_schema_hash(fixture.schemas), 8u);
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_TRUE(baseline_matches(&fixture, 11u, 0u, 0u));
+    ASSERT_TRUE(remote_matches(&fixture, 10u, break_world_snapshot_id(snapshot)));
+    free(wire);
+    wire = NULL;
+    size = 0u;
+    ASSERT_TRUE(encode_identity_full_at_level(snapshot, 8u, next, &wire, &size));
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 1u, wire, size));
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    ASSERT_TRUE(break_world_session_identity_entity(fixture.session, 11u, 900u, &bound));
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_TRUE(baseline_matches(&fixture, 11u, break_world_snapshot_id(snapshot), 10u));
+    ASSERT_TRUE(break_world_session_close(fixture.session, 11u));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 11u));
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 900u, &bound));
+    break_world_snapshot_release(snapshot);
+    break_net_entity_map_destroy(next);
+    break_net_entity_map_destroy(initial);
+    free(wire);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_identity_disabled_rejects_v2_without_ack)
+{
+    Fixture fixture;
+    BreakWorldSnapshot *snapshot = NULL;
+    BreakNetEntityMap *expected = NULL;
+    SessionIdentitySpec spec = {100u, 0u};
+    BreakWorldSessionControl control;
+    BreakWorldSessionStats stats;
+    Entity bound = ENTITY_NULL;
+    u8 *wire = NULL;
+    usize size = 0u;
+    ASSERT_TRUE(fixture_init(&fixture));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 11u));
+    ASSERT_TRUE(add_value(fixture.authoritative, world_create_entity(fixture.authoritative), 10u));
+    snapshot = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(snapshot);
+    expected = session_identity_expected(snapshot, &spec, 1u);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_TRUE(encode_identity_full(snapshot, expected, &wire, &size));
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 100u, wire, size));
+    ASSERT_EQ(break_world_session_drain(fixture.session, 11u, fixture.remote, 1u), 1u);
+    break_world_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.applied_packets, 0u);
+    ASSERT_EQ(stats.rejected_packets, 1u);
+    ASSERT_EQ(stats.need_full_packets, 1u);
+    ASSERT_EQ(break_world_entity_count(fixture.remote), 0u);
+    ASSERT_FALSE(break_world_session_identity_entity(fixture.session, 11u, 100u, &bound));
+    ASSERT_TRUE(break_world_session_poll_control(fixture.session, 11u, &control));
+    ASSERT_EQ(control.kind, BREAK_WORLD_SESSION_CONTROL_NEED_FULL);
+    break_world_snapshot_release(snapshot);
+    break_net_entity_map_destroy(expected);
+    free(wire);
+    fixture_dispose(&fixture);
+}
+
+TEST(world_session_identity_config_and_open_allocation_failure_are_atomic)
+{
+    Fixture fixture;
+    BreakWorldSessionConfig config;
+    BreakWorldSession *invalid;
+    BreakWorldSnapshot *snapshot = NULL;
+    BreakNetEntityMap *expected = NULL;
+    SessionIdentitySpec spec = {100u, 0u};
+    u8 *wire = NULL;
+    usize size = 0u;
+    ASSERT_TRUE(fixture_init_with_identity(&fixture, 8u));
+    config = test_config(&fixture);
+    config.identity_capacity = BREAK_NET_ENTITY_MAP_MAX_CAPACITY + 1u;
+    invalid = break_world_session_create(&config);
+    ASSERT_TRUE(invalid == NULL);
+    break_net_entity_map_test_set_alloc_budget(0u);
+    ASSERT_FALSE(break_world_session_open(fixture.session, 11u));
+    break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
+    ASSERT_TRUE(add_value(fixture.authoritative, world_create_entity(fixture.authoritative), 10u));
+    snapshot = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    ASSERT_NOT_NULL(snapshot);
+    expected = session_identity_expected(snapshot, &spec, 1u);
+    ASSERT_NOT_NULL(expected);
+    ASSERT_TRUE(encode_identity_full(snapshot, expected, &wire, &size));
+    ASSERT_FALSE(push_bytes(&fixture, 11u, 100u, wire, size));
+    ASSERT_TRUE(break_world_session_open(fixture.session, 11u));
+    ASSERT_TRUE(push_bytes(&fixture, 11u, 100u, wire, size));
+    break_world_snapshot_release(snapshot);
+    break_net_entity_map_destroy(expected);
+    free(wire);
+    fixture_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_session_epoch_open_close_and_empty_baseline);
     RUN_TEST(world_session_full_is_applied_only_by_drain_and_advances_baseline);
@@ -1087,4 +1466,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_session_rebaseline_bad_full_recovers_and_reopen_keeps_level);
     RUN_TEST(world_session_control_encoding_preserves_v1_and_v2_wire);
     RUN_TEST(world_session_control_encoding_failures_leave_output_untouched);
+    RUN_TEST(world_session_identity_maps_are_per_connection_and_drain_only);
+    RUN_TEST(world_session_identity_rejection_preserves_last_good_and_recovers);
+    RUN_TEST(world_session_identity_rebaseline_keeps_last_good_until_full);
+    RUN_TEST(world_session_identity_disabled_rejects_v2_without_ack);
+    RUN_TEST(world_session_identity_config_and_open_allocation_failure_are_atomic);
 TEST_MAIN_END()

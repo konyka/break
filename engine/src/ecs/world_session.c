@@ -37,6 +37,7 @@ typedef struct {
     BreakConnectionKey key;
     BreakWorldSnapshot *baseline;
     BreakWorldSnapshot *confirmed;
+    BreakNetEntityMap *identity_map;
     BreakWorldSessionHistoryEntry *history;
     size_t history_count;
     size_t history_bytes;
@@ -66,6 +67,9 @@ struct BreakWorldSession {
     size_t fragment_byte_limit;
     size_t fragment_count_limit;
     u64 need_full_tick_interval;
+    u32 identity_capacity;
+    u64 identity_first_id;
+    u32 identity_world_key;
     size_t applied_packets;
     size_t need_full_packets;
     size_t rejected_packets;
@@ -149,6 +153,7 @@ static void world_session_clear_history(BreakWorldSessionConnection *connection)
 
 static void world_session_release_connection(BreakWorldSessionConnection *connection)
 {
+    break_net_entity_map_destroy(connection->identity_map);
     break_world_snapshot_release(connection->baseline);
     break_world_snapshot_release(connection->confirmed);
     world_session_clear_attempt(&connection->attempt);
@@ -164,7 +169,10 @@ BreakWorldSession *break_world_session_create(const BreakWorldSessionConfig *con
     size_t history_entries;
     size_t history_bytes;
     size_t packet_bytes;
-    if (!config || !config->schemas || config->protocol_version == 0u) return NULL;
+    if (!config || !config->schemas || config->protocol_version == 0u ||
+        config->identity_capacity > BREAK_NET_ENTITY_MAP_MAX_CAPACITY) {
+        return NULL;
+    }
     history_entries = config->history_entry_limit != 0u
                           ? config->history_entry_limit
                           : WORLD_SESSION_DEFAULT_HISTORY_ENTRIES;
@@ -195,6 +203,13 @@ BreakWorldSession *break_world_session_create(const BreakWorldSessionConfig *con
     session->need_full_tick_interval = config->need_full_tick_interval != 0u
                                            ? config->need_full_tick_interval
                                            : WORLD_SESSION_DEFAULT_NEED_FULL_INTERVAL;
+    session->identity_capacity = config->identity_capacity;
+    session->identity_first_id = config->identity_first_id != 0u
+                                     ? config->identity_first_id
+                                     : 1u;
+    session->identity_world_key = config->identity_world_key != 0u
+                                      ? config->identity_world_key
+                                      : 1u;
     bridge_config = config->bridge;
     bridge_config.message_id = BREAK_NET_MESSAGE_ID_WORLD_DELTA;
     session->bridge = break_replication_session_bridge_create(&bridge_config);
@@ -264,6 +279,8 @@ bool break_world_session_open(BreakWorldSession *session, BreakConnectionKey con
 {
     size_t slot = session ? session->max_connections : 0u;
     BreakWorldSessionHistoryEntry *history;
+    BreakNetEntityMapConfig identity_config;
+    BreakNetEntityMap *identity_map = NULL;
     u64 epoch;
     if (!session || connection == 0u ||
         world_session_connection_index(session, connection) != session->max_connections) {
@@ -279,15 +296,26 @@ bool break_world_session_open(BreakWorldSession *session, BreakConnectionKey con
     history = (BreakWorldSessionHistoryEntry *)calloc(
         session->history_entry_limit, sizeof(*history));
     if (!history) return false;
+    if (session->identity_capacity != 0u) {
+        memset(&identity_config, 0, sizeof(identity_config));
+        identity_config.capacity = session->identity_capacity;
+        identity_config.first_id = session->identity_first_id;
+        if (!break_net_entity_map_create(&identity_config, &identity_map)) {
+            free(history);
+            return false;
+        }
+    }
     epoch = break_world_session_stream_epoch(
         session->protocol_version, break_schema_hash(session->schemas),
         session->level_generation);
     if (!break_replication_session_connection_open(session->bridge, connection, epoch)) {
+        break_net_entity_map_destroy(identity_map);
         free(history);
         return false;
     }
     session->connections[slot].key = connection;
     session->connections[slot].history = history;
+    session->connections[slot].identity_map = identity_map;
     session->connections[slot].next_delta_id = 1u;
     return true;
 }
@@ -320,6 +348,34 @@ bool break_world_session_baseline(const BreakWorldSession *session,
     if (out_snapshot_id) *out_snapshot_id = break_world_snapshot_id(baseline);
     if (out_tick) *out_tick = break_world_snapshot_tick(baseline);
     return true;
+}
+
+bool break_world_session_identity_entity(const BreakWorldSession *session,
+                                         BreakConnectionKey connection,
+                                         BreakNetEntityId id, Entity *out_entity)
+{
+    size_t slot;
+    if (out_entity) *out_entity = ENTITY_NULL;
+    if (!session || !out_entity || id == 0u) return false;
+    slot = world_session_connection_index(session, connection);
+    if (slot == session->max_connections) return false;
+    return break_net_entity_map_entity(session->connections[slot].identity_map, id,
+                                       &(u32){0u}, out_entity) == BREAK_NET_ENTITY_OK;
+}
+
+bool break_world_session_identity_id(const BreakWorldSession *session,
+                                     BreakConnectionKey connection, Entity entity,
+                                     BreakNetEntityId *out_id)
+{
+    size_t slot;
+    const BreakWorldSessionConnection *state;
+    if (out_id) *out_id = 0u;
+    if (!session || !out_id) return false;
+    slot = world_session_connection_index(session, connection);
+    if (slot == session->max_connections) return false;
+    state = &session->connections[slot];
+    return break_net_entity_map_id(state->identity_map, session->identity_world_key,
+                                   entity, out_id) == BREAK_NET_ENTITY_OK;
 }
 
 static void world_session_queue_need_full(BreakWorldSession *session,
@@ -381,7 +437,20 @@ static void world_session_apply_completion(BreakWorldSession *session,
         break_world_delta_wire_clear(&message);
         return;
     }
-    if (message.kind == BREAK_WORLD_DELTA_WIRE_FULL) {
+    if (message.version == BREAK_WORLD_DELTA_WIRE_VERSION_V2) {
+        if (!connection->identity_map) {
+            world_session_reject(session, connection, true, message.target_tick);
+            goto done;
+        }
+        rebuild_result = break_world_delta_wire_apply_identity(
+            &message, world, connection->baseline, session->schemas,
+            session->level_generation, connection->identity_map,
+            session->identity_world_key, &target);
+        if (rebuild_result != BREAK_WORLD_DELTA_WIRE_OK) {
+            world_session_reject(session, connection, true, message.target_tick);
+            goto done;
+        }
+    } else if (message.kind == BREAK_WORLD_DELTA_WIRE_FULL) {
         rebuild_result = break_world_delta_wire_apply_full(
             &message, session->schemas, session->level_generation, world, &target);
         if (rebuild_result != BREAK_WORLD_DELTA_WIRE_OK) {
