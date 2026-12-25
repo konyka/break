@@ -83,7 +83,7 @@ static void print_help(void) {
          "  --net-poll-ms 0..100\n"
          "  --voice-relay\n"
          "  --aspect-replication\n"
-         "  --aspect-identity (requires --aspect-replication)\n"
+         "  --aspect-identity (server: requires --aspect-replication; --connect: independent)\n"
          "  --combat (requires --network --aspect-replication)\n"
          "  --world-replication\n"
          "  --world-identity (requires --world-replication)\n"

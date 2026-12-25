@@ -136,48 +136,124 @@ endif()
 
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
 execute_process(
-    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/identity-disabled.port"
-            "${TLS_CERT}" "${TLS_KEY}" combat_aspect_identity_before_snapshot
+    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/identity-ready-enabled.port"
+            "${TLS_CERT}" "${TLS_KEY}" combat_aspect_identity_ready
     COMMAND "${CMAKE_COMMAND}" -DCORE_APP=${CORE_APP}
-            -DPORT_FILE=${WORK_DIR}/identity-disabled.port -DCA_FILE=${TLS_CERT}
-            -DTRACE_FILE=${WORK_DIR}/identity-disabled.trace -DEXPECTED_RC=2
+            -DPORT_FILE=${WORK_DIR}/identity-ready-enabled.port -DCA_FILE=${TLS_CERT}
+            -DTRACE_FILE=${WORK_DIR}/identity-ready-enabled.trace -DCLIENT_ASPECT_IDENTITY=ON
             -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
-    RESULTS_VARIABLE disabled_results OUTPUT_VARIABLE disabled_out
-    ERROR_VARIABLE disabled_err TIMEOUT 120)
+    RESULTS_VARIABLE ready_enabled_results OUTPUT_VARIABLE ready_enabled_out
+    ERROR_VARIABLE ready_enabled_err TIMEOUT 120)
 unset(ENV{CORE_APP_TEST_PSK})
-list(LENGTH disabled_results disabled_result_count)
-if(NOT disabled_result_count EQUAL 2)
-    message(FATAL_ERROR "identity disabled: missing production CLI results: ${disabled_results}")
+list(LENGTH ready_enabled_results ready_enabled_result_count)
+if(NOT ready_enabled_result_count EQUAL 2)
+    message(FATAL_ERROR "identity ready enabled: missing production CLI results: ${ready_enabled_results}")
 endif()
-list(GET disabled_results 0 disabled_peer_rc)
-list(GET disabled_results 1 disabled_client_rc)
-set(disabled_trace "")
-if(EXISTS "${WORK_DIR}/identity-disabled.trace")
-    file(READ "${WORK_DIR}/identity-disabled.trace" disabled_trace)
+list(GET ready_enabled_results 0 ready_enabled_peer_rc)
+list(GET ready_enabled_results 1 ready_enabled_client_rc)
+set(ready_enabled_trace "")
+if(EXISTS "${WORK_DIR}/identity-ready-enabled.trace")
+    file(READ "${WORK_DIR}/identity-ready-enabled.trace" ready_enabled_trace)
 endif()
-if(NOT disabled_peer_rc EQUAL 0 OR NOT disabled_client_rc EQUAL 0)
+if(NOT ready_enabled_peer_rc EQUAL 0 OR NOT ready_enabled_client_rc EQUAL 0)
     message(FATAL_ERROR
-        "identity disabled: peer=${disabled_peer_rc} launcher=${disabled_client_rc}\n"
-        "${disabled_out}\n${disabled_err}\n${disabled_trace}")
+        "identity ready enabled: peer=${ready_enabled_peer_rc} launcher=${ready_enabled_client_rc}\n"
+        "${ready_enabled_out}\n${ready_enabled_err}\n${ready_enabled_trace}")
 endif()
-if(EXISTS "${WORK_DIR}/identity-disabled.port")
-    message(FATAL_ERROR "identity disabled: peer left its port file")
+if(EXISTS "${WORK_DIR}/identity-ready-enabled.port")
+    message(FATAL_ERROR "identity ready enabled: peer left its port file")
+endif()
+set(expected_ready_combat_events
+    "event=network_client_combat kind=shot event_id=1 level=1 transaction=1 source=4294967297 target=0 weapon=1 health=0 dead=0 valid=0"
+    "event=network_client_combat kind=damage event_id=2 level=1 transaction=1 source=4294967297 target=4294967298 weapon=1 health=93 dead=0 valid=1")
+string(REGEX MATCHALL "event=network_client_combat kind=[^\n]*"
+    ready_enabled_combat_events "${ready_enabled_trace}")
+if(NOT "${ready_enabled_combat_events}" STREQUAL "${expected_ready_combat_events}")
+    message(FATAL_ERROR
+        "identity ready enabled: incorrect BRCE prelude\n${ready_enabled_trace}")
+endif()
+string(REGEX MATCHALL
+    "event=network_client_aspect target=4294967298 epoch=1 sequence=[1-9][0-9]* health=93 flags=0 valid=1 converged=1\n"
+    ready_enabled_aspects "${ready_enabled_trace}")
+list(LENGTH ready_enabled_aspects ready_enabled_aspect_count)
+if(NOT ready_enabled_aspect_count EQUAL 1)
+    message(FATAL_ERROR
+        "identity ready enabled: expected one learned projection\n${ready_enabled_trace}")
+endif()
+string(REGEX MATCHALL
+    "event=network_client_combat_convergence level=1 combat_health=93 combat_sequence=[1-9][0-9]* aspect_health=93 aspect_sequence=[1-9][0-9]* converged=1\n"
+    ready_enabled_convergences "${ready_enabled_trace}")
+list(LENGTH ready_enabled_convergences ready_enabled_convergence_count)
+if(NOT ready_enabled_convergence_count EQUAL 1)
+    message(FATAL_ERROR
+        "identity ready enabled: expected one convergence edge\n${ready_enabled_trace}")
+endif()
+set(ready_enabled_stats_pattern
+    "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=1 applied=1 rebased=0 acks=1 need_full=0 errors=0 entities=1 projectile_spawned=0 projectile_retired=0 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=0 projectile_initializations=0 projectile_rebaselines=0 combat_shots=1 combat_damage_events=1 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=2 combat_target=4294967298 combat_health_level=1 combat_health=93 combat_dead=0 combat_health_valid=1 aspect_initializations=1 aspect_applied_packets=1 aspect_rejected_packets=0 aspect_drained_packets=1 aspect_duplicate_fragments=1 aspect_pending_bytes=0 aspect_pending_completions=0 aspect_target=4294967298 aspect_record_epoch=1 aspect_observed_sequence=[1-9][0-9]* aspect_health=93 aspect_flags=0 aspect_health_valid=1 combat_health_sequence=[1-9][0-9]* combat_aspect_converged=1 combat_aspect_convergences=1")
+string(REGEX MATCH "${ready_enabled_stats_pattern}" ready_enabled_stats "${ready_enabled_trace}")
+if("${ready_enabled_stats}" STREQUAL "")
+    message(FATAL_ERROR "identity ready enabled: incorrect final stats\n${ready_enabled_trace}")
+endif()
+string(FIND "${ready_enabled_trace}"
+    "voice_sequence_gaps=0 voice_send_failures=0 aspect_source_identity=0 aspect_target_identity=${target_identity}"
+    ready_enabled_identity_tail_at)
+if(ready_enabled_identity_tail_at LESS 0)
+    message(FATAL_ERROR "identity ready enabled: incorrect identity stats tail\n${ready_enabled_trace}")
+endif()
+
+set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
+execute_process(
+    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/identity-ready-disabled.port"
+            "${TLS_CERT}" "${TLS_KEY}" combat_aspect_identity_ready
+    COMMAND "${CMAKE_COMMAND}" -DCORE_APP=${CORE_APP}
+            -DPORT_FILE=${WORK_DIR}/identity-ready-disabled.port -DCA_FILE=${TLS_CERT}
+            -DTRACE_FILE=${WORK_DIR}/identity-ready-disabled.trace -DEXPECTED_RC=2
+            -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
+    RESULTS_VARIABLE ready_disabled_results OUTPUT_VARIABLE ready_disabled_out
+    ERROR_VARIABLE ready_disabled_err TIMEOUT 120)
+unset(ENV{CORE_APP_TEST_PSK})
+list(LENGTH ready_disabled_results ready_disabled_result_count)
+if(NOT ready_disabled_result_count EQUAL 2)
+    message(FATAL_ERROR "identity ready disabled: missing production CLI results: ${ready_disabled_results}")
+endif()
+list(GET ready_disabled_results 0 ready_disabled_peer_rc)
+list(GET ready_disabled_results 1 ready_disabled_client_rc)
+set(ready_disabled_trace "")
+if(EXISTS "${WORK_DIR}/identity-ready-disabled.trace")
+    file(READ "${WORK_DIR}/identity-ready-disabled.trace" ready_disabled_trace)
+endif()
+if(NOT ready_disabled_peer_rc EQUAL 0 OR NOT ready_disabled_client_rc EQUAL 0)
+    message(FATAL_ERROR
+        "identity ready disabled: peer=${ready_disabled_peer_rc} launcher=${ready_disabled_client_rc}\n"
+        "${ready_disabled_out}\n${ready_disabled_err}\n${ready_disabled_trace}")
+endif()
+if(EXISTS "${WORK_DIR}/identity-ready-disabled.port")
+    message(FATAL_ERROR "identity ready disabled: peer left its port file")
+endif()
+string(REGEX MATCHALL "event=network_client_combat kind=[^\n]*"
+    ready_disabled_combat_events "${ready_disabled_trace}")
+if(NOT "${ready_disabled_combat_events}" STREQUAL "${expected_ready_combat_events}" OR
+   NOT "${ready_disabled_combat_events}" STREQUAL "${ready_enabled_combat_events}")
+    message(FATAL_ERROR
+        "identity ready disabled: enabled/disabled BRCE preludes differ\n${ready_disabled_trace}")
 endif()
 set(zero_aspect_stats
     "aspect_initializations=0 aspect_applied_packets=0 aspect_rejected_packets=0 aspect_drained_packets=0 aspect_duplicate_fragments=0 aspect_pending_bytes=0 aspect_pending_completions=0 aspect_target=0 aspect_record_epoch=0 aspect_observed_sequence=0 aspect_health=0 aspect_flags=0 aspect_health_valid=0 combat_health_sequence=0 combat_aspect_converged=0 combat_aspect_convergences=0")
-string(FIND "${disabled_trace}"
-    "event=network_client_stats session=1 level=0 snapshot=0 tick=0 applied=0 rebased=0 acks=0 need_full=0 errors=1 entities=0 projectile_spawned=0 projectile_retired=0 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=0 projectile_initializations=0 projectile_rebaselines=0 combat_shots=0 combat_damage_events=0 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=0 combat_target=0 combat_health_level=0 combat_health=0 combat_dead=0 combat_health_valid=0 ${zero_aspect_stats}"
-    zero_stats_at)
-if(zero_stats_at LESS 0)
-    message(FATAL_ERROR "identity disabled: business stats were not zero\n${disabled_trace}")
+set(ready_disabled_stats_pattern
+    "event=network_client_stats session=1 level=1 snapshot=[1-9][0-9]* tick=1 applied=1 rebased=0 acks=1 need_full=0 errors=1 entities=1 projectile_spawned=0 projectile_retired=0 projectile_stale=0 projectile_rejected=0 projectile_overloaded=0 projectile_active=0 projectile_level=0 projectile_initializations=0 projectile_rebaselines=0 combat_shots=1 combat_damage_events=1 combat_death_events=0 combat_revive_events=0 combat_duplicates=0 combat_event_highwater=2 combat_target=4294967298 combat_health_level=1 combat_health=93 combat_dead=0 combat_health_valid=1 ${zero_aspect_stats}")
+string(REGEX MATCH "${ready_disabled_stats_pattern}" ready_disabled_stats "${ready_disabled_trace}")
+if("${ready_disabled_stats}" STREQUAL "")
+    message(FATAL_ERROR
+        "identity ready disabled: prelude or atomic Aspect rejection stats differ\n${ready_disabled_trace}")
 endif()
-string(FIND "${disabled_trace}"
+string(FIND "${ready_disabled_trace}"
     "voice_sequence_gaps=0 voice_send_failures=0 aspect_source_identity=0 aspect_target_identity=0"
-    zero_identity_tail_at)
-if(zero_identity_tail_at LESS 0)
-    message(FATAL_ERROR "identity disabled: identity stats were not zero\n${disabled_trace}")
+    ready_disabled_identity_tail_at)
+if(ready_disabled_identity_tail_at LESS 0)
+    message(FATAL_ERROR "identity ready disabled: identity stats were not zero\n${ready_disabled_trace}")
 endif()
-if(disabled_trace MATCHES "event=network_client_aspect |event=network_client_combat |event=network_client_combat_convergence |event=network_client_combat_aspect_rebaseline |event=network_client_world |event=network_client_rebaseline |event=network_client_projectile|event=network_client_prediction|event=network_client_fire ")
-    message(FATAL_ERROR "identity disabled: rejected input emitted a business event\n${disabled_trace}")
+if(ready_disabled_trace MATCHES "event=network_client_aspect |event=network_client_combat_convergence |event=network_client_combat_aspect_rebaseline ")
+    message(FATAL_ERROR
+        "identity ready disabled: rejected BRA2 emitted an Aspect business event\n${ready_disabled_trace}")
 endif()
-message(STATUS "core_app remote Aspect identity CLI and component checks passed")
+message(STATUS "core_app remote Aspect identity CLI/component and paired disabled checks passed")

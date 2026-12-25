@@ -389,6 +389,8 @@ stats 在 NULL receiver 分支显式把两个新字段清零，非 NULL 分支�
 remote_config.aspect_identity = net_config.aspect_identity;
 ```
 
+多分片首记录可能先创建只有 pending fragment 的 receiver。`remote_aspect_envelope` 必须在首个 completed packet 于任何成功 Aspect apply/epoch projection 前被拒绝时销毁该 receiver 并置 NULL，再写 stats；这样 disabled ready 负例的 Aspect receiver 统计、投影和身份全部归零，同时保留已提交的 World/BRCE prelude。已有 Aspect commit 的 receiver 保持原 last-good/错误路径。
+
 `test_core_app_remote_launch.cmake` 增加：
 
 ```cmake
@@ -421,7 +423,7 @@ static bool peer_send_aspect_object_record(RemoteTestPeer *peer,
 
 新增 `combat_aspect_identity` 顺序：snapshot/full/ACK → SHOT 1 → DAMAGE 2(health 93) → chaser BRA2 baseline(epoch 1，重复首片) → user BRA2 baseline(epoch 1) → DAMAGE 3(health 92) → chaser BRA2 dirty(epoch 2) → clock barrier。最终应有 3 个 applied/drained、1 个 duplicate、2 个 target projection、1 个 convergence edge，BRCE id 仍是原 handle 数值。
 
-新增 `combat_aspect_identity_before_snapshot`，在任何 CSNP/BRCE 前发送同一 BRA2，供未启用身份的正式 CLI 验证 `errors=1`、Aspect/combat/World 业务统计全零。
+新增 `combat_aspect_identity_ready`，对启用/未启用身份的正式 CLI 使用同一进程场景：snapshot/full/ACK → SHOT 1 → DAMAGE 2(health 93) → 一个完整 chaser BRA2 BASELINE(epoch 1，health 93，合法重复首片) → 直接 clean close，不发送 clock barrier。启用方要求 applied/drained=1/1、duplicates=1、source identity=0、target identity=`0x2233445566778899`、target=4294967298、epoch=1、health=93、convergences=1；未启用方要求 rc=2、errors=1，保留 World applied=1、combat shots=1、damage=1、health=93，Aspect initializations/applied/rejected/drained/projection/identities 全为 0。CSNP 前 `first_only` 首片只覆盖通用 accepted_level 顺序，不得再作为 disabled BRA2 证据。
 
 remote driver 新增 `aspect_identity` 模式，设置：
 
@@ -431,7 +433,7 @@ config.aspect_identity = true;
 
 它执行与 CLI 相同的公开 run/state/stats API，精确检查 applied=3、rejected=0、drained=3、target epoch=2、health=92、flags=0、source/target 两个自定义 id、BRCE target=4294967298、converged=1、convergences=1。默认 `driver_aspect_stats_zero` 同时检查两个新 stats 字段为 0。
 
-新建 CMake driver 运行三组真实进程。正例生产 CLI：
+新建 CMake driver 运行四组真实进程。正例生产 CLI：
 
 ```cmake
 set(ENV{CORE_APP_TEST_PSK} "${good_psk}")
@@ -459,25 +461,39 @@ execute_process(
     ERROR_VARIABLE component_err TIMEOUT 120)
 ```
 
-负例不启用客户端身份：
+ready 配对启用方：
 
 ```cmake
 execute_process(
-    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/identity-disabled.port"
-            "${TLS_CERT}" "${TLS_KEY}" combat_aspect_identity_before_snapshot
+    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/identity-ready-enabled.port"
+            "${TLS_CERT}" "${TLS_KEY}" combat_aspect_identity_ready
     COMMAND "${CMAKE_COMMAND}" -DCORE_APP=${CORE_APP}
-            -DPORT_FILE=${WORK_DIR}/identity-disabled.port -DCA_FILE=${TLS_CERT}
-            -DTRACE_FILE=${WORK_DIR}/identity-disabled.trace -DEXPECTED_RC=2
+            -DPORT_FILE=${WORK_DIR}/identity-ready-enabled.port -DCA_FILE=${TLS_CERT}
+            -DTRACE_FILE=${WORK_DIR}/identity-ready-enabled.trace -DCLIENT_ASPECT_IDENTITY=ON
+            -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
+    RESULTS_VARIABLE ready_enabled_results OUTPUT_VARIABLE ready_enabled_out
+    ERROR_VARIABLE ready_enabled_err TIMEOUT 120)
+```
+
+ready 配对未启用方：
+
+```cmake
+execute_process(
+    COMMAND "${REMOTE_PEER}" "${WORK_DIR}/identity-ready-disabled.port"
+            "${TLS_CERT}" "${TLS_KEY}" combat_aspect_identity_ready
+    COMMAND "${CMAKE_COMMAND}" -DCORE_APP=${CORE_APP}
+            -DPORT_FILE=${WORK_DIR}/identity-ready-disabled.port -DCA_FILE=${TLS_CERT}
+            -DTRACE_FILE=${WORK_DIR}/identity-ready-disabled.trace -DEXPECTED_RC=2
             -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
     RESULTS_VARIABLE disabled_results OUTPUT_VARIABLE disabled_out
     ERROR_VARIABLE disabled_err TIMEOUT 120)
 ```
 
-三组都在各自 `execute_process` 前设置并在之后清除同一个测试 PSK 环境变量。所有组都检查 peer/client 返回码、port file 清理、精确 stats/trace 和负例无业务事件。注册 `test_core_app_network_remote_combat_aspect_identity`，labels 与旧 remote aspect 相同，TIMEOUT 180。
+四组都在各自 `execute_process` 前设置并在之后清除同一个测试 PSK 环境变量。所有组都检查 peer/client 返回码、port file 清理和精确 stats/trace；disabled ready 必须保留相同 World/BRCE prelude，同时无 Aspect/convergence 事件且全部 Aspect receiver 统计和身份为 0。注册 `test_core_app_network_remote_combat_aspect_identity`，labels 与旧 remote aspect 相同，TIMEOUT 180。
 
 - [ ] **Step 5: 运行真实正/负回路与完整 focused**
 
-先临时让正式 remote 忽略 `config.aspect_identity`，正例必须因 BRA2 拒绝 RED；恢复后：
+先临时让正式 remote 忽略 `config.aspect_identity`，正例必须因 BRA2 拒绝 RED；恢复后运行原门禁。最终修正还必须临时把两个 open 调用的配置参数都改为 `true`，使 disabled ready 配对方实际接受 BRA2 并 RED；精确恢复生产 bytes、核对 hash/cmp 后再运行下列 GREEN：
 
 ```bash
 TMPDIR=/dev/shm cmake -S engine -B build-core-app-aspect-identity \

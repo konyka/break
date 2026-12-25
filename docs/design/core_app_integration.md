@@ -3622,14 +3622,14 @@ TDD 先得到配置/测试视图及四个 CLI 场景的 RED，再取得 transpor
 
 ## 补充（2026-12-26）：`--aspect-identity` 的服务端绑定与生产 remote 学习
 
-`962d3576` 增加独立、默认关闭的 `--aspect-identity`。服务端要求同时开启 `--aspect-replication`，否则在启动前报告 `--aspect-identity requires --aspect-replication`；开启后 authoritative/inbound Store 都为固定 `{1,1}`、`{2,1}` 绑定持久 id **1/2**，失败沿用 transport 启动回收。它与 `--world-identity` 无关。零初始化、未指定开关和默认 `aspect` 场景继续保持 **BRA1** 及零身份统计。
+`962d3576` 增加独立、默认关闭的 `--aspect-identity`。服务端要求同时开启 `--aspect-replication`，否则在启动前报告 `--aspect-identity requires --aspect-replication`；开启后 authoritative/inbound Store 都为固定 `{1,1}`、`{2,1}` 绑定持久 id **1/2**，失败沿用 transport 启动回收。它与 `--world-identity` 无关。CLI help 明确标为 `server: requires --aspect-replication; --connect: independent`，目标合同精确检查该限定。零初始化、未指定开关和默认 `aspect` 场景继续保持 **BRA1** 及零身份统计。
 
 `39dfa21a` 将同一开关转发到生产 `core_app --connect`。remote 只 pre-adopt 两个固定 handle，不预绑期望身份；首个及后续合法 BRA2 经既有 BRFG/Session/owner-drain 路径应用后，才从 Store 读到实际身份。canonical peer 正例的自定义 source id 是 `0x1122334455667788` = **1234605616436508552**，target id 是 `0x2233445566778899` = **2464388554683811993**。state/stats 均从 Store 查询，health 失效保留身份，NULL receiver 的两个 stats 字段为 0。
 
 必须区分两组端到端证据：
 
 - `test_core_app_network_aspect_identity`：真实生产服务端 + 独立 `test_core_app_net_client`，学习 id 1/2，并保留反序片、重复片、schema mismatch、上传和服务端 drain 统计。默认旧回路与新回路 **2/2 PASS（48.47 秒）**。
-- `test_core_app_network_remote_combat_aspect_identity`：canonical 测试 peer + 生产 remote CLI 正例、公共组件 driver 正例和未启用生产 CLI 的提前 BRA2 负例。正例 applied/drained=3/3、rejected=0、duplicates=1、epoch=2、health=92、flags=0、convergences=1；负例 `errors=1`，World/combat/Aspect 业务计数和身份均为 0。direct **10/10**，最终 focused **10/10 PASS（32.08 秒）**。Task 1 transport 另为 **190/190**，focused **2/2 PASS（10.84 秒）**。
+- `test_core_app_network_remote_combat_aspect_identity`：保留 canonical 测试 peer + 生产 remote CLI 丰富正例和公共组件 driver 正例，并增加 `combat_aspect_identity_ready` 的启用/未启用生产 CLI 配对。丰富正例 applied/drained=3/3、rejected=0、duplicates=1、epoch=2、health=92、flags=0、convergences=1。ready 配对先建立相同 level/combat source/target，再发同一完整 BRA2 baseline 和合法重复首片；启用方 applied/drained=1/1、duplicates=1、source identity=0、target identity=2464388554683811993、epoch=1、health=93、convergences=1，未启用方 rc=2、`errors=1`，保留 World applied=1、combat shots=1、damage=1、health=93，而 Aspect initializations/applied/rejected/drained/projection/identities 全为 0。首个 completed packet 在任何 Aspect commit 前被拒绝会回收半初始化 receiver。direct **10/10**，Task 3 当时 focused **10/10 PASS（32.08 秒）**；最终修正门禁见状态记录。Task 1 transport 另为 **190/190**，focused **2/2 PASS（10.84 秒）**。
 
 Aspect persistent id 不改变 BRCE：正例 combat/Aspect target 仍为 **4294967298**，用 persistent target id 查询两种状态均失败。disabled direct open 返回 INVALID 且 receiver=NULL。CI 精确正则本地注册 **79**，新增两项注册为 **2**，语义 **1/1 PASS**，不表示远端执行。Tasks 1–3 的完整仓库门禁留到 Task 4，实际结果见 `docs/Implementation_Status.md`；本切片远端 CI/Windows/Proton/QUIC/Snowflake 与全进程 core_app TSan **NOT RUN**。
 

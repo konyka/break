@@ -2141,6 +2141,7 @@ static BreakRuntimeError remote_aspect_envelope(CoreAppRemoteClient *client,
     CoreAppRemoteAspectState after;
     BreakRuntimeError result;
     u64 previous;
+    bool initializing;
     memset(&before, 0, sizeof(before));
     memset(&after, 0, sizeof(after));
     if (client->accepted_level == 0u) {
@@ -2150,6 +2151,8 @@ static BreakRuntimeError remote_aspect_envelope(CoreAppRemoteClient *client,
     if (client->aspect) {
         (void)core_app_remote_aspect_receiver_state(client->aspect, &before);
     }
+    initializing = client->aspect && client->stats.aspect_applied_packets == 0u &&
+                   client->stats.aspect_record_epoch == 0u;
     if (!client->aspect) {
 #ifdef CORE_APP_REMOTE_TESTING
         if (remote_aspect_open_local_result != BREAK_RUNTIME_OK) {
@@ -2169,6 +2172,10 @@ static BreakRuntimeError remote_aspect_envelope(CoreAppRemoteClient *client,
 #endif
     } else {
         result = core_app_remote_aspect_accept(client->aspect, envelope);
+    }
+    if (result != BREAK_RUNTIME_OK && initializing) {
+        core_app_remote_aspect_destroy(client->aspect);
+        client->aspect = NULL;
     }
     core_app_remote_aspect_write_stats(client->aspect, &client->stats);
     if (result != BREAK_RUNTIME_OK) {

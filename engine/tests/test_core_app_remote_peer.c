@@ -819,9 +819,8 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool combat_aspect_schema_mismatch = strcmp(mode, "combat_aspect_schema_mismatch") == 0;
     bool combat_aspect_trace_failure = strcmp(mode, "combat_aspect_trace_failure") == 0;
     bool combat_aspect_identity = strcmp(mode, "combat_aspect_identity") == 0;
-    bool combat_aspect_identity_before_snapshot =
-        strcmp(mode, "combat_aspect_identity_before_snapshot") == 0;
-    bool aspect_identity_mode = combat_aspect_identity || combat_aspect_identity_before_snapshot;
+    bool combat_aspect_identity_ready = strcmp(mode, "combat_aspect_identity_ready") == 0;
+    bool aspect_identity_mode = combat_aspect_identity || combat_aspect_identity_ready;
     bool aspect_mode = combat_aspect || combat_aspect_before_snapshot ||
                        combat_aspect_schema_mismatch || combat_aspect_trace_failure ||
                        aspect_identity_mode;
@@ -898,9 +897,17 @@ static int peer_run(const char *port_path, const char *cert_file,
                                         2u, 2u, 2u, 0);
             ok = ok && peer_send_snapshot(&peer, 2u, 4u);
         }
-    } else if (combat_aspect_identity_before_snapshot) {
+    } else if (combat_aspect_identity_ready) {
+        ok = ok && peer_send_snapshot(&peer, 1u, 1u) && peer_send_full(&peer, 1u, 1u);
+        BreakNetEnvelope ack;
+        if (ok) {
+            ok = peer_next(&peer, &ack) &&
+                 ack.message_id == BREAK_NET_MESSAGE_ID_WORLD_CONTROL;
+        }
+        ok = ok && peer_send_combat(&peer, BREAK_COMBAT_EVENT_SHOT, 1u, 1u, 1u, 0);
+        ok = ok && peer_send_combat(&peer, BREAK_COMBAT_EVENT_DAMAGE, 2u, 1u, 1u, 93);
         ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_BASELINE,
-                                           1u, 1u, 92, 0u, false, false, true);
+                                           1u, 1u, 93, 0u, true, false, false);
     } else if (combat_aspect_before_snapshot) {
         ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_BASELINE,
                                            1u, 1u, 93, 0u, false, false, true);
@@ -1128,8 +1135,8 @@ int main(int argc, char **argv) {
                 "fire_zero_frame|projectile|projectile_before_snapshot|"
                 "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure|"
                 "combat_aspect|combat_aspect_before_snapshot|combat_aspect_schema_mismatch|"
-                "combat_aspect_trace_failure|combat_aspect_identity|"
-                "combat_aspect_identity_before_snapshot|combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
+                "combat_aspect_trace_failure|combat_aspect_identity|combat_aspect_identity_ready|"
+                "combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
                 "combat_illegal_field|voice_mix|voice_server_mix|voice_upload|voice_drain\n");
         return 2;
     }

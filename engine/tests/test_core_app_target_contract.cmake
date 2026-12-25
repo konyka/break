@@ -777,6 +777,12 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
     if(NOT help_out MATCHES "--aspect-identity")
         record_error("help does not list --aspect-identity: ${help_out}")
     endif()
+    string(FIND "${help_out}"
+        "--aspect-identity (server: requires --aspect-replication; --connect: independent)"
+        aspect_identity_help_at)
+    if(aspect_identity_help_at LESS 0)
+        record_error("help does not qualify the server-only Aspect replication prerequisite: ${help_out}")
+    endif()
     expect_exit(world_identity_without_world 2 ${interest_network} --world-identity)
     expect_last_error(world_identity_without_world "--world-identity requires --world-replication")
     expect_runtime_failed(world_identity_reaches_runtime

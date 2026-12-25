@@ -61,6 +61,7 @@ CLI 规则：
 - `--aspect-identity` 是网络选项；没有 `--network` 时仍由现有网络选项规则拒绝。
 - 服务端模式要求 `--aspect-replication`，否则返回 CLI 错误；`CoreAppNetTransportConfig` 的直接创建也以 NULL 拒绝 `aspect_identity && !aspect_replication`。
 - `--connect` 模式把该选项复制到 `CoreAppRemoteConfig.aspect_identity`，不要求服务端的 `--aspect-replication`，且不把它列入 server-only 冲突。
+- CLI help 必须完整写为 `--aspect-identity (server: requires --aspect-replication; --connect: independent)`，避免向 remote 客户端暗示必须提供服务端专用选项。
 - `--world-identity` 不隐含 `--aspect-identity`，反之亦然。
 - 缺省配置、现有调用方和现有命令行继续 BRA1。
 
@@ -97,7 +98,7 @@ remote 接收仍按现有顺序执行：
 4. target 的 health/flags 投影沿用现有 `target_handle`；
 5. BRCE target、Aspect `state.target` 和 `aspect_target` 继续使用 `break_aspect_aoi_id({2,1}) == 4294967298`，不得替换为 persistent id `2`。
 
-启用身份的 Store 仍按库合同接受合法 BRA1；它表示允许并学习 BRA2，不冒充对端一定启用身份。专项验收必须断言非零身份和精确预期值。未启用身份的正式客户端收到 BRA2 时沿用现有 rejected/protocol-error 路径，不提交业务投影。
+启用身份的 Store 仍按库合同接受合法 BRA1；它表示允许并学习 BRA2，不冒充对端一定启用身份。专项验收必须断言非零身份和精确预期值。未启用身份的正式客户端收到 BRA2 时沿用现有 rejected/protocol-error 路径，不提交业务投影。多分片首记录可能先建立只有 pending fragment 的 receiver；若首个 completed packet 在任何成功 Aspect apply/epoch projection 前被拒绝，remote 必须销毁该半初始化 receiver，使最终 initializations/applied/rejected/drained/projection/identities 与原子 open 失败一样全部为 0。已提交过 Aspect 数据的 receiver 不使用这条初始失败清理规则。
 
 ## 数据流
 
@@ -143,7 +144,7 @@ sequenceDiagram
 | `--connect --aspect-identity` | 允许并创建可学习 BRA2 的 Store | 不要求 `--world-identity` |
 | 启用身份的服务端 | handle 1/2 输出 id 1/2 的 BRA2 | schema hash、AOI、epoch 不变 |
 | 对端 BRA2 回传到服务端 inbound | 匹配预绑定 id 后原子应用 | drain 前无业务提交 |
-| 正式 remote 未启用身份却收到 BRA2 | 现有拒绝/协议错误 | 身份、health、epoch 和 convergence 不提交 |
+| 正式 remote 未启用身份却在 level/combat ready 后收到完整 BRA2 | 现有拒绝/协议错误，清理未提交的首个 receiver | 保留合法 World/BRCE prelude；Aspect 身份、health、epoch、receiver stats 和 convergence 不提交 |
 | BRA2 身份冲突、stale、malformed | 既有库错误与 stats | last-good 和原子性不变 |
 | 换代使 health 无效 | 原 rebaseline/invalidate 行为 | 已学习身份保留，BRCE id 不变 |
 | 空 getter/stats 输出 | 原 false/清零规则 | 不读取不完整 receiver |
@@ -188,11 +189,14 @@ sequenceDiagram
 
 新增 `test_core_app_network_remote_combat_aspect_identity`，分别验收：
 
-1. canonical peer → 正式 CLI `--connect --aspect-identity`；
-2. canonical peer → 显式 `CoreAppRemoteConfig.aspect_identity=true` 的组件 driver；
-3. 同一 BRA2 peer → 未启用身份的正式 CLI 负对照，零业务提交。
+1. 丰富 canonical peer 场景 → 正式 CLI `--connect --aspect-identity`，保持 applied/drained=3/3、duplicates=1、两个 target projection 和一个 convergence edge；
+2. 同一丰富场景 → 显式 `CoreAppRemoteConfig.aspect_identity=true` 的组件 driver；
+3. 新增 `combat_aspect_identity_ready`，先发送相同 snapshot/full/ACK、SHOT 1、DAMAGE 2 health=93，再发送一个完整 chaser BRA2 BASELINE epoch=1 health=93 和合法重复首片，随后直接 clean close；
+4. 同一 ready mode 分别运行启用与未启用身份的正式 CLI。启用方必须 applied/drained=1/1、duplicates=1、source identity=0、target identity=`0x2233445566778899`、target=4294967298、epoch=1、health=93、convergences=1；未启用方必须 rc=2、errors=1，保留 World applied=1、combat shots=1、damage=1、health=93，且 Aspect initializations/applied/rejected/drained/projection/identities 全为 0，无 Aspect/convergence 事件。
 
-这三项只证明正式生产客户端与可控 canonical 对端，不称为生产服务端/生产客户端双端验收。
+ready 配对必须复用同一 peer mode，不能退回 CSNP 前 `first_only` 首片；后者只命中通用 `accepted_level` 顺序门，不能证明 disabled Store 的 BRA2 拒绝。临时把两个 remote open 调用强制为 `true` 时，未启用配对方必须因实际接受 BRA2 而 RED；恢复精确生产字节后再跑 GREEN。
+
+这些验收只证明正式生产客户端与可控 canonical 对端，不称为生产服务端/生产客户端双端验收。
 
 ### Task 4：文档、独立审查与最终门禁
 
