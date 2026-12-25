@@ -12,6 +12,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <winsock2.h>
+#else
+#include <sys/socket.h>
+#endif
+
 #if defined(PLATFORM_THREAD_POSIX)
 #include <errno.h>
 #include <time.h>
@@ -25,6 +31,7 @@ extern int nanosleep(const struct timespec *, struct timespec *);
 #include <snow/recv_context.h>
 #include <snow/send_context.h>
 #include <snow/socket.h>
+#include <snow/transceiver.h>
 #include <snow/ratelimiter.h>
 #include <snow/freqlimiter.h>
 #include <snow/common.h>
@@ -174,6 +181,9 @@ struct BreakNetReactor {
     PlatformThread host_thread;
     bool host_thread_valid;
     bool stop_cleanup_in_progress;
+#ifdef BREAK_NET_TESTING
+    bool stop_shutdown_after_driver_exit;
+#endif
     bool start_in_progress;
     atomic_bool host_ready;
     atomic_bool host_active;
@@ -1172,10 +1182,62 @@ static void break_net_process_server_closes(BreakNetReactor *reactor,
         if (connection == NULL || SnowConnectionTransceiver(connection) == NULL) {
             continue;
         }
+        /* Flush accepted output before shutting down writes, so peers see the
+         * data followed by EOF even if backend handle teardown is deferred. */
+        (void)SnowConnectionHandleOutput(connection);
+        SnowNetworkBuffer *pending = SnowTransceiverSendBuffer(
+            SnowConnectionTransceiver(connection));
+        if (pending == NULL || SnowNetworkBufferEmpty(pending)) {
+            int fd = SnowConnectionFd(connection);
+            if (fd >= 0) {
+#ifdef _WIN32
+                (void)shutdown(fd, SD_SEND);
+#else
+                (void)shutdown(fd, SHUT_WR);
+#endif
+            }
+        }
         SnowConnectionSetClose(connection);
         (void)SnowConnectionHandleOutput(connection);
     }
 }
+
+static void break_net_shutdown_connections(BreakNetReactor *reactor)
+{
+#ifdef BREAK_NET_TESTING
+    reactor->stop_shutdown_after_driver_exit =
+        !reactor->step_active &&
+        (!reactor->host_thread_valid ||
+         atomic_load_explicit(&reactor->host_exited, memory_order_acquire));
+#endif
+    SnowConnectionList *list = reactor->SnowThread
+                                   ? SnowNetThreadConnectionList(reactor->SnowThread)
+                                   : NULL;
+    if (list == NULL) return;
+    platform_mutex_lock(&reactor->queue_mutex);
+    for (size_t i = 0u; i < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++i) {
+        const BreakNetConnectionIdentity *identity = &reactor->identities[i];
+        if (!identity->valid || identity->uid == 0u) continue;
+        SnowConnection *connection = SnowConnectionListGet(list, identity->uid);
+        if (connection == NULL) continue;
+        int fd = SnowConnectionFd(connection);
+        if (fd < 0) continue;
+#ifdef _WIN32
+        (void)shutdown(fd, SD_SEND);
+#else
+        (void)shutdown(fd, SHUT_WR);
+#endif
+    }
+    platform_mutex_unlock(&reactor->queue_mutex);
+}
+
+#ifdef BREAK_NET_TESTING
+bool break_net_reactor_stop_shutdown_after_driver_exit_for_test(
+    const BreakNetReactor *reactor)
+{
+    return reactor != NULL && reactor->stop_shutdown_after_driver_exit;
+}
+#endif
 
 static PLATFORM_THREAD_RET break_net_reactor_thread_main(PLATFORM_THREAD_ARG arg)
 {
@@ -1811,6 +1873,9 @@ bool break_net_reactor_stop(BreakNetReactor *reactor, uint32_t timeout_ms)
         platform_thread_join(reactor->host_thread);
     }
     if (reactor->SnowThread != NULL) {
+        /* The driver no longer owns connection fds, so shutdown cannot race a
+         * close callback or touch a descriptor reused by a later reap. */
+        break_net_shutdown_connections(reactor);
         SnowNetThreadDestroy(reactor->SnowThread);
         reactor->SnowThread = NULL;
     }

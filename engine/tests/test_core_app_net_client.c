@@ -2531,6 +2531,35 @@ static bool combat_fire_only_frame_ready(u64 first_frame, u64 frame_id) {
     return frame_id >= first_frame && frame_id - first_frame >= 25u;
 }
 
+static bool combat_fire_only_shot_geometry(const CombatClient *client, u64 level) {
+    if (!client->has_snapshot || client->snapshot.level_generation != level) return false;
+    return fabsf(client->snapshot.entities[0].y) <= 0.001f &&
+           client->snapshot.entities[0].z >= 2.4f && client->snapshot.entities[0].z <= 2.6f &&
+           client->snapshot.entities[1].z > 2.0f;
+}
+
+static bool combat_fire_only_wait_shot_geometry(CombatClient *client, u64 level,
+                                                 bool *closed) {
+    u64 deadline = now_ms() + 30000u;
+    while (client->protocol_errors == 0u && now_ms() < deadline) {
+        if (combat_fire_only_shot_geometry(client, level)) return true;
+        if (client->has_snapshot && client->snapshot.level_generation != level) {
+            client->protocol_errors++;
+            return false;
+        }
+        BreakNetEnvelope env;
+        int got = client_recv(&client->connection, &env, 50u);
+        if (got < 0) {
+            if (client->connection.receive_failed) client->protocol_errors++;
+            else *closed = true;
+            return false;
+        }
+        if (got == 1) combat_fire_only_process(client, &env);
+    }
+    if (client->protocol_errors == 0u) client->protocol_errors++;
+    return false;
+}
+
 static bool combat_fire_only_ready(CombatClient *client, bool *closed) {
     u64 deadline = now_ms() + 30000u;
     u64 first_frame = 0u;
@@ -2697,6 +2726,11 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
                                                            : "fire_only_reload_initial_level");
             if (!ready) goto report;
         }
+        if (mode == COMBAT_FIRE_ONLY_RELOAD) {
+            ready = combat_fire_only_wait_shot_geometry(&client, 1u, &closed);
+            check(ready, "fire_only_first_shot_geometry");
+            if (!ready) goto report;
+        }
         if (mode == COMBAT_FIRE_ONLY_INFLIGHT) {
             ready = combat_fire_only_wait_frame(&client, 1u, 450u, &closed);
             check(ready, "fire_only_inflight_frame_450");
@@ -2753,6 +2787,9 @@ static void scenario_combat_projectile_fire_only_mode(const char *server_trace,
             if (!ready) goto report;
             ready = combat_fire_only_ready(&client, &closed);
             check(ready, "fire_only_second_snapshot_and_fixture_frames");
+            if (!ready) goto report;
+            ready = combat_fire_only_wait_shot_geometry(&client, 2u, &closed);
+            check(ready, "fire_only_second_shot_geometry");
             if (!ready) goto report;
             if (combat_send(&client, 2u, false)) fire_sent = 2u;
             check(fire_sent == 2u, "fire_only_two_requests");

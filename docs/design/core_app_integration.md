@@ -3595,3 +3595,8 @@ TDD 的 transport RED 先因配置成员不存在而编译失败，CLI RED 为�
 
 - **大法线**：`core_app_mesh_transform_normal` 在有限输入变换后的单精度长度平方溢出时，以 double 重算逆缩放、旋转和归一化，避免返回零法线。普通路径及零缩放/低长度回退不变；`test_core_app_mesh` **6/6**，关联 runtime 回归通过。
 - **震屏合同**：七组 CLI 运行分别提取视图轨迹后，每组都必须恰有 **11 条 `event=view`**，然后才比较参数顺序、独立覆盖、显式零值及默认轨迹。这样缺视图输出不会被空列表比较误判为通过；CLI 配置行为没有变化。
+
+## 补充（2026-12-25）：RELOAD 夹具与生产接收端退出
+
+- **夹具几何**：RELOAD 不再直接复用持续前进的 lifecycle scenario，而是在已有近距 `core_app_remote_fire_view_server.scenario` 上插入 tick-500 换级，并在换级后前 30 tick 重复首代的连续前进。两发前另等待 User 位于 `z=2.4..2.6`、目标位于 `z>2`，防止地形与 `DynamicWall` 遮挡。原 lifecycle、INFLIGHT、LETHAL 场景不变；命中、退休、伤害、换代和关闭断言不放宽。
+- **停止路径**：reactor close 先完成当前输出，在写缓冲为空时关闭写方向，再执行 close；stop 在 driver 退出后、后端连接句柄销毁前对有效连接兜底关闭写方向，让生产接收端获得确定的 TCP EOF，同时避免与关闭回调或 fd 复用并发。Snowflake 源码和 pin 未改。临时诊断和依赖侧试验均已清理，主仓库实现的 RELOAD 连续 **100/100 PASS**，不把结果外推为所有环境下的永久稳定性。

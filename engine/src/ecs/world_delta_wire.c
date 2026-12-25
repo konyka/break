@@ -17,6 +17,22 @@ static bool wire_test_mutation_fault(void) {
     --wire_test_fail_after_mutation;
     return wire_test_fail_after_mutation == 0u;
 }
+
+static u64 wire_test_identity_comparisons;
+
+void break_world_delta_wire_test_reset_identity_comparisons(void) {
+    wire_test_identity_comparisons = 0u;
+}
+
+u64 break_world_delta_wire_test_identity_comparisons(void) {
+    return wire_test_identity_comparisons;
+}
+
+static bool wire_test_fail_identity_aux_allocation;
+
+void break_world_delta_wire_test_fail_identity_aux_allocation(bool enable) {
+    wire_test_fail_identity_aux_allocation = enable;
+}
 #endif
 
 static void put16(u8 *p, u16 value) {
@@ -88,16 +104,84 @@ static BreakWorldDeltaWireResult validate_identity_record(
         current->kind != BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND) {
         return BREAK_WORLD_DELTA_WIRE_INVALID;
     }
-    for (u32 earlier = 0u; earlier < index; ++earlier) {
-        const BreakWorldDeltaWireIdentityRecord *other = &message->identity_records[earlier];
-        if (other->identity == current->identity ||
-            (current->kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
-             other->kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
-             other->entity.index == current->entity.index &&
-             other->entity.generation == current->entity.generation)) {
+    return BREAK_WORLD_DELTA_WIRE_OK;
+}
+
+typedef struct {
+    u64 key;
+    u32 index;
+} WireIdentityKey;
+
+static int compare_identity_keys(const void *left, const void *right) {
+    const WireIdentityKey *a = (const WireIdentityKey *)left;
+    const WireIdentityKey *b = (const WireIdentityKey *)right;
+#ifdef BREAK_WORLD_DELTA_TESTING
+    ++wire_test_identity_comparisons;
+#endif
+    if (a->key < b->key) return -1;
+    if (a->key > b->key) return 1;
+    if (a->index < b->index) return -1;
+    if (a->index > b->index) return 1;
+    return 0;
+}
+
+static bool duplicate_identity_records(const BreakWorldDeltaWireIdentityRecord *current,
+                                       const BreakWorldDeltaWireIdentityRecord *other) {
+    return other->identity == current->identity ||
+           (current->kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
+            other->kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND &&
+            other->entity.index == current->entity.index &&
+            other->entity.generation == current->entity.generation);
+}
+
+static BreakWorldDeltaWireResult validate_identity_uniqueness(
+    const BreakWorldDeltaWire *message) {
+    const u32 count = message->identity_record_count;
+    if (count <= 32u) {
+        for (u32 i = 0u; i < count; ++i) {
+            for (u32 earlier = 0u; earlier < i; ++earlier) {
+#ifdef BREAK_WORLD_DELTA_TESTING
+                ++wire_test_identity_comparisons;
+#endif
+                if (duplicate_identity_records(&message->identity_records[i],
+                                               &message->identity_records[earlier])) {
+                    return BREAK_WORLD_DELTA_WIRE_INVALID;
+                }
+            }
+        }
+        return BREAK_WORLD_DELTA_WIRE_OK;
+    }
+#ifdef BREAK_WORLD_DELTA_TESTING
+    if (wire_test_fail_identity_aux_allocation) return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+#endif
+    WireIdentityKey *keys = (WireIdentityKey *)malloc((usize)count * sizeof(*keys));
+    if (!keys) return BREAK_WORLD_DELTA_WIRE_OVER_LIMIT;
+    for (u32 i = 0u; i < count; ++i) {
+        keys[i].key = message->identity_records[i].identity;
+        keys[i].index = i;
+    }
+    qsort(keys, count, sizeof(*keys), compare_identity_keys);
+    for (u32 i = 1u; i < count; ++i) {
+        if (keys[i - 1u].key == keys[i].key) {
+            free(keys);
             return BREAK_WORLD_DELTA_WIRE_INVALID;
         }
     }
+    u32 bind_count = 0u;
+    for (u32 i = 0u; i < count; ++i) {
+        if (message->identity_records[i].kind != BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND) continue;
+        keys[bind_count].key = entity_handle(message->identity_records[i].entity);
+        keys[bind_count].index = i;
+        ++bind_count;
+    }
+    qsort(keys, bind_count, sizeof(*keys), compare_identity_keys);
+    for (u32 i = 1u; i < bind_count; ++i) {
+        if (keys[i - 1u].key == keys[i].key) {
+            free(keys);
+            return BREAK_WORLD_DELTA_WIRE_INVALID;
+        }
+    }
+    free(keys);
     return BREAK_WORLD_DELTA_WIRE_OK;
 }
 
@@ -211,6 +295,8 @@ static BreakWorldDeltaWireResult validate_message(const BreakWorldDeltaWire *mes
             }
             total += BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE;
         }
+        result = validate_identity_uniqueness(message);
+        if (result != BREAK_WORLD_DELTA_WIRE_OK) return result;
     }
     if (out_size) *out_size = total;
     return BREAK_WORLD_DELTA_WIRE_OK;
@@ -384,6 +470,8 @@ BreakWorldDeltaWireResult break_world_delta_wire_decode(
         result = BREAK_WORLD_DELTA_WIRE_INVALID;
         goto fail;
     }
+    result = validate_identity_uniqueness(&decoded);
+    if (result != BREAK_WORLD_DELTA_WIRE_OK) goto fail;
     *out_message = decoded;
     return BREAK_WORLD_DELTA_WIRE_OK;
 

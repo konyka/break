@@ -17909,3 +17909,25 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **本地验证**：修复相关 focused CTest **8/8**，追加 combat **3/3**。最终 macOS Metal **562 registered = 557 PASS + 5 个配置 SKIP + 0 FAIL（562.83 秒）**；macOS MoltenVK **568 = 562 PASS + 6 个配置 SKIP + 0 FAIL（378.66 秒）**。静态调用顺序 **1125 files，0 findings**；状态账本树与 Git 均为 **64 delivered + 14 open + 32 kept，9 documents，0 findings**，本轮缺陷修复没有新增能力交付行。
 - **Snowflake 波动记录**：固定依赖 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，首轮 CI 精确选择 **75/75**。最终数值增量后的复跑与两套完整平台测试并行，`test_core_app_network_remote_voice_upload`、`test_core_app_network_combat_projectile_drop`、`test_core_app_network_combat_projectile_lifecycle` 三项失败，日志显示固定场景服务端先结束、客户端未完成预期请求。平台测试结束后三项顺序隔离 **3/3 PASS（45.63 秒）**；未修改场景、延长物理轨迹或屏蔽断言。最终无并行平台负载的 CI 精确选择复验 **75/75 PASS（137.10 秒）**。这些结果不宣称已证明所有负载下的间歇故障永久消失。
 - **文档与边界**：同步 flow_graph、movie_sequence、items_weapons、animation_extended、core_app_integration 和 rhi_runtime_backend 六份设计文档。独立数值/Vulkan scoped 复审均无剩余问题。上述结果不替代真实 Windows D3D12/WARP、真实麦克风/扬声器、远端 Snowflake 或所有环境下的间歇时序验收。
+
+
+## 上游 BRWD 身份接收整合与去重修复（2026-12-25）
+
+- **同步**：推送前再次 fetch 发现上游新增 **12 个提交**（BRWD v2 身份编解码、事务映射、每连接 World Session 接收及文档）。本地已验证修复先普通提交，再无冲突 rebase 到 `dae70a10`，保留全部远端历史，没有强推或覆盖。
+- **上游审查**：事务映射、World/身份联合提交、每连接隔离与恢复未发现新的明确 C 实现缺陷；发现最大合法身份记录的二次方去重资源耗尽路径，以及设计文档将实际 44 个 wire 用例写成 41 个的计数偏差。
+- **去重实现**：至多 32 条记录保留原逐对检查；更多记录用 key/index 辅助数组分别按 id、BIND Entity 排序查重，最坏 `O(n log n)`，不排序原身份记录，不改变 canonical re-encode、UNBIND 共用 Entity 或 FULL 形状约束。辅助分配失败返回 `OVER_LIMIT`，decode 清理已分配数组并保持输出为零。比较计数和分配故障钩子只存在于 `BREAK_WORLD_DELTA_TESTING`。
+- **回归证据**：65,536 条合法 BIND 的旧实现实际执行约 **21.47 亿次**比较并突破测试上界；新实现编码和解码均满足 `64*n` 的比较预算。另覆盖大集合重复 id/Entity、逐字节记录顺序、辅助分配失败和输出清零。`test_world_delta_wire` **45/45**，map/wire/Session/loopback **4/4 PASS**，fuzz **2000 次**（accepted 587、rejected 1223、over_limit 190）。独立 scoped 复审为 Ready；文档计数更新为 45。
+- **Sanitizer**：独立 AppleClang ASan+UBSan 构建的 map/wire **2/2 PASS**，无地址或未定义行为报告。首次 `detect_leaks=1` 因该平台不支持而中止，改以 `detect_leaks=0` 运行支持项；这不构成 LSan 证据，也没有把环境失败写成测试通过。
+- **当前账本与边界**：上游身份功能交付行使状态账本变为 **65 delivered + 14 open + 32 kept，9 documents，0 findings**，Git 半边同为 65 rows、0 findings。静态调用顺序仍为 **1125 files，0 findings**。最终完整平台与 Snowflake 结果见下节；本项不把测试辅助钩子纳入发布库，也不宣称 core_app/Runtime adapter 已接 BRWD 身份。
+
+
+## BRWD、RELOAD 与网络停止路径最终验证（2026-12-25）
+
+- **RELOAD 夹具**：复用现有近距 `core_app_remote_fire_view_server.scenario`，只在独立生成场景中的 tick 500 插入一次换级，并在 501–530 连续前进以恢复换级重置的位置和速度；原 lifecycle、INFLIGHT、LETHAL 不变。两发前仍等待 25 个实际 fixture frames，再要求 User 位于 `z=2.4..2.6`、目标 `z>2`，避免地形及 `DynamicWall` 遮挡。命中、伤害、退休、换代、事件编号和协议断言均未放宽，没有延长超时或接受 blocked 结果。
+- **停止与关闭顺序**：`break_net_process_server_closes` 先完成当前输出，只有 transceiver 写缓冲为空才执行 `shutdown(SHUT_WR/SD_SEND)`，随后设置 close 并再次 output，保留 close-after-flush。`break_net_reactor_stop` 只处理有效 identity/uid 对应的当前连接，在 STEP 退出和 THREAD join 之后、`SnowNetThreadDestroy` 之前兜底关闭写方向，避免与关闭回调或 fd 复用并发；stop 不是优雅排空。Snowflake 源码和 pin 未修改，主仓库与外部依赖没有遗留临时诊断改动。
+- **网络回归**：新增 `break_net_adapter_stop_shutdown_follows_driver_exit` 用真实客户端同时验证 driver 已退出和对端 `recv == 0`。临时恢复旧的 shutdown 顺序时该测试明确失败（60/61），恢复最终实现后通过。最终生产 RELOAD 使用 `--repeat until-fail:100` 连续 **100/100 PASS（36.50 秒）**。这不能据此宣称所有负载、跨机或原生 Windows 下的间歇故障永久消失。
+- **最终 macOS Metal**：**562 registered = 557 PASS + 5 SKIP + 0 FAIL（559.20 秒）**。SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`、`test_core_app_crash_context`，不计 PASS。
+- **最终 macOS MoltenVK**：**568 registered = 562 PASS + 6 SKIP + 0 FAIL（374.29 秒）**。除上述五项外另跳过 `test_mypal_screen_vulkan_sim`。
+- **最终 Snowflake**：固定依赖 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，CI 精确选择 **75/75 PASS（136.69 秒）**，构建目录 `/tmp/break-review30-scope`。这是本机真实 TCP 回路，不是远端 Snowflake CI 验收。
+- **BRWD 与资源边界**：`test_world_delta_wire` **45/45**，map/wire/Session/loopback **4/4 PASS**，`fuzz_world_delta_wire 2000 47` 为 accepted 587、rejected 1223、over_limit 190。独立 AppleClang ASan+UBSan 的 map/wire **2/2 PASS**，无地址或未定义行为报告；此平台不支持 `detect_leaks=1`，最终以 `detect_leaks=0` 运行支持项，**没有 LSan 证据**。`git diff --check`、静态调用顺序（1125 files，0 findings）及树/Git 状态账本（65 delivered + 14 open + 32 kept，9 documents，0 findings）均通过。
+- **文档与未覆盖项**：同步 core_app、物品武器、在线会话、运行时网络及 BRWD 设计文档。归档合同须在新提交 HEAD 上执行，不把未提交工作区与旧 HEAD 的混合结果预写为通过。真实 Windows D3D12/WARP、远端 Snowflake、真实音频设备、跨机与完整 CryENGINE parity 均不由上述本地结果替代。

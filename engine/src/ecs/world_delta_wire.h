@@ -104,6 +104,9 @@ BreakWorldDeltaWireResult break_world_delta_wire_apply_identity(
 
 #ifdef BREAK_WORLD_DELTA_TESTING
 void break_world_delta_wire_test_fail_after_mutation(usize mutation_count);
+void break_world_delta_wire_test_reset_identity_comparisons(void);
+u64 break_world_delta_wire_test_identity_comparisons(void);
+void break_world_delta_wire_test_fail_identity_aux_allocation(bool enable);
 #endif
 
 #ifdef __cplusplus

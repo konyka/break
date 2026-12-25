@@ -2655,6 +2655,30 @@ TEST(break_net_adapter_admission_reused_slot_starts_a_fresh_window)
     break_net_reactor_destroy(reactor);
 }
 
+TEST(break_net_adapter_stop_shutdown_follows_driver_exit)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_THREAD);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    int client_fd;
+    unsigned char byte;
+    ssize_t received;
+
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(acceptor);
+    client_fd = break_net_test_connect(acceptor);
+    ASSERT_TRUE(client_fd >= 0);
+    ASSERT_TRUE(break_net_reactor_set_acceptor(reactor, acceptor));
+    ASSERT_TRUE(break_net_reactor_start(reactor));
+    ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
+    ASSERT_TRUE(break_net_reactor_stop_shutdown_after_driver_exit_for_test(reactor));
+    received = recv(client_fd, &byte, 1u, 0);
+    ASSERT_EQ(received, 0);
+    close(client_fd);
+    break_net_reactor_destroy(reactor);
+    SnowAcceptorDestroy(acceptor);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_rejects_null_config);
     RUN_TEST(break_net_adapter_start_without_acceptor_fails_closed);
@@ -2671,6 +2695,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_thread_stop_timeout_preserves_reactor);
     RUN_TEST(break_net_adapter_step_stop_timeout_waits_for_active_step);
     RUN_TEST(break_net_adapter_thread_mode_drains_queued_command_before_step);
+    RUN_TEST(break_net_adapter_stop_shutdown_follows_driver_exit);
     RUN_TEST(break_net_adapter_malformed_packet_callback_releases_recv_context);
     RUN_TEST(break_net_adapter_close_releases_recv_context_only_after_the_driver_step);
     RUN_TEST(break_net_adapter_late_close_preserves_successor_identity);

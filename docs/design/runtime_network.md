@@ -633,3 +633,9 @@ World Session 在 owner drain 内把 BRWD/v2 的 World snapshot 与持久身份�
 真实 `test_world_session_loopback` 双 TCP socket 经固定 Snowflake acceptor/reactor、SessionManager 和反序重复 BRFG 分片验证：A/B 收到不同映射，drain 前不可见；A 的重绑/UNBIND 不改变 B；B 的 hash 错误只让 B 返回 NEED_FULL，A 继续 delta/ACK；B 用 full 恢复后可再发 delta，close/reopen 后旧 id 消失。恢复后 loopback **11/11 PASS**，focused 普通与 ASan+UBSan+LSan 均 **6/6 PASS**。
 
 本项不改变 Runtime adapter、core_app、aspect、消息 ID、BRFG/envelope/Session 或固定 Snowflake，不自动发布权威映射，不交付跨 World 换级迁移、跨机或完整 CryENGINE parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-25）：停止与关闭的写方向 EOF
+
+`break_net_process_server_closes` 在已有 close-after-flush 路径上先完成当前输出；只有 transceiver 写缓冲为空时才关闭写方向，随后照常设置 close 并再次输出。这样既保留已接受数据的发送顺序，也明确让对端在数据之后收到 EOF，不依赖后端销毁句柄的时序。`break_net_reactor_stop` 不是优雅排空：driver 退出后、后端连接句柄销毁前还会对仍有效的连接执行写关闭，覆盖未进入正常 close 流程的停止路径。普通单连接 close 的队列语义不变，Snowflake 源码及 pin 不变。
+
+真实生产 reload 中曾出现 accepted fd `close(rc=0)` 后接收端仍长时间 `ESTABLISHED`、poll 无事件且 `recv=EAGAIN` 的间歇情形。临时诊断确认仅在后补 `shutdown` 时可能得到 `EBADF`，因此写关闭位于正常 close 流程中，并在 stop 的 driver 退出后、后端连接句柄销毁前执行。清除诊断和外部依赖试验后，主仓库实现的 RELOAD 连续 **100/100 PASS**。这不宣称所有负载下的间歇故障永久消失，最终门禁以 `Implementation_Status.md` 的实际结果为准。
