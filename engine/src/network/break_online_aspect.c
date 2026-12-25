@@ -10,6 +10,7 @@ typedef struct AspectObject {
     bool used;
     bool dormant;
     u32 generation;
+    u64 persistent_id;
     u64 active_mask;
     u64 revision;
     u64 record_epoch;
@@ -23,6 +24,7 @@ struct BreakAspectStore {
     u32 max_objects;
     u32 value_stride;
     u32 packet_capacity;
+    bool persistent_identity;
     bool schema_locked;
     bool schema_used[BREAK_ASPECT_MAX_SCHEMAS];
     BreakAspectSchema schemas[BREAK_ASPECT_MAX_SCHEMAS];
@@ -102,6 +104,20 @@ static BreakRuntimeError find_object(const BreakAspectStore *store,
     }
     *out = object;
     return BREAK_RUNTIME_OK;
+}
+
+static AspectObject *find_live_identity(const BreakAspectStore *store, u64 identity,
+                                        u32 *out_index)
+{
+    u32 i;
+    for (i = 0u; i < store->max_objects; ++i) {
+        AspectObject *object = &store->objects[i];
+        if (object->used && object->persistent_id == identity) {
+            if (out_index) *out_index = i;
+            return object;
+        }
+    }
+    return NULL;
 }
 
 static const BreakAspectSchema *find_schema(const BreakAspectStore *store,
@@ -274,6 +290,7 @@ BreakRuntimeError break_aspect_store_create(const BreakAspectStoreConfig *config
     store->max_objects = config->max_objects;
     store->value_stride = config->max_value_bytes;
     store->packet_capacity = config->max_packet_bytes;
+    store->persistent_identity = config->persistent_identity;
     *out = store;
     return BREAK_RUNTIME_OK;
 }
@@ -375,6 +392,49 @@ BreakRuntimeError break_aspect_object_destroy(BreakAspectStore *store,
     object->generation = retire_generation(object->generation);
     object->active_mask = 0u;
     object->revision = 0u;
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError break_aspect_object_bind_identity(BreakAspectStore *store,
+                                                    BreakOnlineHandle handle, u64 identity)
+{
+    AspectObject *object;
+    BreakRuntimeError result;
+    if (!aspect_owner(store)) return BREAK_RUNTIME_REJECTED;
+    if (!store->persistent_identity) return BREAK_RUNTIME_REJECTED;
+    if (!identity) return BREAK_RUNTIME_INVALID;
+    result = find_object(store, handle, &object);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (object->persistent_id == identity) return BREAK_RUNTIME_OK;
+    if (object->persistent_id != 0u || find_live_identity(store, identity, NULL)) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    object->persistent_id = identity;
+    return BREAK_RUNTIME_OK;
+}
+
+u64 break_aspect_object_identity(const BreakAspectStore *store, BreakOnlineHandle handle)
+{
+    AspectObject *object;
+    if (!aspect_owner(store) || !store->persistent_identity ||
+        find_object(store, handle, &object) != BREAK_RUNTIME_OK) {
+        return 0u;
+    }
+    return object->persistent_id;
+}
+
+BreakRuntimeError break_aspect_object_find_identity(const BreakAspectStore *store,
+                                                    u64 identity, BreakOnlineHandle *out)
+{
+    AspectObject *object;
+    u32 index;
+    if (!aspect_owner(store)) return BREAK_RUNTIME_REJECTED;
+    if (!store->persistent_identity) return BREAK_RUNTIME_REJECTED;
+    if (!identity || !out) return BREAK_RUNTIME_INVALID;
+    object = find_live_identity(store, identity, &index);
+    if (!object) return BREAK_RUNTIME_STALE;
+    out->index = index;
+    out->generation = object->generation;
     return BREAK_RUNTIME_OK;
 }
 
@@ -624,12 +684,14 @@ BreakRuntimeError break_aspect_encode_with_epoch(BreakAspectStore *store,
             return BREAK_RUNTIME_INVALID;
         }
     }
+    bool bra2 = store->persistent_identity && object->persistent_id != 0u;
     writer.data = store->packet_scratch;
     writer.capacity = store->packet_capacity;
     writer.position = 0u;
-    if (!write_bytes(&writer, "BRA1", 4u) ||
+    if (!write_bytes(&writer, bra2 ? "BRA2" : "BRA1", 4u) ||
         !write_u64(&writer, break_aspect_schema_hash(store)) ||
         !write_u64(&writer, break_aspect_aoi_id(handle)) ||
+        (bra2 && !write_u64(&writer, object->persistent_id)) ||
         !write_varint(&writer, record_epoch) || !write_u8(&writer, kind) ||
         !write_varint(&writer, mask)) return BREAK_RUNTIME_OVERLOAD;
     if (kind == BREAK_ASPECT_BASELINE || kind == BREAK_ASPECT_DIRTY) {

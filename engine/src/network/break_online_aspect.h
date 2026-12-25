@@ -38,6 +38,7 @@ typedef struct BreakAspectStoreConfig {
     u32 max_objects;
     u32 max_value_bytes;
     u32 max_packet_bytes;
+    bool persistent_identity;
 } BreakAspectStoreConfig;
 
 BreakRuntimeError break_aspect_store_create(const BreakAspectStoreConfig *config,
@@ -51,6 +52,12 @@ BreakRuntimeError break_aspect_object_adopt(BreakAspectStore *store,
                                             BreakOnlineHandle remote);
 BreakRuntimeError break_aspect_object_destroy(BreakAspectStore *store,
                                               BreakOnlineHandle object);
+BreakRuntimeError break_aspect_object_bind_identity(
+    BreakAspectStore *store, BreakOnlineHandle object, u64 identity);
+u64 break_aspect_object_identity(
+    const BreakAspectStore *store, BreakOnlineHandle object);
+BreakRuntimeError break_aspect_object_find_identity(
+    const BreakAspectStore *store, u64 identity, BreakOnlineHandle *out);
 u64 break_aspect_object_revision(const BreakAspectStore *store,
                                  BreakOnlineHandle object);
 u64 break_aspect_object_record_epoch(const BreakAspectStore *store,

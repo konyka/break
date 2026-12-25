@@ -12,7 +12,7 @@ static void put_aspect_u64(u8 *out, u64 value)
     for (i = 0u; i < 8u; ++i) out[i] = (u8)(value >> (i * 8u));
 }
 
-static BreakAspectStore *make_store(u32 max_objects)
+static BreakAspectStore *make_store_mode(u32 max_objects, bool persistent_identity)
 {
     BreakAspectStoreConfig config;
     BreakAspectStore *store = NULL;
@@ -20,8 +20,14 @@ static BreakAspectStore *make_store(u32 max_objects)
     config.max_objects = max_objects;
     config.max_value_bytes = 16u;
     config.max_packet_bytes = 256u;
+    config.persistent_identity = persistent_identity;
     if (break_aspect_store_create(&config, &store) != BREAK_RUNTIME_OK) return NULL;
     return store;
+}
+
+static BreakAspectStore *make_store(u32 max_objects)
+{
+    return make_store_mode(max_objects, false);
 }
 
 static bool register_defaults(BreakAspectStore *store)
@@ -45,18 +51,20 @@ typedef struct AspectPair {
     BreakOnlineHandle object;
 } AspectPair;
 
-static bool make_pair(AspectPair *pair)
+static bool make_pair_mode(AspectPair *pair, bool persistent_identity)
 {
     memset(pair, 0, sizeof(*pair));
-    pair->authoritative = make_store(2u);
-    pair->remote = make_store(2u);
+    pair->authoritative = make_store_mode(2u, persistent_identity);
+    pair->remote = make_store_mode(2u, persistent_identity);
     if (!pair->authoritative || !pair->remote ||
-        !register_defaults(pair->authoritative) ||
-        !register_defaults(pair->remote) ||
+        !register_defaults(pair->authoritative) || !register_defaults(pair->remote) ||
         break_aspect_object_create(pair->authoritative, &pair->object) != BREAK_RUNTIME_OK ||
         break_aspect_object_adopt(pair->remote, pair->object) != BREAK_RUNTIME_OK) return false;
     return true;
 }
+
+static bool make_pair(AspectPair *pair) { return make_pair_mode(pair, false); }
+static bool make_identity_pair(AspectPair *pair) { return make_pair_mode(pair, true); }
 
 static void destroy_pair(AspectPair *pair)
 {
@@ -602,6 +610,82 @@ TEST(aspect_record_epoch_tracks_remote_records_not_local_revision)
     destroy_pair(&pair);
 }
 
+TEST(aspect_identity_binding_and_bra2_golden_packet)
+{
+    AspectPair pair;
+    BreakOnlineHandle found = {0, 0};
+    u8 packet[64];
+    usize packet_size = 88u;
+    const u64 id = UINT64_C(0x0102030405060708);
+    ASSERT_TRUE(make_identity_pair(&pair));
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, 0u),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, 9u),
+              BREAK_RUNTIME_REJECTED);
+    ASSERT_EQ(break_aspect_object_identity(pair.authoritative, pair.object), id);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.authoritative, id, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == pair.object.index &&
+                found.generation == pair.object.generation);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 300u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(pair.authoritative, pair.object,
+                  UINT64_C(1) << 1u, BREAK_ASPECT_DIRTY, 1u,
+                  packet, sizeof(packet), &packet_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(packet_size, 33u);
+    ASSERT_TRUE(memcmp(packet, "BRA2", 4u) == 0);
+    ASSERT_EQ(packet[20], 0x08u);
+    ASSERT_EQ(packet[27], 0x01u);
+    ASSERT_EQ(packet[28], 1u);
+    ASSERT_EQ(packet[29], BREAK_ASPECT_DIRTY);
+    ASSERT_EQ(packet[30], 2u);
+    ASSERT_EQ(packet[31], 0xacu);
+    ASSERT_EQ(packet[32], 0x02u);
+    destroy_pair(&pair);
+}
+
+TEST(aspect_identity_rejects_disabled_conflicting_and_stale_handles)
+{
+    BreakAspectStore *disabled = make_store(1u);
+    AspectPair pair;
+    BreakOnlineHandle disabled_object;
+    BreakOnlineHandle other;
+    BreakOnlineHandle replacement;
+    BreakOnlineHandle found = {0, 0};
+    const u64 id = UINT64_C(7);
+    ASSERT_NOT_NULL(disabled);
+    ASSERT_EQ(break_aspect_object_create(disabled, &disabled_object), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(disabled, disabled_object, id),
+              BREAK_RUNTIME_REJECTED);
+    break_aspect_store_destroy(disabled);
+
+    ASSERT_TRUE(make_identity_pair(&pair));
+    ASSERT_EQ(break_aspect_object_create(pair.authoritative, &other), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, other, id),
+              BREAK_RUNTIME_REJECTED);
+    ASSERT_EQ(break_aspect_object_identity(pair.authoritative, other), 0u);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.authoritative, 0u, &found),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.authoritative, 8u, &found),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_destroy(pair.authoritative, pair.object), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_identity(pair.authoritative, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.authoritative, id, &found),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_create(pair.authoritative, &replacement), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, replacement, id),
+              BREAK_RUNTIME_OK);
+    destroy_pair(&pair);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_health_delta_has_hand_derived_mask_and_varint);
     RUN_TEST(aspect_malformed_delta_never_partially_mutates_remote);
@@ -616,4 +700,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_automatic_epoch_exhaustion_is_atomic);
     RUN_TEST(aspect_smaller_epoch_is_rejected_without_revision_writeback);
     RUN_TEST(aspect_record_epoch_tracks_remote_records_not_local_revision);
+    RUN_TEST(aspect_identity_binding_and_bra2_golden_packet);
+    RUN_TEST(aspect_identity_rejects_disabled_conflicting_and_stale_handles);
 TEST_MAIN_END()
