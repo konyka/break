@@ -166,6 +166,9 @@ typedef struct CoreAppNetTransportConfig {
     /* Publish fixed objects as ids 1..2 and prediction slots as ids 3..10 in a
      * separate BRWD/v2 identity namespace. Requires world_replication. */
     bool world_identity;
+    /* Bind fixed Aspect objects to persistent ids 1..2. Requires
+     * aspect_replication. */
+    bool aspect_identity;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of

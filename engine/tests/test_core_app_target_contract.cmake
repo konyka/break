@@ -769,6 +769,14 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         endif()
     endforeach()
 
+    expect_exit(aspect_identity_without_aspect 2 ${interest_network} --aspect-identity)
+    expect_last_error(aspect_identity_without_aspect
+        "--aspect-identity requires --aspect-replication")
+    expect_runtime_failed(aspect_identity_reaches_runtime
+        ${interest_network} --aspect-replication --aspect-identity)
+    if(NOT help_out MATCHES "--aspect-identity")
+        record_error("help does not list --aspect-identity: ${help_out}")
+    endif()
     expect_exit(world_identity_without_world 2 ${interest_network} --world-identity)
     expect_last_error(world_identity_without_world "--world-identity requires --world-replication")
     expect_runtime_failed(world_identity_reaches_runtime

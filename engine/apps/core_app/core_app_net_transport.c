@@ -433,6 +433,7 @@ struct CoreAppNetTransport {
     bool physics_report_pending;
     bool physics_desync_traced;
     bool aspect_replication;
+    bool aspect_identity;
     bool combat;
     bool combat_projectile;
     f32 projectile_damage_drop_per_meter;
@@ -1053,7 +1054,8 @@ static BreakRuntimeError net_aspect_send(void *user, u64 connection_id,
     return result;
 }
 
-static bool net_aspect_store_create(BreakAspectStore **out, bool combat) {
+static bool net_aspect_store_create(BreakAspectStore **out, bool combat,
+                                    bool persistent_identity) {
     static const BreakAspectSchema schemas[] = {
         {1u, 1u, BREAK_ASPECT_U32, 4u},
         {2u, 1u, BREAK_ASPECT_U32, 4u},
@@ -1063,7 +1065,8 @@ static bool net_aspect_store_create(BreakAspectStore **out, bool combat) {
         {6u, 1u, BREAK_ASPECT_U32, 4u},
     };
     BreakAspectStoreConfig config = {
-        CORE_APP_ASPECT_STORE_OBJECTS, 16u, CORE_APP_ASPECT_PACKET_BYTES, false};
+        CORE_APP_ASPECT_STORE_OBJECTS, 16u, CORE_APP_ASPECT_PACKET_BYTES,
+        persistent_identity};
     *out = NULL;
     if (break_aspect_store_create(&config, out) != BREAK_RUNTIME_OK) return false;
     for (u32 i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {
@@ -1088,8 +1091,8 @@ static bool net_aspect_create(CoreAppNetTransport *t) {
     BreakAspectSessionConfig session_config;
     BreakReplicationObject desc;
     BreakOnlineHandle reserved;
-    if (!net_aspect_store_create(&t->aspect_authoritative, t->combat) ||
-        !net_aspect_store_create(&t->aspect_inbound, t->combat)) {
+    if (!net_aspect_store_create(&t->aspect_authoritative, t->combat, t->aspect_identity) ||
+        !net_aspect_store_create(&t->aspect_inbound, t->combat, t->aspect_identity)) {
         return false;
     }
     t->aspect_index = break_spatial_index_create(16.0f);
@@ -1119,6 +1122,13 @@ static bool net_aspect_create(CoreAppNetTransport *t) {
             t->aspect_objects[i].index != i + 1u || t->aspect_objects[i].generation != 1u ||
             break_aspect_object_adopt(t->aspect_inbound, t->aspect_objects[i]) !=
                 BREAK_RUNTIME_OK) {
+            return false;
+        }
+        if (t->aspect_identity &&
+            (break_aspect_object_bind_identity(t->aspect_authoritative,
+                                               t->aspect_objects[i], i + 1u) != BREAK_RUNTIME_OK ||
+             break_aspect_object_bind_identity(t->aspect_inbound,
+                                               t->aspect_objects[i], i + 1u) != BREAK_RUNTIME_OK)) {
             return false;
         }
     }
@@ -4890,6 +4900,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->combat_spread_seed != 0u && !config->combat_weapon_spread) ||
         (config->combat_auto_revive && !config->combat) ||
         (config->combat && !config->aspect_replication) ||
+        (config->aspect_identity && !config->aspect_replication) ||
         (config->world_identity && !config->world_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
@@ -4921,6 +4932,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
                                       : CORE_APP_NET_ENROLL_DEFAULT_PER_IP_PER_MINUTE;
     t->voice_relay = config->voice_relay;
     t->aspect_replication = config->aspect_replication;
+    t->aspect_identity = config->aspect_identity;
     t->combat = config->combat;
     t->combat_projectile = config->combat_projectile;
     t->projectile_damage_drop_per_meter = config->projectile_damage_drop_per_meter;

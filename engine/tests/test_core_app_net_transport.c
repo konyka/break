@@ -320,7 +320,8 @@ static bool level_users_start(AspectTransportFixture *fixture, const char *name)
 
 static bool aspect_fixture_start_combat_mode(AspectTransportFixture *fixture, const char *name,
                                              bool enabled, bool combat, bool projectile,
-                                             f32 damage_drop, f32 minimum_distance) {
+                                             f32 damage_drop, f32 minimum_distance,
+                                             bool aspect_identity) {
     const char *fixtures = CORE_APP_TEST_STR(CORE_APP_TEST_SSL_FIXTURE_DIR);
     memset(fixture, 0, sizeof(*fixture));
     snprintf(fixture->cert, sizeof(fixture->cert), "%s/snow_test_cert.pem", fixtures);
@@ -339,6 +340,7 @@ static bool aspect_fixture_start_combat_mode(AspectTransportFixture *fixture, co
     fixture->config.combat_projectile = projectile;
     fixture->config.projectile_damage_drop_per_meter = damage_drop;
     fixture->config.projectile_damage_drop_min_distance = minimum_distance;
+    fixture->config.aspect_identity = aspect_identity;
     fixture->transport = core_app_net_transport_create(&fixture->config);
     if (!fixture->transport) return false;
     core_app_net_transport_hooks(fixture->transport, &fixture->hooks);
@@ -349,18 +351,25 @@ static bool aspect_fixture_start_combat_mode(AspectTransportFixture *fixture, co
 
 static bool aspect_fixture_start_mode(AspectTransportFixture *fixture, const char *name,
                                       bool enabled, bool combat) {
-    return aspect_fixture_start_combat_mode(fixture, name, enabled, combat, false, 0.0f, 0.0f);
+    return aspect_fixture_start_combat_mode(fixture, name, enabled, combat, false, 0.0f, 0.0f,
+                                            false);
 }
 
 static bool aspect_fixture_start_projectile_drop(AspectTransportFixture *fixture, const char *name,
                                                  f32 damage_drop, f32 minimum_distance) {
     return aspect_fixture_start_combat_mode(fixture, name, true, true, true,
-                                            damage_drop, minimum_distance);
+                                            damage_drop, minimum_distance, false);
 }
 
 static bool aspect_fixture_start(AspectTransportFixture *fixture, const char *name,
                                  bool enabled) {
     return aspect_fixture_start_mode(fixture, name, enabled, false);
+}
+
+static bool aspect_fixture_start_identity(AspectTransportFixture *fixture, const char *name,
+                                          bool aspect_identity) {
+    return aspect_fixture_start_combat_mode(fixture, name, true, false, false, 0.0f, 0.0f,
+                                            aspect_identity);
 }
 
 static void aspect_fixture_dispose(AspectTransportFixture *fixture) {
@@ -393,7 +402,8 @@ static bool aspect_fixture_open(AspectTransportFixture *fixture, BreakConnection
 }
 
 static bool aspect_queue_packet(AspectTransportFixture *fixture, BreakConnectionKey key,
-                                u64 delta_id, usize fragment_size, bool first_only) {
+                                u64 delta_id, usize fragment_size, bool first_only,
+                                bool wrong_identity) {
     CoreAppNetAspectTestView view;
     BreakReplicationFragment *fragments = NULL;
     usize fragment_count = 0u;
@@ -405,8 +415,14 @@ static bool aspect_queue_packet(AspectTransportFixture *fixture, BreakConnection
     if (break_aspect_encode_with_epoch(
             view.authoritative, view.objects[0],
             break_aspect_active_mask(view.authoritative, view.objects[0]),
-            BREAK_ASPECT_BASELINE, 1u, packet, sizeof(packet), &packet_size) != BREAK_RUNTIME_OK ||
-        break_replication_fragment_payload(
+            BREAK_ASPECT_BASELINE, 1u, packet, sizeof(packet), &packet_size) != BREAK_RUNTIME_OK) {
+        return false;
+    }
+    if (wrong_identity) {
+        if (packet_size < 28u || memcmp(packet, "BRA2", 4u) != 0) return false;
+        packet[20] ^= 1u;
+    }
+    if (break_replication_fragment_payload(
             delta_id, break_aspect_schema_hash(view.authoritative), packet, packet_size,
             fragment_size, &fragments, &fragment_count) != BREAK_REPLICATION_FRAGMENT_OK) {
         return false;
@@ -520,6 +536,22 @@ TEST(combat_configuration_requires_aspect_replication) {
     config.psk_env = k_psk_env;
     config.port_file = "p";
     config.combat = true;
+    ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
+    config.aspect_replication = true;
+    CoreAppNetTransport *transport = core_app_net_transport_create(&config);
+    ASSERT_NOT_NULL(transport);
+    core_app_net_transport_free(transport);
+}
+
+TEST(aspect_identity_configuration_requires_aspect_replication) {
+    CoreAppNetTransportConfig config;
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c";
+    config.tls_key = "k";
+    config.psk_env = k_psk_env;
+    config.port_file = "p";
+    config.aspect_identity = true;
     ASSERT_TRUE(core_app_net_transport_create(&config) == NULL);
     config.aspect_replication = true;
     CoreAppNetTransport *transport = core_app_net_transport_create(&config);
@@ -787,7 +819,7 @@ TEST(combat_transport_authenticates_one_actor_and_emits_real_events) {
 TEST(combat_projectile_launch_trace_is_incremental_across_levels) {
     AspectTransportFixture fixture;
     ASSERT_TRUE(aspect_fixture_start_combat_mode(
-        &fixture, "core_app_combat_launch_levels.port", true, true, true, 0.0f, 0.0f));
+        &fixture, "core_app_combat_launch_levels.port", true, true, true, 0.0f, 0.0f, false));
     World *world = world_create();
     ASSERT_NOT_NULL(world);
     world_register_component(world, BREAK_KERNEL_POSITION_COMPONENT, sizeof(Vec3));
@@ -908,6 +940,10 @@ TEST(aspect_transport_open_copies_fixed_pod_objects) {
     ASSERT_EQ(view.objects[0].generation, 1u);
     ASSERT_EQ(view.objects[1].index, 2u);
     ASSERT_EQ(view.objects[1].generation, 1u);
+    for (u32 i = 0u; i < 2u; ++i) {
+        ASSERT_EQ(break_aspect_object_identity(view.authoritative, view.objects[i]), 0u);
+        ASSERT_EQ(break_aspect_object_identity(view.inbound, view.objects[i]), 0u);
+    }
     ASSERT_NEQ(break_aspect_schema_hash(view.authoritative), 0u);
     ASSERT_EQ(break_aspect_schema_hash(view.authoritative),
               break_aspect_schema_hash(view.inbound));
@@ -940,6 +976,37 @@ TEST(aspect_transport_open_copies_fixed_pod_objects) {
     aspect_fixture_dispose(&fixture);
 }
 
+TEST(aspect_transport_identity_binds_fixed_objects_and_preserves_atomic_inbound) {
+    AspectTransportFixture fixture;
+    CoreAppNetAspectTestView view;
+    BreakAspectSessionStats stats;
+    ASSERT_TRUE(aspect_fixture_start_identity(&fixture,
+        "core_app_aspect_identity.port", true));
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    for (u32 i = 0u; i < 2u; ++i) {
+        ASSERT_EQ(break_aspect_object_identity(view.authoritative, view.objects[i]), i + 1u);
+        ASSERT_EQ(break_aspect_object_identity(view.inbound, view.objects[i]), i + 1u);
+    }
+    ASSERT_TRUE(aspect_fixture_open(&fixture, 0x5411u));
+    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x5411u, 1u, 512u, false, true));
+    aspect_fixture_tick(&fixture);
+    break_aspect_session_stats(view.session, &stats);
+    ASSERT_EQ(stats.applied_packets, 0u);
+    ASSERT_EQ(stats.rejected_packets, 1u);
+    ASSERT_EQ(break_aspect_object_record_epoch(view.inbound, view.objects[0]), 0u);
+    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x5411u, 2u, 512u, false, false));
+    aspect_fixture_tick(&fixture);
+    break_aspect_session_stats(view.session, &stats);
+    ASSERT_EQ(stats.applied_packets, 1u);
+    ASSERT_EQ(stats.rejected_packets, 1u);
+    ASSERT_EQ(break_aspect_object_record_epoch(view.inbound, view.objects[0]), 1u);
+    ASSERT_EQ(fixture.hooks.stop_admission(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.hooks.stop_producers(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.hooks.drain(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store) {
     AspectTransportFixture fixture;
     CoreAppNetAspectTestView view;
@@ -950,7 +1017,7 @@ TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store) {
     ASSERT_TRUE(aspect_fixture_open(&fixture, 0x2409u));
     ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
     authoritative_revision = break_aspect_object_revision(view.authoritative, view.objects[0]);
-    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x2409u, 1u, 512u, false));
+    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x2409u, 1u, 512u, false, false));
     break_aspect_session_stats(view.session, &stats);
     ASSERT_EQ(stats.bridge.completion_count, 1u);
     ASSERT_EQ(stats.applied_packets, 0u);
@@ -968,7 +1035,7 @@ TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store) {
 
     ASSERT_EQ(fixture.hooks.stop_admission(fixture.hooks.user), BREAK_RUNTIME_OK);
     ASSERT_EQ(fixture.hooks.stop_producers(fixture.hooks.user), BREAK_RUNTIME_OK);
-    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x2409u, 2u, 512u, false));
+    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x2409u, 2u, 512u, false, false));
     ASSERT_EQ(fixture.hooks.drain(fixture.hooks.user), BREAK_RUNTIME_OK);
     break_aspect_session_stats(view.session, &stats);
     ASSERT_EQ(stats.applied_packets, 2u);
@@ -990,7 +1057,7 @@ TEST(aspect_transport_tick_expires_partial_inbound) {
     ASSERT_TRUE(aspect_fixture_start(&fixture, "core_app_aspect_tick.port", true));
     ASSERT_TRUE(aspect_fixture_open(&fixture, 0x3409u));
     ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
-    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x3409u, 1u, 17u, true));
+    ASSERT_TRUE(aspect_queue_packet(&fixture, 0x3409u, 1u, 17u, true, false));
     break_aspect_session_stats(view.session, &stats);
     ASSERT_EQ(stats.bridge.completion_count, 0u);
     ASSERT_TRUE(stats.bridge.pending_bytes > 0u);
@@ -1059,6 +1126,42 @@ TEST(aspect_transport_sync_counts_sends_and_close_releases_connection) {
     ASSERT_TRUE(trace_contains(fixture.trace,
         "event=network_aspect_stats opened=1 closed=1 applied=0 rejected=0 drained=0"
         " sent_fragments=2 queue_depth=0 dropped=0"));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(aspect_transport_identity_sync_encodes_bra2) {
+    AspectTransportFixture fixture;
+    CoreAppNetAspectTestView view;
+    ASSERT_TRUE(aspect_fixture_start_identity(&fixture, "core_app_aspect_identity_sync.port", true));
+    ASSERT_TRUE(aspect_fixture_open(&fixture, 0x6411u));
+    ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x6411u),
+              BREAK_RUNTIME_OK);
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakConnectionKey outbound_key = 0u;
+        BreakNetOwnedMessage outbound;
+        BreakReplicationFragment decoded;
+        ASSERT_EQ(break_net_reactor_poll_outbound_for_test(fixture.reactor, &outbound_key,
+                                                           &outbound),
+                  BREAK_NET_EVENT_OK);
+        ASSERT_EQ(outbound_key, 0x6411u);
+        ASSERT_EQ(outbound.message_id, BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT);
+        ASSERT_EQ(outbound.protocol_version, BREAK_REPLICATION_WIRE_VERSION);
+        ASSERT_EQ(break_replication_wire_decode(outbound.data, outbound.size, &decoded),
+                  BREAK_REPLICATION_FRAGMENT_OK);
+        ASSERT_EQ(decoded.fragment_count, 1u);
+        ASSERT_TRUE(decoded.size > 4u);
+        ASSERT_TRUE(memcmp(decoded.data, "BRA2", 4u) == 0);
+        break_net_message_release(&outbound);
+    }
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(
+                  fixture.reactor, &(BreakConnectionKey){0u}, &(BreakNetOwnedMessage){0}),
+              BREAK_NET_EVENT_EMPTY);
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.sent_fragments, 2u);
+    ASSERT_EQ(fixture.hooks.stop_admission(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.hooks.stop_producers(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.hooks.drain(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
     aspect_fixture_dispose(&fixture);
 }
 
@@ -12565,6 +12668,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_context_hooks_are_default_off);
     RUN_TEST(level_user_prediction_context_uses_real_physics_and_reactor);
     RUN_TEST(combat_configuration_requires_aspect_replication);
+    RUN_TEST(aspect_identity_configuration_requires_aspect_replication);
     RUN_TEST(combat_projectile_configuration_requires_combat);
     RUN_TEST(combat_projectile_damage_drop_fields_append_to_net_transport_config);
     RUN_TEST(combat_projectile_damage_drop_configuration);
@@ -12574,9 +12678,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(combat_projectile_launch_trace_is_incremental_across_levels);
     RUN_TEST(aspect_transport_default_off_creates_no_state_or_trace);
     RUN_TEST(aspect_transport_open_copies_fixed_pod_objects);
+    RUN_TEST(aspect_transport_identity_binds_fixed_objects_and_preserves_atomic_inbound);
     RUN_TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store);
     RUN_TEST(aspect_transport_tick_expires_partial_inbound);
     RUN_TEST(aspect_transport_sync_counts_sends_and_close_releases_connection);
+    RUN_TEST(aspect_transport_identity_sync_encodes_bra2);
     RUN_TEST(aspect_transport_initial_snapshot_overload_blocks_brfg_until_success);
     RUN_TEST(aspect_transport_initial_snapshot_encode_failure_blocks_brfg_until_success);
     RUN_TEST(aspect_transport_second_welcome_does_not_delay_established_peer);

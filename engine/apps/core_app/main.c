@@ -83,6 +83,7 @@ static void print_help(void) {
          "  --net-poll-ms 0..100\n"
          "  --voice-relay\n"
          "  --aspect-replication\n"
+         "  --aspect-identity (requires --aspect-replication)\n"
          "  --combat (requires --network --aspect-replication)\n"
          "  --world-replication\n"
          "  --world-identity (requires --world-replication)\n"
@@ -842,6 +843,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if (strcmp(argv[i], "--aspect-replication") == 0) {
             net_config.aspect_replication = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--aspect-identity") == 0) {
+            net_config.aspect_identity = true;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--combat") == 0) {
             config.combat = true;
             net_config.combat = true;
@@ -1084,6 +1088,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
             return cli_error("--connect conflicts with server-only options");
         }
     }
+    if (!remote_endpoint && net_config.aspect_identity && !net_config.aspect_replication)
+        return cli_error("--aspect-identity requires --aspect-replication");
     if (projectile_drop_option_seen && !net_config.combat_projectile)
         return cli_error("--combat-projectile-damage-drop requires --combat-projectile");
     if (spread_seed_option_seen && !spread_option_seen)
