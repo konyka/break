@@ -805,10 +805,13 @@ BreakRuntimeError break_aspect_apply(BreakAspectStore *store,
     BreakRuntimeError result;
     u64 schema_hash;
     u64 object_id;
+    u64 persistent_id = 0u;
     u64 revision;
     u64 mask;
     u64 new_active;
     u64 packet_hash;
+    bool bra2;
+    bool bind_after;
     u8 kind;
     u32 aspect_id;
     if (!aspect_owner(store)) return BREAK_RUNTIME_REJECTED;
@@ -818,11 +821,21 @@ BreakRuntimeError break_aspect_apply(BreakAspectStore *store,
     reader.position = 0u;
     {
         char magic[4];
-        if (!read_bytes(&reader, magic, sizeof(magic)) ||
-            memcmp(magic, "BRA1", sizeof(magic)) != 0 ||
-            !read_u64(&reader, &schema_hash) ||
+        if (!read_bytes(&reader, magic, sizeof(magic))) return BREAK_RUNTIME_INVALID;
+        bra2 = memcmp(magic, "BRA2", sizeof(magic)) == 0;
+        if (!bra2 && memcmp(magic, "BRA1", sizeof(magic)) != 0) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        if (!read_u64(&reader, &schema_hash) ||
             schema_hash != break_aspect_schema_hash(store) ||
-            !read_u64(&reader, &object_id) || !read_varint(&reader, &revision) ||
+            !read_u64(&reader, &object_id)) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        if (bra2 && (!store->persistent_identity ||
+                     !read_u64(&reader, &persistent_id) || persistent_id == 0u)) {
+            return BREAK_RUNTIME_INVALID;
+        }
+        if (!read_varint(&reader, &revision) ||
             !read_u8(&reader, &kind) || !read_varint(&reader, &mask)) {
             return BREAK_RUNTIME_INVALID;
         }
@@ -835,6 +848,14 @@ BreakRuntimeError break_aspect_apply(BreakAspectStore *store,
     handle.generation = (u32)(object_id >> 32u);
     result = find_object(store, handle, &object);
     if (result != BREAK_RUNTIME_OK) return result;
+    bind_after = bra2 && object->persistent_id == 0u;
+    if (bra2 && !bind_after && object->persistent_id != persistent_id) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    if (bra2) {
+        AspectObject *other = find_live_identity(store, persistent_id, NULL);
+        if (other && other != object) return BREAK_RUNTIME_INVALID;
+    }
     packet_hash = hash_packet(packet, size);
     if (revision < object->record_epoch) return BREAK_RUNTIME_STALE;
     if (revision == object->record_epoch) {
@@ -848,6 +869,7 @@ BreakRuntimeError break_aspect_apply(BreakAspectStore *store,
         object->dormant = true;
         object->record_epoch = revision;
         object->record_hash = packet_hash;
+        if (bind_after) object->persistent_id = persistent_id;
         return BREAK_RUNTIME_OK;
     }
     if (kind == BREAK_ASPECT_DIRTY && !mask) return BREAK_RUNTIME_STALE;
@@ -880,5 +902,6 @@ BreakRuntimeError break_aspect_apply(BreakAspectStore *store,
     object->active_mask = new_active;
     object->record_epoch = revision;
     object->record_hash = packet_hash;
+    if (bind_after) object->persistent_id = persistent_id;
     return BREAK_RUNTIME_OK;
 }

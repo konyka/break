@@ -686,6 +686,364 @@ TEST(aspect_identity_rejects_disabled_conflicting_and_stale_handles)
     destroy_pair(&pair);
 }
 
+static usize aspect_bra1_from_bra2(const u8 *bra2, usize bra2_size, u8 *bra1)
+{
+    memcpy(bra1, bra2, 20u);
+    memmove(bra1 + 20u, bra2 + 28u, bra2_size - 28u);
+    memcpy(bra1, "BRA1", 4u);
+    return bra2_size - 8u;
+}
+
+TEST(aspect_bra2_apply_binds_identity_and_rejects_mismatch_atomically)
+{
+    AspectPair pair;
+    BreakOnlineHandle found = {0, 0};
+    u8 baseline[256];
+    u8 dirty[256];
+    u8 conflict[256];
+    usize baseline_size = 0u;
+    usize dirty_size = 0u;
+    const u64 id = UINT64_C(0x0102030405060708);
+    u32 health = 0u;
+    ASSERT_TRUE(make_identity_pair(&pair));
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 300u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 1u, baseline, sizeof(baseline), &baseline_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(baseline, "BRA2", 4u) == 0);
+    ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.remote, id, &found), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == pair.object.index && found.generation == pair.object.generation);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 7u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object, UINT64_C(1) << 1u,
+                  BREAK_ASPECT_DIRTY, 2u, dirty, sizeof(dirty), &dirty_size),
+              BREAK_RUNTIME_OK);
+    memcpy(conflict, dirty, dirty_size);
+    conflict[20] ^= 0x80u;
+    ASSERT_EQ(break_aspect_apply(pair.remote, conflict, dirty_size), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    destroy_pair(&pair);
+}
+
+TEST(aspect_bra2_apply_rejects_disabled_store_without_record)
+{
+    AspectPair source;
+    AspectPair disabled;
+    u8 baseline[256];
+    usize baseline_size = 0u;
+    const u64 id = UINT64_C(41);
+    ASSERT_TRUE(make_identity_pair(&source));
+    ASSERT_TRUE(make_pair(&disabled));
+    ASSERT_EQ(break_aspect_object_bind_identity(source.authoritative, source.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_u32(source.authoritative, source.object, 2u, 300u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  source.authoritative, source.object,
+                  break_aspect_active_mask(source.authoritative, source.object),
+                  BREAK_ASPECT_BASELINE, 1u, baseline, sizeof(baseline), &baseline_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(baseline, "BRA2", 4u) == 0);
+    ASSERT_EQ(break_aspect_apply(disabled.remote, baseline, baseline_size),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(disabled.remote, disabled.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(disabled.remote, disabled.object), 0u);
+    ASSERT_EQ(break_aspect_active_mask(disabled.remote, disabled.object), 0u);
+    ASSERT_EQ(break_aspect_apply(source.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(source.remote, source.object), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(source.remote, source.object), 1u);
+    destroy_pair(&disabled);
+    destroy_pair(&source);
+}
+
+TEST(aspect_bra2_malformed_first_records_allow_valid_retry)
+{
+    AspectPair pair;
+    u8 packet[256];
+    u8 malformed[256];
+    usize packet_size = 0u;
+    const u64 id = UINT64_C(42);
+    u32 health = 0u;
+    ASSERT_TRUE(make_identity_pair(&pair));
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 300u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 1u, packet, sizeof(packet), &packet_size),
+              BREAK_RUNTIME_OK);
+
+    memcpy(malformed, packet, packet_size);
+    memset(malformed + 20u, 0, 8u);
+    ASSERT_EQ(break_aspect_apply(pair.remote, malformed, packet_size), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_active_mask(pair.remote, pair.object), 0u);
+
+    ASSERT_EQ(break_aspect_apply(pair.remote, packet, packet_size - 1u),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_active_mask(pair.remote, pair.object), 0u);
+
+    memcpy(malformed, packet, packet_size);
+    malformed[packet_size] = 0u;
+    ASSERT_EQ(break_aspect_apply(pair.remote, malformed, packet_size + 1u),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_active_mask(pair.remote, pair.object), 0u);
+
+    memcpy(malformed, packet, packet_size);
+    malformed[30] = 16u;
+    ASSERT_EQ(break_aspect_apply(pair.remote, malformed, packet_size), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_active_mask(pair.remote, pair.object), 0u);
+
+    memcpy(malformed, packet, packet_size);
+    malformed[31] = 0x80u;
+    malformed[32] = 0x80u;
+    malformed[33] = 0x80u;
+    malformed[34] = 0x80u;
+    malformed[35] = 0x10u;
+    ASSERT_EQ(break_aspect_apply(pair.remote, malformed, packet_size + 3u),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_active_mask(pair.remote, pair.object), 0u);
+
+    ASSERT_EQ(break_aspect_apply(pair.remote, packet, packet_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    destroy_pair(&pair);
+}
+
+TEST(aspect_bra2_apply_rejects_identity_owned_by_another_live_handle)
+{
+    AspectPair pair;
+    BreakOnlineHandle other;
+    BreakOnlineHandle found = {0, 0};
+    u8 packet[256];
+    usize packet_size = 0u;
+    const u64 id = UINT64_C(43);
+    u32 health = 0u;
+    ASSERT_TRUE(make_identity_pair(&pair));
+    ASSERT_EQ(break_aspect_object_create(pair.remote, &other), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.remote, other, id), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 300u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 1u, packet, sizeof(packet), &packet_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, packet, packet_size), BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_active_mask(pair.remote, pair.object), 0u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health),
+              BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, other), id);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.remote, id, &found), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == other.index && found.generation == other.generation);
+    ASSERT_EQ(break_aspect_object_destroy(pair.remote, other), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, packet, packet_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.remote, id, &found), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == pair.object.index && found.generation == pair.object.generation);
+    destroy_pair(&pair);
+}
+
+TEST(aspect_bra2_stale_conflict_and_replay_preserve_committed_record)
+{
+    AspectPair pair;
+    u8 baseline[256];
+    u8 stale[256];
+    u8 conflict[256];
+    usize baseline_size = 0u;
+    usize stale_size = 0u;
+    usize conflict_size = 0u;
+    const u64 id = UINT64_C(44);
+    u32 health = 0u;
+    ASSERT_TRUE(make_identity_pair(&pair));
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 300u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 2u, baseline, sizeof(baseline), &baseline_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 1u, stale, sizeof(stale), &stale_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, stale, stale_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 2u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 301u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 2u, conflict, sizeof(conflict), &conflict_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, conflict, conflict_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 2u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+
+    ASSERT_EQ(break_aspect_apply(pair.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 2u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    destroy_pair(&pair);
+}
+
+TEST(aspect_bra2_control_first_record_commits_identity_and_bra1_preserves_it)
+{
+    u32 control_index;
+    for (control_index = 0u; control_index < 2u; ++control_index) {
+        AspectPair pair;
+        u8 control[64];
+        u8 malformed[64];
+        u8 baseline[256];
+        u8 bra1[256];
+        usize control_size = 0u;
+        usize baseline_size = 0u;
+        usize bra1_size;
+        const u64 id = UINT64_C(45);
+        u8 kind = control_index == 0u ? BREAK_ASPECT_DORMANT : BREAK_ASPECT_DESTROY;
+        u32 health = 0u;
+        ASSERT_TRUE(make_identity_pair(&pair));
+        ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+                  BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 300u),
+                  BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_encode_with_epoch(
+                      pair.authoritative, pair.object, 0u, kind, 1u,
+                      control, sizeof(control), &control_size),
+                  BREAK_RUNTIME_OK);
+        memcpy(malformed, control, control_size);
+        malformed[control_size - 1u] = 1u;
+        ASSERT_EQ(break_aspect_apply(pair.remote, malformed, control_size),
+                  BREAK_RUNTIME_INVALID);
+        ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), 0u);
+        ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 0u);
+
+        ASSERT_EQ(break_aspect_apply(pair.remote, control, control_size), BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+        ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 1u);
+        ASSERT_EQ(break_aspect_active_mask(pair.remote, pair.object), 0u);
+
+        ASSERT_EQ(break_aspect_encode_with_epoch(
+                      pair.authoritative, pair.object,
+                      break_aspect_active_mask(pair.authoritative, pair.object),
+                      BREAK_ASPECT_BASELINE, 2u,
+                      baseline, sizeof(baseline), &baseline_size),
+                  BREAK_RUNTIME_OK);
+        ASSERT_TRUE(baseline_size > 28u);
+        bra1_size = aspect_bra1_from_bra2(baseline, baseline_size, bra1);
+        ASSERT_EQ(break_aspect_apply(pair.remote, bra1, bra1_size), BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+        ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, pair.object), 2u);
+        ASSERT_EQ(break_aspect_get_u32(pair.remote, pair.object, 2u, &health),
+                  BREAK_RUNTIME_OK);
+        ASSERT_EQ(health, 300u);
+        destroy_pair(&pair);
+    }
+}
+
+TEST(aspect_bra2_gen2_rebinds_identity_and_rejects_gen1_packet)
+{
+    AspectPair pair;
+    BreakOnlineHandle gen2;
+    BreakOnlineHandle found = {0, 0};
+    u8 gen1_packet[256];
+    u8 gen2_packet[256];
+    usize gen1_size = 0u;
+    usize gen2_size = 0u;
+    const u64 id = UINT64_C(46);
+    u32 health = 0u;
+    ASSERT_TRUE(make_identity_pair(&pair));
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, pair.object, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, pair.object, 2u, 1u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, pair.object,
+                  break_aspect_active_mask(pair.authoritative, pair.object),
+                  BREAK_ASPECT_BASELINE, 1u,
+                  gen1_packet, sizeof(gen1_packet), &gen1_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, gen1_packet, gen1_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, pair.object), id);
+    ASSERT_EQ(break_aspect_object_destroy(pair.authoritative, pair.object), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_destroy(pair.remote, pair.object), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_create(pair.authoritative, &gen2), BREAK_RUNTIME_OK);
+    ASSERT_EQ(gen2.index, pair.object.index);
+    ASSERT_EQ(gen2.generation, 2u);
+    ASSERT_EQ(break_aspect_object_adopt(pair.remote, gen2), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, gen2), 0u);
+    ASSERT_EQ(break_aspect_object_bind_identity(pair.authoritative, gen2, id),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_u32(pair.authoritative, gen2, 2u, 2u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  pair.authoritative, gen2,
+                  break_aspect_active_mask(pair.authoritative, gen2),
+                  BREAK_ASPECT_BASELINE, 1u,
+                  gen2_packet, sizeof(gen2_packet), &gen2_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(pair.remote, gen2_packet, gen2_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, gen2), id);
+    ASSERT_EQ(break_aspect_object_find_identity(pair.remote, id, &found), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == gen2.index && found.generation == gen2.generation);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, gen2), 1u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, gen2, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 2u);
+
+    ASSERT_EQ(break_aspect_apply(pair.remote, gen1_packet, gen1_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_identity(pair.remote, gen2), id);
+    ASSERT_EQ(break_aspect_object_record_epoch(pair.remote, gen2), 1u);
+    ASSERT_EQ(break_aspect_get_u32(pair.remote, gen2, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 2u);
+    destroy_pair(&pair);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_health_delta_has_hand_derived_mask_and_varint);
     RUN_TEST(aspect_malformed_delta_never_partially_mutates_remote);
@@ -702,4 +1060,11 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_record_epoch_tracks_remote_records_not_local_revision);
     RUN_TEST(aspect_identity_binding_and_bra2_golden_packet);
     RUN_TEST(aspect_identity_rejects_disabled_conflicting_and_stale_handles);
+    RUN_TEST(aspect_bra2_apply_binds_identity_and_rejects_mismatch_atomically);
+    RUN_TEST(aspect_bra2_apply_rejects_disabled_store_without_record);
+    RUN_TEST(aspect_bra2_malformed_first_records_allow_valid_retry);
+    RUN_TEST(aspect_bra2_apply_rejects_identity_owned_by_another_live_handle);
+    RUN_TEST(aspect_bra2_stale_conflict_and_replay_preserve_committed_record);
+    RUN_TEST(aspect_bra2_control_first_record_commits_identity_and_bra1_preserves_it);
+    RUN_TEST(aspect_bra2_gen2_rebinds_identity_and_rejects_gen1_packet);
 TEST_MAIN_END()
