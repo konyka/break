@@ -975,6 +975,8 @@ jobs:
     # 证据；MoltenVK 后端（schema backend=vulkan-moltenvk）。
     name: macOS Cocoa + MoltenVK (Clang)
     runs-on: macos-15
+    env:
+      TMPDIR: /tmp
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
@@ -1347,6 +1349,8 @@ jobs:
     # 真机/self-hosted runner 上 graphics 全绿才标 GPU_RUNTIME。
     name: macOS native Metal (Clang)
     runs-on: macos-15
+    env:
+      TMPDIR: /tmp
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
@@ -1430,6 +1434,8 @@ jobs:
   snowflake-replication-macos:
     name: macOS Snowflake replication (Clang)
     runs-on: macos-15
+    env:
+      TMPDIR: /tmp
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6

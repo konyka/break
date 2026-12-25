@@ -510,6 +510,15 @@ foreach(remote_count IN ITEMS "Total Tests: 77" "0 tests failed out of 77")
     endif()
 endforeach()
 
+foreach(macos_job IN ITEMS lane-native-surface-cocoa lane-gpu-runtime-macos-metal
+        snowflake-replication-macos)
+    extract_job("${macos_job}" macos_block)
+    string(FIND "${macos_block}" "\n    env:\n      TMPDIR: /tmp\n" macos_tmpdir)
+    if(macos_tmpdir EQUAL -1)
+        fail("${macos_job} must set TMPDIR=/tmp for bounded test paths")
+    endif()
+endforeach()
+
 get_property(failure_lines GLOBAL PROPERTY CI_EXECUTION_CONTRACT_FAILURES)
 if(failure_lines)
     string(REPLACE ";" "\n" failures "${failure_lines}")
