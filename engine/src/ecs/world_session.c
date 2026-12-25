@@ -17,6 +17,7 @@
 typedef struct {
     u64 delta_id;
     BreakWorldSnapshot *target;
+    BreakNetEntityMap *identity;
     size_t packet_bytes;
 } BreakWorldSessionHistoryEntry;
 
@@ -25,6 +26,7 @@ typedef struct {
     bool full;
     u64 delta_id;
     BreakWorldSnapshot *target;
+    BreakNetEntityMap *identity;
     BreakReplicationFragment *fragments;
     size_t fragment_count;
     size_t next_fragment;
@@ -37,6 +39,7 @@ typedef struct {
     BreakConnectionKey key;
     BreakWorldSnapshot *baseline;
     BreakWorldSnapshot *confirmed;
+    BreakNetEntityMap *confirmed_identity;
     BreakNetEntityMap *identity_map;
     BreakWorldSessionHistoryEntry *history;
     size_t history_count;
@@ -70,6 +73,7 @@ struct BreakWorldSession {
     u32 identity_capacity;
     u64 identity_first_id;
     u32 identity_world_key;
+    const BreakNetEntityMap *identity_publisher;
     size_t applied_packets;
     size_t need_full_packets;
     size_t rejected_packets;
@@ -136,13 +140,16 @@ static void world_session_clear_attempt(BreakWorldSessionAttempt *attempt)
     break_replication_fragments_free(attempt->fragments, attempt->fragment_count);
     free(attempt->payload);
     break_world_snapshot_release(attempt->target);
+    break_net_entity_map_destroy(attempt->identity);
     memset(attempt, 0, sizeof(*attempt));
 }
 
 static void world_session_clear_history(BreakWorldSessionConnection *connection)
 {
-    for (size_t i = 0u; i < connection->history_count; ++i)
+    for (size_t i = 0u; i < connection->history_count; ++i) {
         break_world_snapshot_release(connection->history[i].target);
+        break_net_entity_map_destroy(connection->history[i].identity);
+    }
     if (connection->history && connection->history_count != 0u) {
         memset(connection->history, 0,
                connection->history_count * sizeof(connection->history[0]));
@@ -156,6 +163,7 @@ static void world_session_release_connection(BreakWorldSessionConnection *connec
     break_net_entity_map_destroy(connection->identity_map);
     break_world_snapshot_release(connection->baseline);
     break_world_snapshot_release(connection->confirmed);
+    break_net_entity_map_destroy(connection->confirmed_identity);
     world_session_clear_attempt(&connection->attempt);
     world_session_clear_history(connection);
     free(connection->history);
@@ -210,6 +218,7 @@ BreakWorldSession *break_world_session_create(const BreakWorldSessionConfig *con
     session->identity_world_key = config->identity_world_key != 0u
                                       ? config->identity_world_key
                                       : 1u;
+    session->identity_publisher = config->identity_publisher;
     bridge_config = config->bridge;
     bridge_config.message_id = BREAK_NET_MESSAGE_ID_WORLD_DELTA;
     session->bridge = break_replication_session_bridge_create(&bridge_config);
@@ -255,8 +264,10 @@ bool break_world_session_rebaseline(BreakWorldSession *session, u64 level_genera
         world_session_clear_history(state);
         break_world_snapshot_release(state->baseline);
         break_world_snapshot_release(state->confirmed);
+        break_net_entity_map_destroy(state->confirmed_identity);
         state->baseline = NULL;
         state->confirmed = NULL;
+        state->confirmed_identity = NULL;
         state->next_delta_id = 1u;
         state->force_full = true;
         state->need_full_pending = false;
@@ -675,9 +686,13 @@ bool break_world_session_handle_control(BreakConnectionKey connection,
     break_world_snapshot_retain(state->history[ack_index].target);
     break_world_snapshot_release(state->confirmed);
     state->confirmed = state->history[ack_index].target;
+    break_net_entity_map_destroy(state->confirmed_identity);
+    state->confirmed_identity = state->history[ack_index].identity;
+    state->history[ack_index].identity = NULL;
     for (size_t i = 0u; i <= ack_index; ++i) {
         released_bytes += state->history[i].packet_bytes;
         break_world_snapshot_release(state->history[i].target);
+        break_net_entity_map_destroy(state->history[i].identity);
     }
     memmove(state->history, state->history + ack_index + 1u,
             (state->history_count - ack_index - 1u) * sizeof(state->history[0]));
@@ -708,8 +723,120 @@ static bool world_session_encode_message(BreakWorldDeltaWire *message,
     return true;
 }
 
+static int world_session_identity_compare(const void *left, const void *right)
+{
+    const BreakWorldDeltaWireIdentityRecord *a =
+        (const BreakWorldDeltaWireIdentityRecord *)left;
+    const BreakWorldDeltaWireIdentityRecord *b =
+        (const BreakWorldDeltaWireIdentityRecord *)right;
+    if (a->identity < b->identity) return -1;
+    if (a->identity > b->identity) return 1;
+    return 0;
+}
+
+static bool world_session_identity_sorted(
+    const BreakNetEntityMap *map, BreakWorldDeltaWireIdentityRecord **out_records,
+    u32 *out_count)
+{
+    BreakNetEntityMapStats stats;
+    BreakWorldDeltaWireIdentityRecord *records = NULL;
+    *out_records = NULL;
+    *out_count = 0u;
+    if (!map || break_net_entity_map_stats(map, &stats) != BREAK_NET_ENTITY_OK) return false;
+    if (stats.bound != 0u) {
+        records = (BreakWorldDeltaWireIdentityRecord *)calloc(stats.bound, sizeof(*records));
+        if (!records) return false;
+        for (u32 i = 0u; i < stats.bound; ++i) {
+            u32 world_key = 0u;
+            records[i].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+            if (break_net_entity_map_binding_at(map, i, &records[i].identity, &world_key,
+                                                &records[i].entity) != BREAK_NET_ENTITY_OK) {
+                free(records);
+                return false;
+            }
+        }
+        qsort(records, stats.bound, sizeof(*records), world_session_identity_compare);
+    }
+    *out_records = records;
+    *out_count = stats.bound;
+    return true;
+}
+
+static bool world_session_encode_identity_full(BreakWorldDeltaWire *message,
+                                               const BreakNetEntityMap *target)
+{
+    if (!target) return false;
+    message->version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message->identity_hash = break_net_entity_map_binding_hash(target);
+    if (message->identity_hash == 0u) return false;
+    return world_session_identity_sorted(target, &message->identity_records,
+                                         &message->identity_record_count);
+}
+
+static bool world_session_encode_identity_delta(BreakWorldDeltaWire *message,
+                                                const BreakNetEntityMap *base,
+                                                const BreakNetEntityMap *target)
+{
+    BreakWorldDeltaWireIdentityRecord *base_records = NULL;
+    BreakWorldDeltaWireIdentityRecord *target_records = NULL;
+    BreakWorldDeltaWireIdentityRecord *records = NULL;
+    u32 base_count = 0u;
+    u32 target_count = 0u;
+    size_t capacity;
+    size_t count = 0u;
+    size_t base_index = 0u;
+    size_t target_index = 0u;
+    bool ok = false;
+    if (!base || !target) return false;
+    message->version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
+    message->identity_hash = break_net_entity_map_binding_hash(target);
+    if (message->identity_hash == 0u ||
+        !world_session_identity_sorted(base, &base_records, &base_count) ||
+        !world_session_identity_sorted(target, &target_records, &target_count)) {
+        goto done;
+    }
+    capacity = (size_t)base_count + (size_t)target_count;
+    if (capacity != 0u) {
+        records = (BreakWorldDeltaWireIdentityRecord *)calloc(capacity, sizeof(*records));
+        if (!records) goto done;
+    }
+    while (base_index < base_count || target_index < target_count) {
+        if (target_index == target_count ||
+            (base_index < base_count &&
+             base_records[base_index].identity < target_records[target_index].identity)) {
+            records[count] = base_records[base_index++];
+            records[count].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND;
+            ++count;
+        } else if (base_index == base_count ||
+                   target_records[target_index].identity < base_records[base_index].identity) {
+            records[count++] = target_records[target_index++];
+        } else {
+            const BreakWorldDeltaWireIdentityRecord *before = &base_records[base_index];
+            const BreakWorldDeltaWireIdentityRecord *after = &target_records[target_index];
+            if (before->entity.index != after->entity.index ||
+                before->entity.generation != after->entity.generation) {
+                records[count++] = *after;
+            }
+            ++base_index;
+            ++target_index;
+        }
+    }
+    if (count > BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT) goto done;
+    message->identity_records = records;
+    message->identity_record_count = (u32)count;
+    records = NULL;
+    ok = true;
+
+done:
+    free(records);
+    free(target_records);
+    free(base_records);
+    return ok;
+}
+
 static bool world_session_encode_full(const BreakWorldSession *session,
                                       const BreakWorldSnapshot *target,
+                                      const BreakNetEntityMap *identity,
                                       u8 **out_wire, size_t *out_size)
 {
     BreakWorldDeltaWire message;
@@ -760,7 +887,13 @@ static bool world_session_encode_full(const BreakWorldSession *session,
             }
         }
     }
+    if (session->identity_publisher &&
+        !world_session_encode_identity_full(&message, identity)) {
+        free(message.records);
+        return false;
+    }
     ok = world_session_encode_message(&message, out_wire, out_size);
+    free(message.identity_records);
     free(message.records);
     return ok;
 }
@@ -768,6 +901,8 @@ static bool world_session_encode_full(const BreakWorldSession *session,
 static bool world_session_encode_delta(const BreakWorldSession *session,
                                        const BreakWorldSnapshot *base,
                                        const BreakWorldSnapshot *target,
+                                       const BreakNetEntityMap *base_identity,
+                                       const BreakNetEntityMap *identity,
                                        u8 **out_wire, size_t *out_size)
 {
     BreakWorldDelta *delta = break_world_delta_diff(base, target);
@@ -803,7 +938,14 @@ static bool world_session_encode_delta(const BreakWorldSession *session,
             }
         }
     }
+    if (session->identity_publisher &&
+        !world_session_encode_identity_delta(&message, base_identity, identity)) {
+        free(message.records);
+        break_world_delta_release(delta);
+        return false;
+    }
     ok = world_session_encode_message(&message, out_wire, out_size);
+    free(message.identity_records);
     free(message.records);
     break_world_delta_release(delta);
     return ok;
@@ -824,6 +966,8 @@ static bool world_session_build_attempt_from_snapshot(
 {
     BreakWorldSessionAttempt *attempt = &connection->attempt;
     const BreakWorldSnapshot *base = NULL;
+    const BreakNetEntityMap *base_identity = NULL;
+    BreakNetEntityMap *identity = NULL;
     u8 *wire = NULL;
     size_t wire_size = 0u;
     bool full = connection->force_full || !connection->confirmed;
@@ -836,13 +980,21 @@ static bool world_session_build_attempt_from_snapshot(
     base = connection->history_count != 0u
                ? connection->history[connection->history_count - 1u].target
                : connection->confirmed;
+    base_identity = connection->history_count != 0u
+                        ? connection->history[connection->history_count - 1u].identity
+                        : connection->confirmed_identity;
     if (base && break_world_snapshot_tick(target) <= break_world_snapshot_tick(base) &&
         (strict_tick || !full)) {
         goto invalid;
     }
+    if (session->identity_publisher) {
+        identity = break_net_entity_map_clone(session->identity_publisher);
+        if (!identity) goto invalid;
+    }
     if (!full) {
         if (!base) goto invalid;
-        if (!world_session_encode_delta(session, base, target, &wire, &wire_size) ||
+        if (!world_session_encode_delta(session, base, target, base_identity, identity,
+                                        &wire, &wire_size) ||
             wire_size > session->packet_byte_limit ||
             world_session_history_would_exceed(session, connection, wire_size)) {
             free(wire);
@@ -851,7 +1003,9 @@ static bool world_session_build_attempt_from_snapshot(
             full = true;
         }
     }
-    if (full && !world_session_encode_full(session, target, &wire, &wire_size)) goto invalid;
+    if (full && !world_session_encode_full(session, target, identity, &wire, &wire_size)) {
+        goto invalid;
+    }
     if (wire_size == 0u || wire_size > session->packet_byte_limit ||
         wire_size > session->history_byte_limit || connection->next_delta_id == 0u) {
         goto invalid;
@@ -861,9 +1015,11 @@ static bool world_session_build_attempt_from_snapshot(
     attempt->full = full;
     attempt->delta_id = connection->next_delta_id;
     attempt->target = target;
+    attempt->identity = identity;
     attempt->packet_bytes = wire_size;
     attempt->payload = wire;
     target = NULL;
+    identity = NULL;
     wire = NULL;
     fragment_result = break_replication_fragment_payload(
         attempt->delta_id,
@@ -883,6 +1039,7 @@ static bool world_session_build_attempt_from_snapshot(
 
 invalid:
     free(wire);
+    break_net_entity_map_destroy(identity);
     break_world_snapshot_release(target);
     return false;
 }
@@ -903,13 +1060,17 @@ static BreakNetSendResult world_session_resume_attempt(
     if (attempt->full) {
         world_session_clear_history(connection);
         break_world_snapshot_release(connection->confirmed);
+        break_net_entity_map_destroy(connection->confirmed_identity);
         connection->confirmed = NULL;
+        connection->confirmed_identity = NULL;
         connection->force_full = false;
     }
     connection->history[connection->history_count].delta_id = attempt->delta_id;
     connection->history[connection->history_count].target = attempt->target;
+    connection->history[connection->history_count].identity = attempt->identity;
     connection->history[connection->history_count].packet_bytes = attempt->packet_bytes;
     attempt->target = NULL;
+    attempt->identity = NULL;
     connection->history_count++;
     connection->history_bytes += attempt->packet_bytes;
     if (attempt->full) {

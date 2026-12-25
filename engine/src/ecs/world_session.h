@@ -27,6 +27,7 @@ typedef struct {
     u32 identity_capacity;
     u64 identity_first_id;
     u32 identity_world_key;
+    const BreakNetEntityMap *identity_publisher;
 } BreakWorldSessionConfig;
 
 #define BREAK_WORLD_SESSION_CONTROL_WIRE_SIZE 32u

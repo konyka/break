@@ -33,7 +33,7 @@
 
 - [ ] **Step 1: 先添加连续未 ACK 的发布 RED**
 
-在 `test_world_session_loopback.c` 新增 `world_session_publisher_uses_matching_world_and_identity_baselines`。以 id 100→`{1,1}`、200→`{2,1}` 为初始 map，S2 把 100 重绑到 `{2,1}`，S3 再新增 300→`{1,1}` 并移除 200。发布后逐一捕获三个 attempt，要求：
+在 `test_world_session_loopback.c` 新增 `world_session_publisher_uses_matching_world_and_identity_baselines`。以 id 100→`{1,1}`、200→`{2,1}` 为初始 map，S2 把 100 重绑到空闲的 `{3,1}`，S3 再新增 300→`{1,1}` 并移除 200。发布后逐一捕获三个 attempt，要求：
 
 ```c
 static bool has_bind(const BreakWorldDeltaWire *m, BreakNetEntityId id, Entity entity) {
