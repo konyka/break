@@ -17991,3 +17991,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **全分支审查**：Tasks 1–4 均有独立 Spec/Quality 审查；最终 `9b7592de..c4fefe83` whole-branch review 为 **Ready to merge: Yes（scoped）**，无 Critical/Important。enabled-but-unbound BRA1 golden 与 bridge drained/multi-fragment/wrapped-queue 直测两个 deferred Minor 均被最终 reviewer 逐项判定可安全延期，不是隐藏发现。
 - **最终 HEAD archive**：`c4fefe83` 上 compat **49.20 秒**、ctest-config **178.37 秒**，合计 **2/2 PASS（178.38 秒）**，0 FAIL。纯收据提交自身的 archive 和远端工作流另行核对，不预写结果。
 - **仍开放**：core_app aspect 生产启用、跨 World/跨 handle 迁移、共享 live World、QNX、`#326`、QUIC/Snowflake 远端实际验收和完整 CryENGINE parity；本切片完成不关闭长期目标。
+
+### 合并与远端收据
+
+- **集成本地复验**：远端基线新增 `2a483c5a`（仅 Win32 style layout），普通合并为 `8421bc58` 后完整构建成功，合并结果 CTest **728 = 724 PASS + 4 SKIP + 0 FAIL（462.93 秒）**。最终收据 HEAD `6294647f` 的 compat/config archive **2/2 PASS（179.22 秒）**。`master` 已普通 fast-forward 到 `8421bc583576a1c800335f339de730dd0ae1f8fe`，`ls-remote` 一致，未强推。
+- **主 CI**：run `51806325490` 整体 completed/failure，实际 **22 success + 3 skipped + 3 cancelled，0 个产品失败 job**。Cocoa+MoltenVK 成功；Redis `160160867491`、native Metal `160160867569`、iOS `160160867573` 均 cancelled 且零步骤，相关平台验收 NOT RUN。macOS Snowflake `160160867631` 虽整体 success，但依赖不可用，checkout/build/test 全 skipped，远端 Snowflake 网络验收仍 NOT RUN。
+- **Windows/Proton/QUIC**：Windows `51806325397` 与 Proton `51808733176` 均 completed/success；该 SHA 没有 QUIC run，QUIC NOT RUN。纯收据提交自身的远端工作流按实际结果核对，不再循环追加收据。
