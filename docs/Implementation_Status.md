@@ -18062,3 +18062,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **边界**：生产 remote 不预绑 1/2，BRCE target、projectile、Aspect apply/drain 和 convergence 断言均保留。动态迁移、共享 live World、跨机、QNX、`#326` 和完整 CryENGINE parity 继续开放；sanitizer、完整 CTest/fuzz、最终合同和远端工作流在实际执行后追加。
 - **最终审查与 sanitizer**：whole-branch review 无 Critical/Important，另发现身份 `2` 可能前缀匹配 `20` 的 Minor；`b97c9e8b` 对启用/默认身份尾部都加入换行边界，五个生产场景 **5/5 PASS（3.98 秒）**。scoped 复审为 **ADDRESSED、Ready: Yes**，无新问题。Clang ASan+UBSan+LSan 下新项、原 default 和 canonical identity 最终复跑 **3/3 PASS（4.29 秒）**，无诊断。首次全量在旧断言已跑过关键场景后被主动取消，不计通过；最终完整结果只取修正后的全新运行。
 - **完整普通门禁**：最终修正后的默认全部目标与 30 个显式 fuzz target 构建成功，fresh 未过滤 OpenGL/fuzz CTest 为 **731 = 727 PASS + 4 个既有条件 SKIP + 0 FAIL（476.04 秒）**，fuzz label **37/37**。SKIP 为 D3D12 dependency gate 和三个 core_app NM 能力合同，不计执行通过，无意外 Not Run。最终合同与远端结果按实际执行追加。
+
+### 最终合同与远端收据
+
+- **HEAD 合同与推送**：`211a5556` 的七项仓库/CI 合同 **7/7 PASS（172.83 秒）**，包括最终 HEAD archive。`3d54bc2b..211a5556` 已普通 fast-forward 推送，本地与 `git ls-remote` 均为 `211a55564747568a9633e59118b79e1387138c12`，未强推。
+- **主 CI**：run `51856037616` 整体 `completed/failure`，逐项 **23 success + 3 skipped + 2 cancelled，0 个产品失败 job**。取消项为 macOS native Metal `160319789008` 和 macOS Redis `160319789059`，均零步骤。macOS Snowflake `160319789072` 虽 job success，但依赖 token 不可用，checkout/build/test 全 skipped，80 项远端 Snowflake 实际验收仍 **NOT RUN**。
+- **其它工作流与边界**：Windows D3D12 `51856037539` 和 Proton `51858363710` 均 `completed/success`；QUIC `51856037546` 的 macOS job `160319787974` 零步骤取消，QUIC **NOT RUN**，不能记为产品失败或通过。动态迁移、共享 live World、跨机、QNX、`#326` 和完整 CryENGINE parity 仍开放；本纯收据提交自身工作流不循环追加。
