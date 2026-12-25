@@ -1062,6 +1062,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         remote_config.level_users = net_config.level_users;
         remote_config.world_client_view = net_config.world_client_view;
         remote_config.world_identity = net_config.world_identity;
+        remote_config.aspect_identity = net_config.aspect_identity;
         if (config.voice_mode != CORE_APP_VOICE_OFF && !net_config.voice_relay) {
             return cli_error("--voice=fake|device requires --voice-relay for remote upload");
         }

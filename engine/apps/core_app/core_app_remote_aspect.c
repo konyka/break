@@ -17,6 +17,7 @@ struct CoreAppRemoteAspectReceiver {
     BreakAspectSession *session;
     BreakAspectStore *store;
     BreakConnectionKey connection;
+    BreakOnlineHandle source_handle;
     BreakOnlineHandle target_handle;
     CoreAppRemoteAspectState state;
     u64 initializations;
@@ -30,7 +31,8 @@ static u64 remote_aspect_clock(void *user)
 
 static BreakRuntimeError remote_aspect_store_create(BreakAspectStore **out,
                                                      BreakOnlineHandle source,
-                                                     BreakOnlineHandle target)
+                                                     BreakOnlineHandle target,
+                                                     bool persistent_identity)
 {
     static const BreakAspectSchema schemas[] = {
         {1u, 1u, BREAK_ASPECT_U32, 4u},
@@ -42,7 +44,8 @@ static BreakRuntimeError remote_aspect_store_create(BreakAspectStore **out,
         {7u, 1u, BREAK_ASPECT_I32, 4u},
         {8u, 1u, BREAK_ASPECT_U32, 4u}
     };
-    BreakAspectStoreConfig config = {3u, 16u, REMOTE_ASPECT_PACKET_BYTES, false};
+    BreakAspectStoreConfig config = {3u, 16u, REMOTE_ASPECT_PACKET_BYTES,
+                                     persistent_identity};
     BreakRuntimeError result;
     u32 i;
     *out = NULL;
@@ -91,7 +94,7 @@ static void remote_aspect_project(CoreAppRemoteAspectReceiver *receiver, u64 rec
 BreakRuntimeError core_app_remote_aspect_open(
     CoreAppRemoteAspectReceiver **out, BreakConnectionKey connection,
     BreakNetEntityId source, BreakNetEntityId target,
-    const BreakNetEnvelope *first)
+    const BreakNetEnvelope *first, bool persistent_identity)
 {
     BreakOnlineHandle source_handle = {1u, 1u};
     BreakOnlineHandle target_handle = {2u, 1u};
@@ -108,7 +111,8 @@ BreakRuntimeError core_app_remote_aspect_open(
         target != break_aspect_aoi_id(target_handle)) {
         return BREAK_RUNTIME_INVALID;
     }
-    result = remote_aspect_store_create(&store, source_handle, target_handle);
+    result = remote_aspect_store_create(&store, source_handle, target_handle,
+                                        persistent_identity);
     if (result != BREAK_RUNTIME_OK) return result;
     if (first->message_id != BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT ||
         first->protocol_version != BREAK_REPLICATION_WIRE_VERSION ||
@@ -126,6 +130,7 @@ BreakRuntimeError core_app_remote_aspect_open(
     }
     receiver->store = store;
     receiver->connection = connection;
+    receiver->source_handle = source_handle;
     receiver->target_handle = target_handle;
     receiver->state.target = target;
 
@@ -174,7 +179,7 @@ BreakRuntimeError core_app_remote_aspect_open(
     result = core_app_remote_aspect_accept(receiver, first);
     if (result != BREAK_RUNTIME_OK) {
         core_app_remote_aspect_destroy(receiver);
-        return result;
+        return result == BREAK_RUNTIME_REJECTED ? BREAK_RUNTIME_INVALID : result;
     }
     receiver->initializations = 1u;
     *out = receiver;
@@ -243,6 +248,10 @@ bool core_app_remote_aspect_receiver_state(const CoreAppRemoteAspectReceiver *re
     if (out) memset(out, 0, sizeof(*out));
     if (!receiver || !out) return false;
     *out = receiver->state;
+    out->source_identity = break_aspect_object_identity(receiver->store,
+                                                        receiver->source_handle);
+    out->target_identity = break_aspect_object_identity(receiver->store,
+                                                        receiver->target_handle);
     return true;
 }
 
@@ -265,6 +274,8 @@ void core_app_remote_aspect_write_stats(
         stats->aspect_health = 0;
         stats->aspect_flags = 0u;
         stats->aspect_health_valid = 0u;
+        stats->aspect_source_identity = 0u;
+        stats->aspect_target_identity = 0u;
         return;
     }
     break_aspect_session_stats(receiver->session, &session_stats);
@@ -281,6 +292,10 @@ void core_app_remote_aspect_write_stats(
     stats->aspect_health = receiver->state.valid ? receiver->state.health : 0;
     stats->aspect_flags = receiver->state.valid ? receiver->state.flags : 0u;
     stats->aspect_health_valid = receiver->state.valid;
+    stats->aspect_source_identity = break_aspect_object_identity(receiver->store,
+                                                                 receiver->source_handle);
+    stats->aspect_target_identity = break_aspect_object_identity(receiver->store,
+                                                                 receiver->target_handle);
 }
 
 void core_app_remote_aspect_destroy(CoreAppRemoteAspectReceiver *receiver)

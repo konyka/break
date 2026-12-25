@@ -2158,12 +2158,14 @@ static BreakRuntimeError remote_aspect_envelope(CoreAppRemoteClient *client,
         } else {
             result = core_app_remote_aspect_open(&client->aspect, client->stats.session_id,
                                                  client->combat.source_id,
-                                                 client->combat.target.target, envelope);
+                                                 client->combat.target.target, envelope,
+                                                 client->config.aspect_identity);
         }
 #else
         result = core_app_remote_aspect_open(&client->aspect, client->stats.session_id,
                                              client->combat.source_id,
-                                             client->combat.target.target, envelope);
+                                             client->combat.target.target, envelope,
+                                             client->config.aspect_identity);
 #endif
     } else {
         result = core_app_remote_aspect_accept(client->aspect, envelope);
@@ -3639,7 +3641,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " voice_server_invalid=%llu voice_server_frames=%llu"
             " voice_server_concealed=%llu voice_server_peak=%llu"
             " voice_capture_frames=%llu voice_frames_sent=%llu"
-            " voice_sequence_gaps=%llu voice_send_failures=%llu\n",
+            " voice_sequence_gaps=%llu voice_send_failures=%llu"
+            " aspect_source_identity=%llu aspect_target_identity=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -3738,7 +3741,9 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.voice_capture_frames,
             (unsigned long long)client->stats.voice_frames_sent,
             (unsigned long long)client->stats.voice_sequence_gaps,
-            (unsigned long long)client->stats.voice_send_failures) < 0 &&
+            (unsigned long long)client->stats.voice_send_failures,
+            (unsigned long long)client->stats.aspect_source_identity,
+            (unsigned long long)client->stats.aspect_target_identity) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;

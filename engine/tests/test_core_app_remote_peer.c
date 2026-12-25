@@ -407,6 +407,9 @@ static BreakNetEntityId peer_actor_id(u32 index) {
     return break_aspect_aoi_id(handle);
 }
 
+#define PEER_SOURCE_IDENTITY UINT64_C(0x1122334455667788)
+#define PEER_TARGET_IDENTITY UINT64_C(0x2233445566778899)
+
 static bool peer_encode_combat(BreakCombatEventKind kind, u64 id, u64 level,
                                u64 transaction, i32 health, u8 *payload, usize capacity) {
     BreakCombatEvent event;
@@ -443,7 +446,7 @@ static void peer_aspect_source_destroy(RemoteAspectSource *source) {
     memset(source, 0, sizeof(*source));
 }
 
-static bool peer_aspect_source_init(RemoteAspectSource *source) {
+static bool peer_aspect_source_init(RemoteAspectSource *source, bool persistent_identity) {
     static const BreakAspectSchema schemas[] = {
         {1u, 1u, BREAK_ASPECT_U32, 4u},
         {2u, 1u, BREAK_ASPECT_U32, 4u},
@@ -454,7 +457,7 @@ static bool peer_aspect_source_init(RemoteAspectSource *source) {
         {7u, 1u, BREAK_ASPECT_I32, 4u},
         {8u, 1u, BREAK_ASPECT_U32, 4u},
     };
-    BreakAspectStoreConfig config = {3u, 16u, 2048u, false};
+    BreakAspectStoreConfig config = {3u, 16u, 2048u, persistent_identity};
     memset(source, 0, sizeof(*source));
     source->user = (BreakOnlineHandle){1u, 1u};
     source->chaser = (BreakOnlineHandle){2u, 1u};
@@ -467,6 +470,14 @@ static bool peer_aspect_source_init(RemoteAspectSource *source) {
     }
     if (break_aspect_object_adopt(source->store, source->user) != BREAK_RUNTIME_OK ||
         break_aspect_object_adopt(source->store, source->chaser) != BREAK_RUNTIME_OK) {
+        peer_aspect_source_destroy(source);
+        return false;
+    }
+    if (persistent_identity &&
+        (break_aspect_object_bind_identity(source->store, source->user,
+                                           PEER_SOURCE_IDENTITY) != BREAK_RUNTIME_OK ||
+         break_aspect_object_bind_identity(source->store, source->chaser,
+                                           PEER_TARGET_IDENTITY) != BREAK_RUNTIME_OK)) {
         peer_aspect_source_destroy(source);
         return false;
     }
@@ -486,21 +497,21 @@ static bool peer_send_aspect_fragment(RemoteTestPeer *peer,
                      BREAK_REPLICATION_WIRE_VERSION, wire, wire_size);
 }
 
-static bool peer_send_aspect_record(RemoteTestPeer *peer, RemoteAspectSource *source,
-                                    u8 kind, u64 record_epoch, u64 delta_id,
-                                    i32 health, u32 flags, bool duplicate_first,
-                                    bool wrong_base, bool first_only) {
+static bool peer_send_aspect_object_record(RemoteTestPeer *peer,
+    RemoteAspectSource *source, BreakOnlineHandle object, u8 kind,
+    u64 record_epoch, u64 delta_id, i32 health, u32 flags,
+    bool duplicate_first, bool wrong_base, bool first_only) {
     u8 packet[2048];
     usize packet_size = 0u;
     BreakReplicationFragment *fragments = NULL;
     usize fragment_count = 0u;
-    bool ok = break_aspect_set_i32(source->store, source->chaser, 7u, health) ==
+    bool ok = break_aspect_set_i32(source->store, object, 7u, health) ==
                   BREAK_RUNTIME_OK &&
-              break_aspect_set_u32(source->store, source->chaser, 8u, flags) ==
+              break_aspect_set_u32(source->store, object, 8u, flags) ==
                   BREAK_RUNTIME_OK;
     ok = ok && break_aspect_encode_with_epoch(
-                   source->store, source->chaser,
-                   break_aspect_active_mask(source->store, source->chaser), kind, record_epoch,
+                   source->store, object,
+                   break_aspect_active_mask(source->store, object), kind, record_epoch,
                    packet, sizeof(packet), &packet_size) == BREAK_RUNTIME_OK;
     ok = ok && break_replication_fragment_payload(
                    delta_id, break_aspect_schema_hash(source->store), packet, packet_size, 17u,
@@ -530,6 +541,15 @@ static bool peer_send_aspect_record(RemoteTestPeer *peer, RemoteAspectSource *so
     }
     break_replication_fragments_free(fragments, fragment_count);
     return ok;
+}
+
+static bool peer_send_aspect_record(RemoteTestPeer *peer, RemoteAspectSource *source,
+                                    u8 kind, u64 record_epoch, u64 delta_id,
+                                    i32 health, u32 flags, bool duplicate_first,
+                                    bool wrong_base, bool first_only) {
+    return peer_send_aspect_object_record(peer, source, source->chaser, kind, record_epoch,
+                                          delta_id, health, flags, duplicate_first, wrong_base,
+                                          first_only);
 }
 
 static bool peer_aspect_clock_barrier(RemoteTestPeer *peer) {
@@ -798,8 +818,13 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool combat_aspect_before_snapshot = strcmp(mode, "combat_aspect_before_snapshot") == 0;
     bool combat_aspect_schema_mismatch = strcmp(mode, "combat_aspect_schema_mismatch") == 0;
     bool combat_aspect_trace_failure = strcmp(mode, "combat_aspect_trace_failure") == 0;
+    bool combat_aspect_identity = strcmp(mode, "combat_aspect_identity") == 0;
+    bool combat_aspect_identity_before_snapshot =
+        strcmp(mode, "combat_aspect_identity_before_snapshot") == 0;
+    bool aspect_identity_mode = combat_aspect_identity || combat_aspect_identity_before_snapshot;
     bool aspect_mode = combat_aspect || combat_aspect_before_snapshot ||
-                       combat_aspect_schema_mismatch || combat_aspect_trace_failure;
+                       combat_aspect_schema_mismatch || combat_aspect_trace_failure ||
+                       aspect_identity_mode;
     bool combat_wrong_outer_version = strcmp(mode, "combat_wrong_outer_version") == 0;
     bool combat_truncated = strcmp(mode, "combat_truncated") == 0;
     bool combat_trailing_zero = strcmp(mode, "combat_trailing_zero") == 0;
@@ -842,7 +867,7 @@ static int peer_run(const char *port_path, const char *cert_file,
     bool ok = true;
     RemoteAspectSource aspect_source;
     memset(&aspect_source, 0, sizeof(aspect_source));
-    if (aspect_mode) ok = peer_aspect_source_init(&aspect_source);
+    if (aspect_mode) ok = peer_aspect_source_init(&aspect_source, aspect_identity_mode);
     if (fire_rejected) {
         ok = peer_send_fire_snapshot(&peer, 1u, 1u) &&
              peer_expect_fire(&peer, 1u, 1u, 1u);
@@ -873,6 +898,9 @@ static int peer_run(const char *port_path, const char *cert_file,
                                         2u, 2u, 2u, 0);
             ok = ok && peer_send_snapshot(&peer, 2u, 4u);
         }
+    } else if (combat_aspect_identity_before_snapshot) {
+        ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_BASELINE,
+                                           1u, 1u, 92, 0u, false, false, true);
     } else if (combat_aspect_before_snapshot) {
         ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_BASELINE,
                                            1u, 1u, 93, 0u, false, false, true);
@@ -884,6 +912,24 @@ static int peer_run(const char *port_path, const char *cert_file,
         ok = ok && peer_send_snapshot(&peer, 1u, 1u);
         ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_BASELINE,
                                            1u, 1u, 93, 0u, false, false, false);
+    } else if (combat_aspect_identity) {
+        ok = ok && peer_send_snapshot(&peer, 1u, 1u) && peer_send_full(&peer, 1u, 1u);
+        BreakNetEnvelope ack;
+        if (ok) {
+            ok = peer_next(&peer, &ack) &&
+                 ack.message_id == BREAK_NET_MESSAGE_ID_WORLD_CONTROL;
+        }
+        ok = ok && peer_send_combat(&peer, BREAK_COMBAT_EVENT_SHOT, 1u, 1u, 1u, 0);
+        ok = ok && peer_send_combat(&peer, BREAK_COMBAT_EVENT_DAMAGE, 2u, 1u, 1u, 93);
+        ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_BASELINE,
+                                           1u, 1u, 92, 0u, true, false, false);
+        ok = ok && peer_send_aspect_object_record(&peer, &aspect_source, aspect_source.user,
+                                                  BREAK_ASPECT_BASELINE, 1u, 2u, 92, 0u,
+                                                  false, false, false);
+        ok = ok && peer_send_combat(&peer, BREAK_COMBAT_EVENT_DAMAGE, 3u, 1u, 2u, 92);
+        ok = ok && peer_send_aspect_record(&peer, &aspect_source, BREAK_ASPECT_DIRTY,
+                                           2u, 3u, 92, 0u, false, false, false);
+        ok = ok && peer_aspect_clock_barrier(&peer);
     } else if (combat_aspect) {
         ok = ok && peer_send_snapshot(&peer, 1u, 1u) && peer_send_full(&peer, 1u, 1u);
         BreakNetEnvelope ack;
@@ -1082,7 +1128,8 @@ int main(int argc, char **argv) {
                 "fire_zero_frame|projectile|projectile_before_snapshot|"
                 "combat|combat_before_snapshot|combat_conflicting_replay|combat_trace_failure|"
                 "combat_aspect|combat_aspect_before_snapshot|combat_aspect_schema_mismatch|"
-                "combat_aspect_trace_failure|combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
+                "combat_aspect_trace_failure|combat_aspect_identity|"
+                "combat_aspect_identity_before_snapshot|combat_wrong_outer_version|combat_truncated|combat_trailing_zero|"
                 "combat_illegal_field|voice_mix|voice_server_mix|voice_upload|voice_drain\n");
         return 2;
     }

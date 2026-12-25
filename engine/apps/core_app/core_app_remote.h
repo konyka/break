@@ -45,6 +45,7 @@ typedef struct CoreAppRemoteConfig {
     bool voice_capture_threaded;
     /* Receive the server's independent fixed-object/prediction-slot identity map. */
     bool world_identity;
+    bool aspect_identity;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {
@@ -180,6 +181,8 @@ typedef struct CoreAppRemoteStats {
     u64 voice_frames_sent;
     u64 voice_sequence_gaps;
     u64 voice_send_failures;
+    u64 aspect_source_identity;
+    u64 aspect_target_identity;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
@@ -198,6 +201,8 @@ typedef struct CoreAppRemoteAspectState {
     i32 health;
     u32 flags;
     u32 valid;
+    u64 source_identity;
+    u64 target_identity;
 } CoreAppRemoteAspectState;
 
 bool core_app_remote_parse_endpoint(const char *text, char *host,

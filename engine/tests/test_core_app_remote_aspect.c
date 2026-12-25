@@ -15,6 +15,8 @@
 #define TEST_CONNECTION UINT64_C(77)
 #define TEST_SOURCE_ID ((UINT64_C(1) << 32u) | 1u)
 #define TEST_TARGET_ID ((UINT64_C(1) << 32u) | 2u)
+#define TEST_SOURCE_IDENTITY UINT64_C(0x1122334455667788)
+#define TEST_TARGET_IDENTITY UINT64_C(0x2233445566778899)
 #define TEST_PACKET_CAPACITY 2048u
 #define TEST_WIRE_CAPACITY (BREAK_REPLICATION_WIRE_HEADER_SIZE + TEST_PACKET_CAPACITY)
 #define TEST_COMBAT_MASK ((UINT64_C(1) << 6u) | (UINT64_C(1) << 7u))
@@ -28,7 +30,7 @@ typedef struct AspectFixture {
     u8 encoded_packet[TEST_PACKET_CAPACITY];
 } AspectFixture;
 
-static BreakAspectStore *test_source_store(void)
+static BreakAspectStore *test_source_store(bool persistent_identity)
 {
     static const BreakAspectSchema schemas[] = {
         {1u, 1u, BREAK_ASPECT_U32, 4u},
@@ -40,7 +42,7 @@ static BreakAspectStore *test_source_store(void)
         {7u, 1u, BREAK_ASPECT_I32, 4u},
         {8u, 1u, BREAK_ASPECT_U32, 4u}
     };
-    BreakAspectStoreConfig config = {3u, 16u, TEST_PACKET_CAPACITY, false};
+    BreakAspectStoreConfig config = {3u, 16u, TEST_PACKET_CAPACITY, persistent_identity};
     BreakAspectStore *store = NULL;
     u32 i;
     if (break_aspect_store_create(&config, &store) != BREAK_RUNTIME_OK) return NULL;
@@ -60,7 +62,7 @@ static void test_fixture_destroy(AspectFixture *fixture)
     memset(fixture, 0, sizeof(*fixture));
 }
 
-static bool test_fixture_init(AspectFixture *fixture)
+static bool test_fixture_init_mode(AspectFixture *fixture, bool persistent_identity)
 {
     memset(fixture, 0, sizeof(*fixture));
     fixture->user.index = 1u;
@@ -68,14 +70,32 @@ static bool test_fixture_init(AspectFixture *fixture)
     fixture->chaser.index = 2u;
     fixture->chaser.generation = 1u;
     fixture->next_delta = 1u;
-    fixture->source = test_source_store();
+    fixture->source = test_source_store(persistent_identity);
     if (!fixture->source ||
         break_aspect_object_adopt(fixture->source, fixture->user) != BREAK_RUNTIME_OK ||
         break_aspect_object_adopt(fixture->source, fixture->chaser) != BREAK_RUNTIME_OK) {
         test_fixture_destroy(fixture);
         return false;
     }
+    if (persistent_identity &&
+        (break_aspect_object_bind_identity(fixture->source, fixture->user,
+                                           TEST_SOURCE_IDENTITY) != BREAK_RUNTIME_OK ||
+         break_aspect_object_bind_identity(fixture->source, fixture->chaser,
+                                           TEST_TARGET_IDENTITY) != BREAK_RUNTIME_OK)) {
+        test_fixture_destroy(fixture);
+        return false;
+    }
     return true;
+}
+
+static bool test_fixture_init(AspectFixture *fixture)
+{
+    return test_fixture_init_mode(fixture, false);
+}
+
+static bool test_fixture_init_identity(AspectFixture *fixture)
+{
+    return test_fixture_init_mode(fixture, true);
 }
 
 static bool test_encode_record(AspectFixture *fixture, BreakOnlineHandle object,
@@ -164,8 +184,9 @@ static bool test_accept_record(AspectFixture *fixture, BreakOnlineHandle object,
     return true;
 }
 
-static bool test_open_baseline(AspectFixture *fixture, i32 health, u32 flags,
-                               u32 sequence, BreakRuntimeError *result)
+static bool test_open_baseline_mode(AspectFixture *fixture, i32 health, u32 flags,
+                                    u32 sequence, BreakRuntimeError *result,
+                                    bool persistent_identity)
 {
     BreakReplicationFragment *fragments = NULL;
     usize fragment_count = 0u;
@@ -185,9 +206,22 @@ static bool test_open_baseline(AspectFixture *fixture, i32 health, u32 flags,
         return false;
     }
     *result = core_app_remote_aspect_open(&fixture->receiver, TEST_CONNECTION,
-                                          TEST_SOURCE_ID, TEST_TARGET_ID, &envelope);
+                                          TEST_SOURCE_ID, TEST_TARGET_ID, &envelope,
+                                          persistent_identity);
     break_replication_fragments_free(fragments, fragment_count);
     return true;
+}
+
+static bool test_open_baseline(AspectFixture *fixture, i32 health, u32 flags,
+                               u32 sequence, BreakRuntimeError *result)
+{
+    return test_open_baseline_mode(fixture, health, flags, sequence, result, false);
+}
+
+static bool test_open_baseline_identity(AspectFixture *fixture, i32 health, u32 flags,
+                                        u32 sequence, BreakRuntimeError *result)
+{
+    return test_open_baseline_mode(fixture, health, flags, sequence, result, true);
 }
 
 static void test_expect_state(CoreAppRemoteAspectReceiver *receiver, u64 target,
@@ -223,6 +257,8 @@ TEST(remote_aspect_open_applies_real_baseline_and_projects_stats)
     ASSERT_EQ(state.observed_sequence, 10u);
     ASSERT_EQ(state.health, 93);
     ASSERT_EQ(state.flags, 0u);
+    ASSERT_EQ(state.source_identity, 0u);
+    ASSERT_EQ(state.target_identity, 0u);
 
     memset(&stats, 0, sizeof(stats));
     stats.combat_health_sequence = 7u;
@@ -245,6 +281,107 @@ TEST(remote_aspect_open_applies_real_baseline_and_projects_stats)
     ASSERT_EQ(stats.combat_health_sequence, 7u);
     ASSERT_EQ(stats.combat_aspect_converged, 1u);
     ASSERT_EQ(stats.combat_aspect_convergences, 3u);
+    ASSERT_EQ(stats.aspect_source_identity, 0u);
+    ASSERT_EQ(stats.aspect_target_identity, 0u);
+    test_fixture_destroy(&fixture);
+}
+
+TEST(remote_aspect_identity_learning_mismatch_atomicity_and_invalidate)
+{
+    AspectFixture fixture;
+    CoreAppRemoteAspectState state;
+    CoreAppRemoteStats stats;
+    BreakReplicationFragment *fragments = NULL;
+    usize fragment_count = 0u;
+    u8 packet[TEST_PACKET_CAPACITY];
+    usize packet_size = 0u;
+    BreakRuntimeError result;
+    u32 last_sequence = 0u;
+    ASSERT_TRUE(test_fixture_init_identity(&fixture));
+    ASSERT_TRUE(test_open_baseline_identity(&fixture, 93, 0u, 10u, &result));
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_NOT_NULL(fixture.receiver);
+    ASSERT_TRUE(core_app_remote_aspect_receiver_state(fixture.receiver, &state));
+    ASSERT_EQ(state.source_identity, 0u);
+    ASSERT_EQ(state.target_identity, TEST_TARGET_IDENTITY);
+    ASSERT_EQ(state.target, TEST_TARGET_ID);
+    ASSERT_EQ(state.record_epoch, 1u);
+    ASSERT_EQ(state.observed_sequence, 10u);
+    ASSERT_EQ(state.health, 93);
+    ASSERT_EQ(state.flags, 0u);
+    ASSERT_EQ(state.valid, 1u);
+
+    ASSERT_TRUE(test_accept_record(&fixture, fixture.user, BREAK_ASPECT_BASELINE, 1u,
+        break_aspect_active_mask(fixture.source, fixture.user), TEST_PACKET_CAPACITY,
+        11u, &result, &last_sequence));
+    ASSERT_EQ(result, BREAK_RUNTIME_OK);
+    ASSERT_EQ(last_sequence, 11u);
+    ASSERT_TRUE(core_app_remote_aspect_receiver_state(fixture.receiver, &state));
+    ASSERT_EQ(state.source_identity, TEST_SOURCE_IDENTITY);
+    ASSERT_EQ(state.target_identity, TEST_TARGET_IDENTITY);
+    ASSERT_EQ(state.target, TEST_TARGET_ID);
+    memset(&stats, 0, sizeof(stats));
+    core_app_remote_aspect_write_stats(fixture.receiver, &stats);
+    ASSERT_EQ(stats.aspect_source_identity, TEST_SOURCE_IDENTITY);
+    ASSERT_EQ(stats.aspect_target_identity, TEST_TARGET_IDENTITY);
+    ASSERT_EQ(stats.aspect_target, TEST_TARGET_ID);
+    ASSERT_EQ(stats.aspect_applied_packets, 2u);
+    ASSERT_EQ(stats.aspect_rejected_packets, 0u);
+    ASSERT_EQ(stats.aspect_drained_packets, 2u);
+
+    ASSERT_EQ(break_aspect_set_i32(fixture.source, fixture.chaser, 7u, 92),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(test_encode_record(&fixture, fixture.chaser, BREAK_ASPECT_DIRTY, 2u,
+                                   TEST_COMBAT_MASK, packet, &packet_size));
+    ASSERT_TRUE(memcmp(packet, "BRA2", 4u) == 0);
+    packet[20] ^= 1u;
+    ASSERT_TRUE(test_packet_fragments(&fixture, packet, packet_size, TEST_PACKET_CAPACITY,
+                                      &fragments, &fragment_count));
+    ASSERT_EQ(fragment_count, 1u);
+    ASSERT_TRUE(test_accept_fragment(fixture.receiver, &fragments[0], 12u, &result));
+    ASSERT_EQ(result, BREAK_RUNTIME_REJECTED);
+    break_replication_fragments_free(fragments, fragment_count);
+    fragments = NULL;
+    test_expect_state(fixture.receiver, TEST_TARGET_ID, 1u, 10u, 93, 0u, 1u);
+    ASSERT_TRUE(core_app_remote_aspect_receiver_state(fixture.receiver, &state));
+    ASSERT_EQ(state.source_identity, TEST_SOURCE_IDENTITY);
+    ASSERT_EQ(state.target_identity, TEST_TARGET_IDENTITY);
+    core_app_remote_aspect_write_stats(fixture.receiver, &stats);
+    ASSERT_EQ(stats.aspect_source_identity, TEST_SOURCE_IDENTITY);
+    ASSERT_EQ(stats.aspect_target_identity, TEST_TARGET_IDENTITY);
+    ASSERT_EQ(stats.aspect_applied_packets, 2u);
+    ASSERT_EQ(stats.aspect_rejected_packets, 1u);
+    ASSERT_EQ(stats.aspect_drained_packets, 3u);
+    ASSERT_EQ(stats.aspect_record_epoch, 1u);
+    ASSERT_EQ(stats.aspect_observed_sequence, 10u);
+    ASSERT_EQ(stats.aspect_health, 93);
+
+    core_app_remote_aspect_invalidate(fixture.receiver);
+    ASSERT_TRUE(core_app_remote_aspect_receiver_state(fixture.receiver, &state));
+    ASSERT_EQ(state.source_identity, TEST_SOURCE_IDENTITY);
+    ASSERT_EQ(state.target_identity, TEST_TARGET_IDENTITY);
+    ASSERT_EQ(state.target, TEST_TARGET_ID);
+    ASSERT_EQ(state.record_epoch, 1u);
+    ASSERT_EQ(state.observed_sequence, 10u);
+    ASSERT_EQ(state.health, 0);
+    ASSERT_EQ(state.flags, 0u);
+    ASSERT_EQ(state.valid, 0u);
+    core_app_remote_aspect_write_stats(fixture.receiver, &stats);
+    ASSERT_EQ(stats.aspect_source_identity, TEST_SOURCE_IDENTITY);
+    ASSERT_EQ(stats.aspect_target_identity, TEST_TARGET_IDENTITY);
+    ASSERT_EQ(stats.aspect_target, 0u);
+    ASSERT_EQ(stats.aspect_health_valid, 0u);
+    test_fixture_destroy(&fixture);
+}
+
+TEST(remote_aspect_identity_store_rejects_bra2_when_disabled)
+{
+    AspectFixture fixture;
+    BreakRuntimeError result;
+    ASSERT_TRUE(test_fixture_init_identity(&fixture));
+    ASSERT_TRUE(test_open_baseline(&fixture, 93, 0u, 10u, &result));
+    ASSERT_EQ(result, BREAK_RUNTIME_INVALID);
+    ASSERT_TRUE(fixture.receiver == NULL);
     test_fixture_destroy(&fixture);
 }
 
@@ -261,11 +398,11 @@ TEST(remote_aspect_open_rejects_bad_first_fragments_without_partial_receivers)
     ASSERT_TRUE(test_fixture_init(&fixture));
     receiver = (CoreAppRemoteAspectReceiver *)(uintptr_t)1u;
     ASSERT_EQ(core_app_remote_aspect_open(&receiver, TEST_CONNECTION, TEST_SOURCE_ID,
-                                          TEST_TARGET_ID, NULL),
+                                          TEST_TARGET_ID, NULL, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_TRUE(receiver == NULL);
     ASSERT_EQ(core_app_remote_aspect_open(NULL, TEST_CONNECTION, TEST_SOURCE_ID,
-                                          TEST_TARGET_ID, NULL),
+                                          TEST_TARGET_ID, NULL, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_EQ(break_aspect_set_i32(fixture.source, fixture.chaser, 7u, 93),
               BREAK_RUNTIME_OK);
@@ -283,7 +420,7 @@ TEST(remote_aspect_open_rejects_bad_first_fragments_without_partial_receivers)
     ASSERT_TRUE(test_envelope(&wrong_base, 10u, wire, &invalid));
     receiver = (CoreAppRemoteAspectReceiver *)(uintptr_t)1u;
     ASSERT_EQ(core_app_remote_aspect_open(&receiver, TEST_CONNECTION, TEST_SOURCE_ID,
-                                          TEST_TARGET_ID, &invalid),
+                                          TEST_TARGET_ID, &invalid, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_TRUE(receiver == NULL);
 
@@ -292,7 +429,7 @@ TEST(remote_aspect_open_rejects_bad_first_fragments_without_partial_receivers)
     invalid.protocol_version++;
     receiver = (CoreAppRemoteAspectReceiver *)(uintptr_t)1u;
     ASSERT_EQ(core_app_remote_aspect_open(&receiver, TEST_CONNECTION, TEST_SOURCE_ID,
-                                          TEST_TARGET_ID, &invalid),
+                                          TEST_TARGET_ID, &invalid, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_TRUE(receiver == NULL);
 
@@ -300,7 +437,7 @@ TEST(remote_aspect_open_rejects_bad_first_fragments_without_partial_receivers)
     invalid.payload_size--;
     receiver = (CoreAppRemoteAspectReceiver *)(uintptr_t)1u;
     ASSERT_EQ(core_app_remote_aspect_open(&receiver, TEST_CONNECTION, TEST_SOURCE_ID,
-                                          TEST_TARGET_ID, &invalid),
+                                          TEST_TARGET_ID, &invalid, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_TRUE(receiver == NULL);
 
@@ -309,23 +446,23 @@ TEST(remote_aspect_open_rejects_bad_first_fragments_without_partial_receivers)
     invalid.payload_size++;
     receiver = (CoreAppRemoteAspectReceiver *)(uintptr_t)1u;
     ASSERT_EQ(core_app_remote_aspect_open(&receiver, TEST_CONNECTION, TEST_SOURCE_ID,
-                                          TEST_TARGET_ID, &invalid),
+                                          TEST_TARGET_ID, &invalid, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_TRUE(receiver == NULL);
 
     receiver = (CoreAppRemoteAspectReceiver *)(uintptr_t)1u;
     ASSERT_EQ(core_app_remote_aspect_open(&receiver, TEST_CONNECTION, 0u,
-                                          TEST_TARGET_ID, &envelope),
+                                          TEST_TARGET_ID, &envelope, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_TRUE(receiver == NULL);
     receiver = (CoreAppRemoteAspectReceiver *)(uintptr_t)1u;
     ASSERT_EQ(core_app_remote_aspect_open(&receiver, TEST_CONNECTION, TEST_SOURCE_ID,
-                                          TEST_SOURCE_ID, &envelope),
+                                          TEST_SOURCE_ID, &envelope, false),
               BREAK_RUNTIME_INVALID);
     ASSERT_TRUE(receiver == NULL);
 
     ASSERT_EQ(core_app_remote_aspect_open(&fixture.receiver, TEST_CONNECTION,
-                                          TEST_SOURCE_ID, TEST_TARGET_ID, &envelope),
+                                          TEST_SOURCE_ID, TEST_TARGET_ID, &envelope, false),
               BREAK_RUNTIME_OK);
     test_expect_state(fixture.receiver, TEST_TARGET_ID, 1u, 10u, 93, 0u, 1u);
     break_replication_fragments_free(fragments, fragment_count);
@@ -661,12 +798,14 @@ TEST(remote_aspect_invalidate_preserves_highwater_and_allows_reprojection)
     ASSERT_EQ(stats.aspect_health, 0);
     ASSERT_EQ(stats.aspect_flags, 0u);
     ASSERT_EQ(stats.aspect_health_valid, 0u);
+    ASSERT_EQ(stats.aspect_source_identity, 0u);
+    ASSERT_EQ(stats.aspect_target_identity, 0u);
     ASSERT_TRUE(memcmp((const u8 *)&stats + offsetof(CoreAppRemoteStats,
                                                      combat_health_sequence),
                        (const u8 *)&before + offsetof(CoreAppRemoteStats,
                                                       combat_health_sequence),
-                       sizeof(stats) - offsetof(CoreAppRemoteStats,
-                                                combat_health_sequence)) == 0);
+                       offsetof(CoreAppRemoteStats, aspect_source_identity) -
+                           offsetof(CoreAppRemoteStats, combat_health_sequence)) == 0);
     ASSERT_EQ(stats.fire_requests_sent, before.fire_requests_sent);
     ASSERT_EQ(stats.fire_timeouts, before.fire_timeouts);
     ASSERT_EQ(stats.combat_aspect_convergences, before.combat_aspect_convergences);
@@ -702,7 +841,7 @@ TEST(remote_combat_aspect_convergence_requires_newer_matching_valid_health)
     CoreAppRemoteCombatMirror mirror;
     CoreAppRemoteCombatMirror mirror_before;
     CoreAppRemoteCombatMirror original;
-    CoreAppRemoteAspectState aspect = {TEST_TARGET_ID, 2u, 11u, 93, 0u, 1u};
+    CoreAppRemoteAspectState aspect = {TEST_TARGET_ID, 2u, 11u, 93, 0u, 1u, 0u, 0u};
     CoreAppRemoteAspectState aspect_before;
     BreakCombatEvent event = test_combat_event(BREAK_COMBAT_EVENT_DAMAGE, 1u, 1u, 93);
     ASSERT_TRUE(core_app_remote_combat_mirror_init(&mirror, TEST_SOURCE_ID, TEST_TARGET_ID));
@@ -762,6 +901,8 @@ TEST(remote_combat_aspect_convergence_requires_newer_matching_valid_health)
 
 TEST_MAIN_BEGIN()
     RUN_TEST(remote_aspect_open_applies_real_baseline_and_projects_stats);
+    RUN_TEST(remote_aspect_identity_learning_mismatch_atomicity_and_invalidate);
+    RUN_TEST(remote_aspect_identity_store_rejects_bra2_when_disabled);
     RUN_TEST(remote_aspect_open_rejects_bad_first_fragments_without_partial_receivers);
     RUN_TEST(remote_aspect_user_and_duplicate_fragments_do_not_move_target_projection);
     RUN_TEST(remote_aspect_missing_flags_and_control_records_invalidate_health);

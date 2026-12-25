@@ -14,7 +14,7 @@ typedef struct CoreAppRemoteAspectReceiver CoreAppRemoteAspectReceiver;
 BreakRuntimeError core_app_remote_aspect_open(
     CoreAppRemoteAspectReceiver **out, BreakConnectionKey connection,
     BreakNetEntityId source, BreakNetEntityId target,
-    const BreakNetEnvelope *first);
+    const BreakNetEnvelope *first, bool persistent_identity);
 BreakRuntimeError core_app_remote_aspect_accept(
     CoreAppRemoteAspectReceiver *receiver, const BreakNetEnvelope *envelope);
 void core_app_remote_aspect_invalidate(CoreAppRemoteAspectReceiver *receiver);
