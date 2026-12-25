@@ -68,6 +68,7 @@ struct Platform {
     PlatformWindowModeState window_mode;
     WINDOWPLACEMENT windowed_placement;
     DWORD       windowed_style;
+    bool        style_layout_explicit;
     u64         media_generation;
     PlatformMediaContext media_context;
     bool        media_context_valid;
@@ -331,6 +332,12 @@ static LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
 
     case WM_SETFOCUS:
         return 0;
+
+    case WM_STYLECHANGED:
+        /* Explicitly coordinated transitions do not need the default's stale
+           intermediate layout; failure paths retain the default processing. */
+        if (p->style_layout_explicit) return 0;
+        break;
 
     case WM_SIZE:
         if (wParam == SIZE_MINIMIZED) {
@@ -1260,7 +1267,9 @@ static void win_apply_decoration(Platform *p) {
         ClientToScreen(p->hwnd, &tl);
         OffsetRect(&r, tl.x, tl.y);
         win_window_rect_for_client(p->hwnd, next, exstyle, &r);
+        p->style_layout_explicit = true;
         SetWindowLongW(p->hwnd, GWL_STYLE, (LONG)next);
+        p->style_layout_explicit = false;
         SetWindowPos(p->hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top,
                      SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
@@ -1319,8 +1328,10 @@ static bool win_enter_fullscreen(Platform *p) {
     }
     /* WS_POPUP stays when the windowed window was undecorated: it is the
      * frameless style fullscreen needs anyway. */
+    p->style_layout_explicit = true;
     SetWindowLongW(p->hwnd, GWL_STYLE,
                    (LONG)(style & ~(DWORD)(WS_OVERLAPPEDWINDOW | WS_MAXIMIZE)));
+    p->style_layout_explicit = false;
     if (!SetWindowPos(p->hwnd, HWND_TOP,
                       mi.rcMonitor.left, mi.rcMonitor.top,
                       mi.rcMonitor.right - mi.rcMonitor.left,
