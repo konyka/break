@@ -13,6 +13,7 @@
 
 typedef struct AspectReal {
     bool used;
+    bool retiring;
     BreakOnlineHandle handle;
     BreakReplicationObject object;
     u64 record_epoch;
@@ -80,18 +81,52 @@ static BreakRuntimeError find_real(BreakAspectReplication *replication,
     return BREAK_RUNTIME_OK;
 }
 
+static BreakRuntimeError find_active_real(BreakAspectReplication *replication,
+                                          BreakOnlineHandle handle, AspectReal **out)
+{
+    BreakRuntimeError result = find_real(replication, handle, out);
+    if (result == BREAK_RUNTIME_OK && (*out)->retiring) return BREAK_RUNTIME_STALE;
+    return result;
+}
+
 static AspectReal *find_real_id(BreakAspectReplication *replication,
                                 BreakAoIEntityId id, u32 *out_index)
 {
     u32 i;
     for (i = 0u; i < replication->max_objects; ++i) {
-        if (replication->objects[i].used &&
+        if (replication->objects[i].used && !replication->objects[i].retiring &&
             replication->objects[i].object.entity_id == id) {
             *out_index = i;
             return &replication->objects[i];
         }
     }
     return NULL;
+}
+
+static void finalize_retiring(BreakAspectReplication *replication)
+{
+    u32 i;
+    for (i = 0u; i < replication->max_objects; ++i) {
+        AspectReal *real = &replication->objects[i];
+        bool blocked = false;
+        u32 c;
+        if (!real->used || !real->retiring) continue;
+        for (c = 0u; c < replication->max_connections; ++c) {
+            AspectGhost *ghost;
+            if (!replication->connections[c].used) continue;
+            ghost = ghost_at(replication, c, i);
+            if (ghost->baseline_sent || ghost->pending_leave) {
+                blocked = true;
+                break;
+            }
+        }
+        if (!blocked) {
+            BreakOnlineHandle handle = real->handle;
+            if (break_aspect_object_destroy(replication->store, handle) == BREAK_RUNTIME_OK) {
+                memset(real, 0, sizeof(*real));
+            }
+        }
+    }
 }
 
 static BreakRuntimeError find_connection(BreakAspectReplication *replication,
@@ -204,6 +239,44 @@ BreakRuntimeError break_aspect_object_register(
     return BREAK_RUNTIME_OK;
 }
 
+BreakRuntimeError break_aspect_object_retire(
+    BreakAspectReplication *replication, BreakOnlineHandle object)
+{
+    AspectReal *real;
+    BreakRuntimeError result;
+    u32 i;
+    if (!replication_owner(replication)) return BREAK_RUNTIME_REJECTED;
+    result = find_real(replication, object, &real);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (real->retiring) return BREAK_RUNTIME_OK;
+    if (!break_spatial_index_remove(replication->index, real->object.entity_id)) {
+        return BREAK_RUNTIME_FAILED;
+    }
+    real->retiring = true;
+    for (i = 0u; i < replication->max_connections; ++i) {
+        AspectGhost *ghost;
+        if (!replication->connections[i].used) continue;
+        ghost = ghost_at(replication, i, object.index);
+        if (ghost->baseline_sent) {
+            ghost->pending_leave = BREAK_ASPECT_DESTROY;
+        } else {
+            memset(ghost, 0, sizeof(*ghost));
+        }
+    }
+    finalize_retiring(replication);
+    return BREAK_RUNTIME_OK;
+}
+
+bool break_aspect_object_retirement_pending(
+    const BreakAspectReplication *replication, BreakOnlineHandle object)
+{
+    const AspectReal *real;
+    if (!replication_owner(replication) || !break_online_handle_valid(object) ||
+        object.index >= replication->max_objects) return false;
+    real = &replication->objects[object.index];
+    return real->used && real->handle.generation == object.generation && real->retiring;
+}
+
 BreakRuntimeError break_aspect_connection_open(
     BreakAspectReplication *replication, u64 connection_id,
     usize bandwidth_budget, usize fragment_size)
@@ -249,6 +322,7 @@ BreakRuntimeError break_aspect_replication_disconnect(
            replication->max_objects * sizeof(AspectGhost));
     connection->used = false;
     replication->connection_count--;
+    finalize_retiring(replication);
     return BREAK_RUNTIME_OK;
 }
 
@@ -282,7 +356,7 @@ BreakRuntimeError break_aspect_replication_set_u32(
     BreakRuntimeError result;
     u64 old_revision;
     if (!replication_owner(replication)) return BREAK_RUNTIME_REJECTED;
-    result = find_real(replication, handle, &real);
+    result = find_active_real(replication, handle, &real);
     if (result != BREAK_RUNTIME_OK) return result;
     old_revision = break_aspect_object_revision(replication->store, handle);
     result = break_aspect_set_u32(replication->store, handle, aspect_id, value);
@@ -298,7 +372,7 @@ BreakRuntimeError break_aspect_replication_set_i32(
     BreakRuntimeError result;
     u64 old_revision;
     if (!replication_owner(replication)) return BREAK_RUNTIME_REJECTED;
-    result = find_real(replication, handle, &real);
+    result = find_active_real(replication, handle, &real);
     if (result != BREAK_RUNTIME_OK) return result;
     old_revision = break_aspect_object_revision(replication->store, handle);
     result = break_aspect_set_i32(replication->store, handle, aspect_id, value);
@@ -314,7 +388,7 @@ BreakRuntimeError break_aspect_replication_set_f32(
     BreakRuntimeError result;
     u64 old_revision;
     if (!replication_owner(replication)) return BREAK_RUNTIME_REJECTED;
-    result = find_real(replication, handle, &real);
+    result = find_active_real(replication, handle, &real);
     if (result != BREAK_RUNTIME_OK) return result;
     old_revision = break_aspect_object_revision(replication->store, handle);
     result = break_aspect_set_f32(replication->store, handle, aspect_id, value);
@@ -330,7 +404,7 @@ BreakRuntimeError break_aspect_replication_set_bytes(
     BreakRuntimeError result;
     u64 old_revision;
     if (!replication_owner(replication)) return BREAK_RUNTIME_REJECTED;
-    result = find_real(replication, handle, &real);
+    result = find_active_real(replication, handle, &real);
     if (result != BREAK_RUNTIME_OK) return result;
     old_revision = break_aspect_object_revision(replication->store, handle);
     result = break_aspect_set_bytes(replication->store, handle, aspect_id, data, size);
@@ -345,7 +419,7 @@ BreakRuntimeError break_aspect_replication_set_flags(
     BreakRuntimeError result;
     BreakReplicationObject object;
     if (!replication_owner(replication)) return BREAK_RUNTIME_REJECTED;
-    result = find_real(replication, handle, &real);
+    result = find_active_real(replication, handle, &real);
     if (result != BREAK_RUNTIME_OK) return result;
     object = real->object;
     object.flags = flags;
@@ -517,6 +591,7 @@ BreakRuntimeError break_aspect_replication_sync(
                              real, real_index, ghost, kind, 0u, &bandwidth_budget);
         if (result != BREAK_RUNTIME_OK) return result;
     }
+    finalize_retiring(replication);
     return BREAK_RUNTIME_OK;
 }
 

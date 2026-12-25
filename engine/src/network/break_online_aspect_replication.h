@@ -29,6 +29,10 @@ void break_aspect_replication_destroy(BreakAspectReplication *replication);
 BreakRuntimeError break_aspect_object_register(
     BreakAspectReplication *replication, const BreakReplicationObject *desc,
     BreakOnlineHandle *out);
+BreakRuntimeError break_aspect_object_retire(
+    BreakAspectReplication *replication, BreakOnlineHandle object);
+bool break_aspect_object_retirement_pending(
+    const BreakAspectReplication *replication, BreakOnlineHandle object);
 BreakRuntimeError break_aspect_connection_open(
     BreakAspectReplication *replication, u64 connection_id,
     usize bandwidth_budget, usize fragment_size);

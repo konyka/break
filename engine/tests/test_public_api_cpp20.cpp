@@ -42,6 +42,7 @@
 #include <network/break_replication_session.h>
 #include <network/break_session.h>
 #include <network/break_online_aspect.h>
+#include <network/break_online_aspect_replication.h>
 #include <network/break_online_inbox.h>
 #include <network/break_online_lobby.h>
 #include <network/break_prediction.h>
