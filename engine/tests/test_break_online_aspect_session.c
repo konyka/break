@@ -644,17 +644,27 @@ typedef struct AspectSocketFixture {
     BreakAoIResult aoi;
     BreakAoIScope scope;
     BreakConnectionKey connection;
+    BreakConnectionKey connection_b;
     uint64_t now;
     uint64_t delta_override;
     uint32_t sequence;
+    uint32_t sequence_b;
     size_t auth_calls;
+    size_t auth_calls_b;
     size_t send_calls;
+    size_t send_calls_a;
+    size_t send_calls_b;
     size_t sent_fragments;
     size_t sent_bra1_fragments;
     size_t sent_bra2_fragments;
+    size_t sent_destroy_fragments;
+    size_t sent_destroy_a;
+    size_t sent_destroy_b;
     size_t sent_payload_bytes;
     int client_fd;
+    int client_fd_b;
     bool persistent_identity;
+    bool authenticate_b;
     bool duplicate_next_send;
     bool mutate_schema;
     bool mutate_identity;
@@ -683,8 +693,13 @@ static bool test_aspect_socket_auth_handler(BreakConnectionKey connection,
 {
     AspectSocketFixture *fixture = (AspectSocketFixture *)user_data;
     if (!message || message->message_id != BREAK_NET_MESSAGE_ID_AUTH) return false;
-    fixture->connection = connection;
-    fixture->auth_calls++;
+    if (fixture->authenticate_b) {
+        fixture->connection_b = connection;
+        fixture->auth_calls_b++;
+    } else {
+        fixture->connection = connection;
+        fixture->auth_calls++;
+    }
     return true;
 }
 
@@ -714,9 +729,9 @@ static void test_aspect_socket_store_u32(u8 *out, uint32_t value)
     out[3] = (u8)(value >> 24u);
 }
 
-static bool test_aspect_socket_write_frame(AspectSocketFixture *fixture,
-                                           uint16_t message_id, uint32_t sequence,
-                                           const void *payload, size_t payload_size)
+static bool test_aspect_socket_write_frame_to(int client_fd, uint16_t message_id,
+                                               uint32_t sequence, const void *payload,
+                                               size_t payload_size)
 {
     u8 wire[BREAK_NET_ENVELOPE_HEADER_SIZE + BREAK_REPLICATION_WIRE_HEADER_SIZE +
             TEST_PACKET_CAPACITY];
@@ -731,7 +746,7 @@ static bool test_aspect_socket_write_frame(AspectSocketFixture *fixture,
     if (payload_size != 0u) {
         memcpy(wire + BREAK_NET_ENVELOPE_HEADER_SIZE, payload, payload_size);
     }
-    return test_aspect_socket_write_all(fixture->client_fd, wire,
+    return test_aspect_socket_write_all(client_fd, wire,
                                         BREAK_NET_ENVELOPE_HEADER_SIZE + payload_size);
 }
 
@@ -746,6 +761,26 @@ static uint32_t test_aspect_socket_checksum(const u8 *data, size_t size)
     return hash;
 }
 
+static u8 test_aspect_socket_record_kind(const BreakReplicationFragment *fragment)
+{
+    const u8 *data = fragment->data;
+    usize offset;
+    u8 byte;
+    if (fragment->fragment_count != 1u || fragment->size < 22u) return 0u;
+    if (memcmp(data, "BRA1", 4u) == 0) {
+        offset = 20u;
+    } else if (fragment->size >= 30u && memcmp(data, "BRA2", 4u) == 0) {
+        offset = 28u;
+    } else {
+        return 0u;
+    }
+    do {
+        if (offset >= fragment->size) return 0u;
+        byte = data[offset++];
+    } while ((byte & 0x80u) != 0u);
+    return offset < fragment->size ? data[offset] : 0u;
+}
+
 static BreakRuntimeError test_aspect_socket_send(void *user, u64 connection,
                                                   const BreakReplicationFragment *fragment)
 {
@@ -755,8 +790,19 @@ static BreakRuntimeError test_aspect_socket_send(void *user, u64 connection,
     u8 wire[BREAK_REPLICATION_WIRE_HEADER_SIZE + TEST_PACKET_CAPACITY];
     usize wire_size = 0u;
     bool duplicate_bra2;
+    int client_fd;
+    uint32_t *sequence;
     fixture->send_calls++;
-    if (connection != fixture->connection || fragment->size > TEST_PACKET_CAPACITY) {
+    if (fragment->size > TEST_PACKET_CAPACITY) return BREAK_RUNTIME_INVALID;
+    if (connection != 0u && connection == fixture->connection) {
+        client_fd = fixture->client_fd;
+        sequence = &fixture->sequence;
+        fixture->send_calls_a++;
+    } else if (connection != 0u && connection == fixture->connection_b) {
+        client_fd = fixture->client_fd_b;
+        sequence = &fixture->sequence_b;
+        fixture->send_calls_b++;
+    } else {
         return BREAK_RUNTIME_INVALID;
     }
     if (fragment->size >= 4u && memcmp(fragment->data, "BRA1", 4u) == 0) {
@@ -764,6 +810,14 @@ static BreakRuntimeError test_aspect_socket_send(void *user, u64 connection,
     }
     if (fragment->size >= 4u && memcmp(fragment->data, "BRA2", 4u) == 0) {
         fixture->sent_bra2_fragments++;
+    }
+    if (test_aspect_socket_record_kind(fragment) == BREAK_ASPECT_DESTROY) {
+        fixture->sent_destroy_fragments++;
+        if (connection == fixture->connection) {
+            fixture->sent_destroy_a++;
+        } else {
+            fixture->sent_destroy_b++;
+        }
     }
     duplicate_bra2 = fixture->duplicate_next_send && fragment->size >= 4u &&
                      memcmp(fragment->data, "BRA2", 4u) == 0;
@@ -793,17 +847,18 @@ static BreakRuntimeError test_aspect_socket_send(void *user, u64 connection,
         BREAK_REPLICATION_FRAGMENT_OK) {
         return BREAK_RUNTIME_INVALID;
     }
-    fixture->sequence++;
-    if (!test_aspect_socket_write_frame(fixture, BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT,
-                                        fixture->sequence, wire, wire_size)) {
+    (*sequence)++;
+    if (!test_aspect_socket_write_frame_to(client_fd,
+                                           BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT,
+                                           *sequence, wire, wire_size)) {
         return BREAK_RUNTIME_FAILED;
     }
     if (duplicate_bra2) {
         fixture->duplicate_next_send = false;
-        fixture->sequence++;
-        if (!test_aspect_socket_write_frame(fixture,
-                                            BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT,
-                                            fixture->sequence, wire, wire_size)) {
+        (*sequence)++;
+        if (!test_aspect_socket_write_frame_to(
+                client_fd, BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT,
+                *sequence, wire, wire_size)) {
             return BREAK_RUNTIME_FAILED;
         }
     }
@@ -819,19 +874,37 @@ static bool test_aspect_socket_pump(AspectSocketFixture *fixture)
     return stepped;
 }
 
-static void test_aspect_socket_dispose(AspectSocketFixture *fixture)
+static bool test_aspect_socket_wait_closed(AspectSocketFixture *fixture,
+                                           BreakConnectionKey connection)
 {
     size_t i;
+    for (i = 0u; i < 5000u; ++i) {
+        if (break_session_manager_state(fixture->manager, connection) ==
+            BREAK_SESSION_CLOSED) {
+            return true;
+        }
+        if (!test_aspect_socket_pump(fixture)) return false;
+        usleep(1000u);
+    }
+    return false;
+}
+
+static void test_aspect_socket_dispose(AspectSocketFixture *fixture)
+{
     if (fixture->client_fd >= 0) {
         close(fixture->client_fd);
         fixture->client_fd = -1;
     }
-    if (fixture->manager && fixture->transport.reactor && fixture->connection != 0u) {
-        for (i = 0u; i < 5000u &&
-             break_session_manager_state(fixture->manager, fixture->connection) !=
-                 BREAK_SESSION_CLOSED; ++i) {
-            if (!test_aspect_socket_pump(fixture)) break;
-            usleep(1000u);
+    if (fixture->client_fd_b >= 0) {
+        close(fixture->client_fd_b);
+        fixture->client_fd_b = -1;
+    }
+    if (fixture->manager && fixture->transport.reactor) {
+        if (fixture->connection != 0u) {
+            (void)test_aspect_socket_wait_closed(fixture, fixture->connection);
+        }
+        if (fixture->connection_b != 0u) {
+            (void)test_aspect_socket_wait_closed(fixture, fixture->connection_b);
         }
         (void)break_session_manager_poll(fixture->manager, 64u);
     }
@@ -846,10 +919,12 @@ static void test_aspect_socket_dispose(AspectSocketFixture *fixture)
     test_reactor_dispose(&fixture->transport);
     memset(fixture, 0, sizeof(*fixture));
     fixture->client_fd = -1;
+    fixture->client_fd_b = -1;
 }
 
-static bool test_aspect_socket_start_mode(AspectSocketFixture *fixture,
-                                          bool persistent_identity)
+static bool test_aspect_socket_start_mode_with_connections(AspectSocketFixture *fixture,
+                                                            bool persistent_identity,
+                                                            u32 max_connections)
 {
     BreakSessionConfig session_config = {0};
     BreakAspectSessionConfig aspect_config;
@@ -857,6 +932,7 @@ static bool test_aspect_socket_start_mode(AspectSocketFixture *fixture,
     BreakReplicationObject desc;
     memset(fixture, 0, sizeof(*fixture));
     fixture->client_fd = -1;
+    fixture->client_fd_b = -1;
     fixture->persistent_identity = persistent_identity;
     if (!test_reactor_start(&fixture->transport)) return false;
     fixture->authoritative = test_aspect_socket_store(persistent_identity);
@@ -864,12 +940,12 @@ static bool test_aspect_socket_start_mode(AspectSocketFixture *fixture,
     fixture->index = break_spatial_index_create(10.0f);
     if (fixture->remote) {
         aspect_config = test_aspect_session_config(fixture->remote, &fixture->now);
-        aspect_config.bridge.max_connections = 1u;
-        aspect_config.bridge.max_total_pending_bytes = 1024u;
+        aspect_config.bridge.max_connections = max_connections;
+        aspect_config.bridge.max_total_pending_bytes = max_connections * 1024u;
         fixture->session = break_aspect_session_create(&aspect_config);
     }
     memset(&replication_config, 0, sizeof(replication_config));
-    replication_config.max_connections = 1u;
+    replication_config.max_connections = max_connections;
     replication_config.max_objects = 4u;
     replication_config.max_packet_bytes = TEST_PACKET_CAPACITY;
     replication_config.max_fragments = 4u;
@@ -908,45 +984,92 @@ static bool test_aspect_socket_start_mode(AspectSocketFixture *fixture,
     return true;
 }
 
+static bool test_aspect_socket_start_mode(AspectSocketFixture *fixture,
+                                          bool persistent_identity)
+{
+    return test_aspect_socket_start_mode_with_connections(fixture, persistent_identity, 1u);
+}
+
 static bool test_aspect_socket_start(AspectSocketFixture *fixture)
 {
     return test_aspect_socket_start_mode(fixture, false);
 }
 
-static bool test_aspect_socket_connect(AspectSocketFixture *fixture)
+static bool test_aspect_socket_connect_mode(AspectSocketFixture *fixture, bool secondary)
 {
     const SnowEndpoint *bound = SnowAcceptorEndpoint(fixture->transport.acceptor);
     struct sockaddr_in address = {0};
-    fixture->client_fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fixture->client_fd < 0) return false;
+    int *client_fd = secondary ? &fixture->client_fd_b : &fixture->client_fd;
+    *client_fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (*client_fd < 0) return false;
     address.sin_family = AF_INET;
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     address.sin_port = htons((uint16_t)SnowEndpointPort(bound));
-    if (connect(fixture->client_fd, (const struct sockaddr *)&address,
-                sizeof(address)) != 0) {
-        close(fixture->client_fd);
-        fixture->client_fd = -1;
+    if (connect(*client_fd, (const struct sockaddr *)&address, sizeof(address)) != 0) {
+        close(*client_fd);
+        *client_fd = -1;
         return false;
     }
     return true;
 }
 
-static bool test_aspect_socket_authenticate(AspectSocketFixture *fixture)
+static bool test_aspect_socket_authenticate_mode(AspectSocketFixture *fixture,
+                                                 bool secondary)
 {
     static const u8 auth_payload[] = {'a', 'u', 't', 'h'};
+    size_t previous_calls = secondary ? fixture->auth_calls_b : fixture->auth_calls;
     size_t i;
-    if (!test_aspect_socket_connect(fixture)) return false;
-    fixture->sequence = 1u;
-    if (!test_aspect_socket_write_frame(fixture, BREAK_NET_MESSAGE_ID_AUTH,
-                                        fixture->sequence, auth_payload,
-                                        sizeof(auth_payload))) {
+    int client_fd;
+    BreakConnectionKey connection;
+    size_t auth_calls;
+    fixture->authenticate_b = secondary;
+    if (!test_aspect_socket_connect_mode(fixture, secondary)) return false;
+    client_fd = secondary ? fixture->client_fd_b : fixture->client_fd;
+    if (secondary) {
+        fixture->sequence_b = 1u;
+    } else {
+        fixture->sequence = 1u;
+    }
+    if (!test_aspect_socket_write_frame_to(client_fd, BREAK_NET_MESSAGE_ID_AUTH, 1u,
+                                           auth_payload, sizeof(auth_payload))) {
         return false;
     }
     for (i = 0u; i < 5000u; ++i) {
-        if (fixture->auth_calls == 1u && fixture->connection != 0u &&
-            break_session_manager_state(fixture->manager, fixture->connection) ==
+        connection = secondary ? fixture->connection_b : fixture->connection;
+        auth_calls = secondary ? fixture->auth_calls_b : fixture->auth_calls;
+        if (auth_calls == previous_calls + 1u && connection != 0u &&
+            break_session_manager_state(fixture->manager, connection) ==
                 BREAK_SESSION_AUTHENTICATED) {
-            return break_aspect_session_open(fixture->session, fixture->connection);
+            fixture->authenticate_b = false;
+            return break_aspect_session_open(fixture->session, connection);
+        }
+        if (!test_aspect_socket_pump(fixture)) return false;
+        usleep(1000u);
+    }
+    return false;
+}
+
+static bool test_aspect_socket_authenticate(AspectSocketFixture *fixture)
+{
+    return test_aspect_socket_authenticate_mode(fixture, false);
+}
+
+static bool test_aspect_socket_wait_completed_on(AspectSocketFixture *fixture,
+                                                 BreakConnectionKey connection,
+                                                 uint64_t expected,
+                                                 uint64_t expected_duplicates)
+{
+    size_t i;
+    for (i = 0u; i < 5000u; ++i) {
+        BreakAspectSessionStats stats;
+        break_aspect_session_stats(fixture->session, &stats);
+        if (stats.bridge.completed_packets >= expected &&
+            stats.bridge.duplicate_fragments >= expected_duplicates) return true;
+        if (stats.bridge.completed_packets > expected) return false;
+        if (stats.bridge.rejected_fragments != 0u ||
+            break_session_manager_state(fixture->manager, connection) ==
+                BREAK_SESSION_CLOSED) {
+            return false;
         }
         if (!test_aspect_socket_pump(fixture)) return false;
         usleep(1000u);
@@ -958,22 +1081,8 @@ static bool test_aspect_socket_wait_completed(AspectSocketFixture *fixture,
                                                uint64_t expected,
                                                uint64_t expected_duplicates)
 {
-    size_t i;
-    for (i = 0u; i < 5000u; ++i) {
-        BreakAspectSessionStats stats;
-        break_aspect_session_stats(fixture->session, &stats);
-        if (stats.bridge.completed_packets >= expected &&
-            stats.bridge.duplicate_fragments >= expected_duplicates) return true;
-        if (stats.bridge.completed_packets > expected) return false;
-        if (stats.bridge.rejected_fragments != 0u ||
-            break_session_manager_state(fixture->manager, fixture->connection) ==
-                BREAK_SESSION_CLOSED) {
-            return false;
-        }
-        if (!test_aspect_socket_pump(fixture)) return false;
-        usleep(1000u);
-    }
-    return false;
+    return test_aspect_socket_wait_completed_on(fixture, fixture->connection, expected,
+                                                expected_duplicates);
 }
 
 static size_t test_aspect_socket_drain(AspectSocketFixture *fixture, size_t max_packets)
@@ -1210,6 +1319,318 @@ TEST(aspect_session_real_socket_bra2_identity_duplicate_reject_and_key_reuse)
     test_aspect_socket_dispose(&fixture);
 }
 
+static void test_aspect_socket_assert_identity(AspectSocketFixture *fixture)
+{
+    BreakOnlineHandle found;
+    ASSERT_EQ(break_aspect_object_identity(fixture->remote, fixture->object),
+              TEST_ASPECT_IDENTITY);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture->remote, TEST_ASPECT_IDENTITY,
+                                                &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == fixture->object.index &&
+                found.generation == fixture->object.generation);
+}
+
+static void test_aspect_socket_assert_visible(AspectSocketFixture *fixture,
+                                               bool persistent_identity)
+{
+    u32 health = 0u;
+    i32 signed_value = 0;
+    ASSERT_EQ(break_aspect_get_u32(fixture->remote, fixture->object, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_get_i32(fixture->remote, fixture->object, 3u, &signed_value),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 42u);
+    ASSERT_EQ(signed_value, -17);
+    ASSERT_EQ(break_aspect_active_mask(fixture->remote, fixture->object),
+              (UINT64_C(1) << 1u) | (UINT64_C(1) << 2u));
+    if (persistent_identity) test_aspect_socket_assert_identity(fixture);
+}
+
+static void test_aspect_socket_sync_baseline(AspectSocketFixture *fixture,
+                                              BreakConnectionKey connection,
+                                              uint64_t expected_completed)
+{
+    BreakWitness witness;
+    memset(&witness, 0, sizeof(witness));
+    witness.connection_id = connection;
+    witness.radius = 10.0f;
+    break_aoi_result_clear(&fixture->aoi);
+    ASSERT_TRUE(break_aoi_compute(fixture->index, &witness, 1u, NULL, &fixture->aoi));
+    ASSERT_EQ(fixture->aoi.enter_count, 1u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture->replication, connection,
+                                             &fixture->aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(test_aspect_socket_wait_completed_on(fixture, connection,
+                                                      expected_completed, 0u));
+    ASSERT_EQ(test_aspect_socket_drain(fixture, 1u), 1u);
+}
+
+static void test_aspect_socket_retire_run_mode(AspectSocketFixture *fixture,
+                                                bool persistent_identity)
+{
+    BreakAspectSessionStats stats;
+    u64 baseline_revision;
+    u64 baseline_epoch;
+    u32 health = 0u;
+    break_test_aspect_consumer_count = 0u;
+    ASSERT_TRUE(persistent_identity ? test_aspect_socket_start_mode(fixture, true) :
+                                     test_aspect_socket_start(fixture));
+    ASSERT_TRUE(test_aspect_socket_authenticate(fixture));
+    ASSERT_EQ(fixture->auth_calls, 1u);
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture->replication, fixture->object,
+                                                2u, 42u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_set_i32(fixture->replication, fixture->object,
+                                                3u, -17),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(fixture->replication, fixture->connection,
+                                            1024u, TEST_PACKET_CAPACITY),
+              BREAK_RUNTIME_OK);
+    test_aspect_socket_sync_baseline(fixture, fixture->connection, 1u);
+    test_aspect_socket_assert_visible(fixture, persistent_identity);
+    ASSERT_EQ(fixture->send_calls, 1u);
+    ASSERT_EQ(fixture->send_calls_a, 1u);
+    ASSERT_EQ(fixture->send_calls_b, 0u);
+    ASSERT_EQ(fixture->sent_bra1_fragments, persistent_identity ? 0u : 1u);
+    ASSERT_EQ(fixture->sent_bra2_fragments, persistent_identity ? 1u : 0u);
+    ASSERT_EQ(fixture->sent_destroy_fragments, 0u);
+    ASSERT_EQ(break_test_aspect_consumer_count, 1u);
+    baseline_revision = break_aspect_object_revision(fixture->remote, fixture->object);
+    baseline_epoch = break_aspect_object_record_epoch(fixture->remote, fixture->object);
+    ASSERT_EQ(baseline_epoch, 1u);
+    break_aspect_session_stats(fixture->session, &stats);
+    ASSERT_EQ(stats.bridge.connections, 1u);
+    ASSERT_EQ(stats.bridge.completed_packets, 1u);
+    ASSERT_EQ(stats.bridge.completion_count, 0u);
+    ASSERT_EQ(stats.applied_packets, 1u);
+    ASSERT_EQ(stats.drained_packets, 1u);
+
+    break_aoi_result_clear(&fixture->aoi);
+    ASSERT_EQ(break_aspect_object_retire(fixture->replication, fixture->object),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture->replication,
+                                                        fixture->object));
+    test_aspect_socket_assert_visible(fixture, persistent_identity);
+    ASSERT_EQ(break_aspect_object_revision(fixture->remote, fixture->object),
+              baseline_revision);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, fixture->object),
+              baseline_epoch);
+
+    ASSERT_EQ(break_aspect_replication_sync(fixture->replication, fixture->connection,
+                                             &fixture->aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture->send_calls, 2u);
+    ASSERT_EQ(fixture->send_calls_a, 2u);
+    ASSERT_EQ(fixture->send_calls_b, 0u);
+    ASSERT_EQ(fixture->sent_destroy_fragments, 1u);
+    ASSERT_EQ(fixture->sent_destroy_a, 1u);
+    ASSERT_EQ(fixture->sent_destroy_b, 0u);
+    ASSERT_FALSE(break_aspect_object_retirement_pending(fixture->replication,
+                                                         fixture->object));
+    ASSERT_EQ(break_aspect_get_u32(fixture->authoritative, fixture->object, 2u, &health),
+              BREAK_RUNTIME_STALE);
+    ASSERT_TRUE(test_aspect_socket_wait_completed(fixture, 2u, 0u));
+    break_aspect_session_stats(fixture->session, &stats);
+    ASSERT_EQ(stats.bridge.connections, 1u);
+    ASSERT_EQ(stats.bridge.completed_packets, 2u);
+    ASSERT_EQ(stats.bridge.completion_count, 1u);
+    ASSERT_EQ(stats.applied_packets, 1u);
+    ASSERT_EQ(stats.drained_packets, 1u);
+    ASSERT_EQ(break_test_aspect_consumer_count, 1u);
+    test_aspect_socket_assert_visible(fixture, persistent_identity);
+    ASSERT_EQ(break_aspect_object_revision(fixture->remote, fixture->object),
+              baseline_revision);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, fixture->object),
+              baseline_epoch);
+
+    ASSERT_EQ(test_aspect_socket_drain(fixture, 1u), 1u);
+    ASSERT_EQ(break_aspect_active_mask(fixture->remote, fixture->object), 0u);
+    ASSERT_EQ(break_aspect_get_u32(fixture->remote, fixture->object, 2u, &health),
+              BREAK_RUNTIME_FAILED);
+    if (persistent_identity) test_aspect_socket_assert_identity(fixture);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, fixture->object),
+              baseline_epoch + 1u);
+    ASSERT_EQ(break_test_aspect_consumer_count, 2u);
+    break_aspect_session_stats(fixture->session, &stats);
+    ASSERT_EQ(stats.bridge.completed_packets, 2u);
+    ASSERT_EQ(stats.bridge.completion_count, 0u);
+    ASSERT_EQ(stats.applied_packets, 2u);
+    ASSERT_EQ(stats.rejected_packets, 0u);
+    ASSERT_EQ(stats.drained_packets, 2u);
+
+    ASSERT_EQ(break_aspect_replication_sync(fixture->replication, fixture->connection,
+                                             &fixture->aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture->send_calls, 2u);
+    ASSERT_EQ(fixture->sent_destroy_fragments, 1u);
+    break_aspect_session_stats(fixture->session, &stats);
+    ASSERT_EQ(stats.bridge.completed_packets, 2u);
+}
+
+TEST(aspect_session_real_socket_retire_bra1_send_arrival_and_drain)
+{
+    AspectSocketFixture fixture;
+    test_aspect_socket_retire_run_mode(&fixture, false);
+    test_aspect_socket_dispose(&fixture);
+}
+
+TEST(aspect_session_real_socket_retire_bra2_preserves_identity)
+{
+    AspectSocketFixture fixture;
+    test_aspect_socket_retire_run_mode(&fixture, true);
+    test_aspect_socket_dispose(&fixture);
+}
+
+TEST(aspect_session_real_socket_retire_two_connections_close_finalizes)
+{
+    AspectSocketFixture fixture;
+    BreakAspectSessionStats stats;
+    size_t calls_after_a;
+    u64 baseline_epoch;
+    u32 health = 0u;
+    break_test_aspect_consumer_count = 0u;
+    ASSERT_TRUE(test_aspect_socket_start_mode_with_connections(&fixture, false, 2u));
+    ASSERT_TRUE(test_aspect_socket_authenticate(&fixture));
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, fixture.object,
+                                                2u, 42u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_set_i32(fixture.replication, fixture.object,
+                                                3u, -17),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(fixture.replication, fixture.connection,
+                                            1024u, TEST_PACKET_CAPACITY),
+              BREAK_RUNTIME_OK);
+    test_aspect_socket_sync_baseline(&fixture, fixture.connection, 1u);
+    test_aspect_socket_assert_visible(&fixture, false);
+    ASSERT_EQ(fixture.send_calls_a, 1u);
+    ASSERT_EQ(fixture.send_calls_b, 0u);
+
+    ASSERT_TRUE(test_aspect_socket_authenticate_mode(&fixture, true));
+    ASSERT_EQ(fixture.auth_calls, 1u);
+    ASSERT_EQ(fixture.auth_calls_b, 1u);
+    ASSERT_TRUE(fixture.connection_b != 0u &&
+                fixture.connection_b != fixture.connection);
+    ASSERT_EQ(break_aspect_connection_open(fixture.replication, fixture.connection_b,
+                                            1024u, TEST_PACKET_CAPACITY),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_connection_count(fixture.replication), 2u);
+    test_aspect_socket_sync_baseline(&fixture, fixture.connection_b, 2u);
+    test_aspect_socket_assert_visible(&fixture, false);
+    ASSERT_EQ(fixture.send_calls, 2u);
+    ASSERT_EQ(fixture.send_calls_a, 1u);
+    ASSERT_EQ(fixture.send_calls_b, 1u);
+    ASSERT_EQ(fixture.sent_destroy_fragments, 0u);
+    ASSERT_EQ(break_test_aspect_consumer_count, 2u);
+    baseline_epoch = break_aspect_object_record_epoch(fixture.remote, fixture.object);
+    ASSERT_EQ(baseline_epoch, 2u);
+    break_aspect_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.bridge.connections, 2u);
+    ASSERT_EQ(stats.bridge.completed_packets, 2u);
+    ASSERT_EQ(stats.bridge.completion_count, 0u);
+    ASSERT_EQ(stats.applied_packets, 2u);
+    ASSERT_EQ(stats.drained_packets, 2u);
+
+    break_aoi_result_clear(&fixture.aoi);
+    ASSERT_EQ(break_aspect_object_retire(fixture.replication, fixture.object),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture.replication,
+                                                        fixture.object));
+    test_aspect_socket_assert_visible(&fixture, false);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, fixture.connection,
+                                             &fixture.aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.send_calls, 3u);
+    ASSERT_EQ(fixture.send_calls_a, 2u);
+    ASSERT_EQ(fixture.send_calls_b, 1u);
+    ASSERT_EQ(fixture.sent_destroy_fragments, 1u);
+    ASSERT_EQ(fixture.sent_destroy_a, 1u);
+    ASSERT_EQ(fixture.sent_destroy_b, 0u);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture.replication,
+                                                        fixture.object));
+    ASSERT_EQ(break_aspect_get_u32(fixture.authoritative, fixture.object, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 42u);
+    ASSERT_TRUE(test_aspect_socket_wait_completed(&fixture, 3u, 0u));
+    break_aspect_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.bridge.connections, 2u);
+    ASSERT_EQ(stats.bridge.completed_packets, 3u);
+    ASSERT_EQ(stats.bridge.completion_count, 1u);
+    ASSERT_EQ(stats.applied_packets, 2u);
+    ASSERT_EQ(stats.drained_packets, 2u);
+    test_aspect_socket_assert_visible(&fixture, false);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote, fixture.object),
+              baseline_epoch);
+
+    ASSERT_EQ(test_aspect_socket_drain(&fixture, 1u), 1u);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote, fixture.object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote, fixture.object),
+              baseline_epoch + 1u);
+    ASSERT_EQ(break_test_aspect_consumer_count, 3u);
+    calls_after_a = fixture.send_calls;
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, fixture.connection,
+                                             &fixture.aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.send_calls, calls_after_a);
+    ASSERT_EQ(fixture.send_calls_a, 2u);
+    ASSERT_EQ(fixture.send_calls_b, 1u);
+    ASSERT_EQ(fixture.sent_destroy_fragments, 1u);
+    ASSERT_EQ(fixture.sent_destroy_a, 1u);
+    ASSERT_EQ(fixture.sent_destroy_b, 0u);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture.replication,
+                                                        fixture.object));
+    break_aspect_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.bridge.completed_packets, 3u);
+    ASSERT_EQ(stats.bridge.completion_count, 0u);
+    ASSERT_EQ(stats.applied_packets, 3u);
+    ASSERT_EQ(stats.drained_packets, 3u);
+
+    ASSERT_TRUE(fixture.client_fd_b >= 0);
+    close(fixture.client_fd_b);
+    fixture.client_fd_b = -1;
+    ASSERT_TRUE(test_aspect_socket_wait_closed(&fixture, fixture.connection_b));
+    ASSERT_EQ(break_session_manager_state(fixture.manager, fixture.connection_b),
+              BREAK_SESSION_CLOSED);
+    ASSERT_EQ(break_session_manager_state(fixture.manager, fixture.connection),
+              BREAK_SESSION_AUTHENTICATED);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture.replication,
+                                                        fixture.object));
+    ASSERT_TRUE(break_aspect_session_close(fixture.session, fixture.connection_b));
+    break_aspect_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.bridge.connections, 1u);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture.replication,
+                                                        fixture.object));
+    ASSERT_EQ(break_aspect_replication_disconnect(fixture.replication,
+                                                   fixture.connection_b),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_connection_count(fixture.replication), 1u);
+    ASSERT_FALSE(break_aspect_object_retirement_pending(fixture.replication,
+                                                         fixture.object));
+    ASSERT_EQ(break_aspect_get_u32(fixture.authoritative, fixture.object, 2u, &health),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(fixture.send_calls, calls_after_a);
+    ASSERT_EQ(fixture.send_calls_a, 2u);
+    ASSERT_EQ(fixture.send_calls_b, 1u);
+    ASSERT_EQ(fixture.sent_destroy_fragments, 1u);
+    ASSERT_EQ(fixture.sent_destroy_a, 1u);
+    ASSERT_EQ(fixture.sent_destroy_b, 0u);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote, fixture.object), 0u);
+    break_aspect_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.bridge.connections, 1u);
+    ASSERT_EQ(stats.bridge.completed_packets, 3u);
+    ASSERT_EQ(stats.bridge.completion_count, 0u);
+    ASSERT_EQ(stats.applied_packets, 3u);
+    ASSERT_EQ(stats.rejected_packets, 0u);
+    ASSERT_EQ(stats.drained_packets, 3u);
+
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, fixture.connection,
+                                             &fixture.aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.send_calls, calls_after_a);
+    ASSERT_EQ(fixture.sent_destroy_fragments, 1u);
+    test_aspect_socket_dispose(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_session_create_validate_and_null_calls_are_safe);
     RUN_TEST(aspect_session_handler_queues_valid_bra1_without_mutating_store);
@@ -1224,4 +1645,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_session_send_forwards_brfg_v1_and_maps_overload);
     RUN_TEST(aspect_session_real_socket_send_drain_reject_and_key_reuse);
     RUN_TEST(aspect_session_real_socket_bra2_identity_duplicate_reject_and_key_reuse);
+    RUN_TEST(aspect_session_real_socket_retire_bra1_send_arrival_and_drain);
+    RUN_TEST(aspect_session_real_socket_retire_bra2_preserves_identity);
+    RUN_TEST(aspect_session_real_socket_retire_two_connections_close_finalizes);
 TEST_MAIN_END()
