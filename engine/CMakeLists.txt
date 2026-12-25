@@ -11276,6 +11276,12 @@ endif()
             set_tests_properties(libfuzz_core_app_checkpoint_run PROPERTIES
                 LABELS "fuzz;libfuzzer" TIMEOUT 300
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+            if(WIN32)
+                # compiler-rt's Windows libFuzzer archive uses the static release CRT.
+                set_property(TARGET libfuzz_core_app_network libfuzz_world_delta_wire
+                    libfuzz_core_app_scenario libfuzz_core_app_checkpoint
+                    PROPERTY MSVC_RUNTIME_LIBRARY MultiThreaded)
+            endif()
         endif()
         if(BREAK_ENABLE_SNOWFLAKE)
             add_test(NAME fuzz_editor_remote_smoke COMMAND fuzz_editor_remote 600 29)
