@@ -11220,7 +11220,7 @@ endif()
             add_executable(libfuzz_world_delta_wire EXCLUDE_FROM_ALL
                 tests/fuzz_world_delta_wire.c src/ecs/ecs.c src/ecs/replication_schema.c
                 src/ecs/world_snapshot.c src/ecs/world_delta.c src/ecs/world_delta_wire.c
-                src/core/log.c)
+                src/ecs/net_entity_map.c src/core/log.c)
             target_compile_definitions(libfuzz_world_delta_wire PRIVATE
                 WORLD_DELTA_WIRE_LIBFUZZER=1)
             target_compile_options(libfuzz_world_delta_wire PRIVATE
