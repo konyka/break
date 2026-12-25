@@ -676,3 +676,16 @@ full 使用 BRWD/v2 的 72 字节头和完整 BIND 集；delta 按 id 排序合�
 core_app 的 `--world-identity` 默认关闭并要求 World replication。固定对象 id 1/2、预测槽 id 3–10 与 `client_view_ids` 分开，Session 先于权威 map 销毁。生产 `--connect` 以同开关启用接收 map；CLI 合同只证明配置和解析，不冒充该客户端的专用双连接验收。
 
 真实生产双连接验证固定对象与可见预测槽的正反映射、B 断开 UNBIND/重连 BIND、仅 A 的 hash 失败、last-good、A full 恢复和 B 正常 delta。publication 检查精确迁移；reliable 的 32 项日志可逐出慢读者，因此允许 full 重同步，不把合法逐出误写成每迁移必有 delta。普通关联 **7/7 PASS**，ASan+UBSan+LSan 的 recovery、loopback、map 和两条生产场景 **5/5 PASS**。独立 scoped review（含最终测试环境修正复核）为 **Ready: Yes**，无未关闭发现；完整 CTest、fuzz 和远端结果见 `Implementation_Status.md` 的实际记录；aspect、跨代迁移、共享 live World 与完整 parity 继续开放。
+
+
+## 补充（2026-12-25）：Aspect BRA2 的 owner 提交边界
+
+`break_aspect_object_bind_identity`、身份查询和 `break_aspect_apply` 都遵守 Aspect Store 的 owner-thread 规则。网络回调仍只完成 BRFG decode/reassembly 和有界 completion 排队；pre-adopt 对象的身份与值在 owner 调用 `break_aspect_session_drain` 之前不可见，drain 仍是唯一 apply 入口。AOI 同步路径不分配内存，也没有为身份新增线程、锁或每连接 Ghost 状态。
+
+BRA2 的固定布局为 `magic[4] || schema_hash:u64le || object_id:u64le || persistent_id:u64le || record_epoch:varuint || kind:u8 || aspect_mask:varuint || values...`，所以 persistent id 精确位于 offset 20..27，epoch 从 offset 28 开始。默认配置及启用但未绑定对象继续 BRA1，BRA1 的 offset 20 仍是 epoch。未启用 Store 拒绝 BRA2；启用 Store 同时接受合法 BRA1/BRA2，BRA1 不清身份。
+
+drain 内的 BRA2 apply 先按线传 handle 找到 pre-adopt live 对象，再校验身份是否与已绑定值一致且未被其它 live 对象占用。未绑定对象可以暂存并学习身份，但身份、值、active mask 与 record epoch/hash 必须等全部值、mask、精确包结束和 epoch/hash 检查通过后一次提交；DORMANT/DESTROY 控制记录同样如此。任何 malformed、stale、conflict 或身份占用失败都保留 last-good。相同包重复 apply 幂等，live 对象不可改绑；显式退休后的 gen2 可复用 id，旧 gen1 仍为 STALE。
+
+真实 socket 验收穿过 AUTH、AOI scheduler、BRFG bridge/reassembler 和 owner drain，验证 drain 前无身份/值、drain 后可按 id 查询、身份篡改保留 baseline last-good、close/reopen 后 delta 1 仍按既有 bridge epoch 接受。首个合法单片 BRA2 的相同 BRFG bytes 重传在 completion 尚未 drain 时只产生一个 completion；这项 bridge 快速路径不声称覆盖多片或已 drain 后的所有完成后重传。
+
+core_app 的所有 Aspect Store 仍显式 `persistent_identity=false`，本项没有生产身份开关或自动权威身份生成。跨 World/跨 handle 隐式迁移、共享 live World、Runtime Core 新消息映射和完整 CryENGINE parity 均未交付。Task 4 的 sanitizer、完整门禁和远端结果以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

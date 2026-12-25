@@ -830,3 +830,16 @@ BRWD 初交付基线验证：`test_net_entity_map` 15 例、`test_world_delta_wi
 `132211c4` 增加 `test_core_app_network_world_identity` 与 `..._reliable`。两个不同设备经真实 TLS/AUTH-v2 和独立 World Session 收包：固定 id 正反映射正确，B 断开产生 UNBIND、重连产生 BIND；仅 A 的线上 identity hash 被篡改时，A 保留 last-good 并 NEED_FULL、B 继续 delta，A full 恢复后继续。publication 精确检查 UNBIND/BIND；reliable 允许慢读者逐出后以 full 重同步到同一状态，仍拒绝引用被拒绝基线的过期 delta。普通关联选择 **7/7 PASS**，Clang ASan+UBSan+LSan 的 recovery、loopback、map 和两个生产场景合计 **5/5 PASS**，无诊断；完整门禁与远端结果以 `Implementation_Status.md` 的最终记录为准。
 
 边界：不同实体的历史重绑由 Session 真实 socket 用例覆盖，生产固定对象/预测槽不为此虚构运行时改绑 API。aspect、跨 World 换级身份迁移、共享 live World、跨机和完整 CryENGINE parity 仍开放。独立 scoped review（含最终测试环境修正复核）为 **Ready: Yes**，无未关闭发现；完整门禁与远端结果以 `Implementation_Status.md` 的最终记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-25）：Aspect BRA2 的身份关联与迁移边界
+
+`BreakAspectStoreConfig.persistent_identity` 是默认 false 的可选开关。启用后，调用方通过 `break_aspect_object_bind_identity` 把非零 u64 绑定到一个 live Aspect 对象；启用但未绑定的对象仍输出逐字节兼容的 BRA1。绑定后的记录改用 BRA2：在 20 字节 BRA1 固定头之后、record epoch 之前插入 offset 20..27 的 `persistent_id:u64le`，即 BRA2 的 epoch 从 offset 28 开始。身份不进入 Aspect schema hash，也不改变 BRWD、BRFG 或消息 ID。
+
+该 u64 是调用方提供的关联值，Aspect 网络库不反向依赖 ECS `BreakNetEntityMap`。它不能替代 World/Entity 映射，也不提供 BRWD/v2 的位置交换或跨 World 重绑语义。BRA2 仍携带原 `object_id`，接收方必须已有相同 index/generation 的 pre-adopt live 对象；persistent id 只用于学习、查询和冲突检查，不能选择另一个 handle 或自动创建对象。
+
+live 对象不能改绑，同 id 重绑幂等，其它 live 对象不能占用同一 id。合法首条 BRA2 可由 pre-adopt 对象学习身份，但只有 schema、身份唯一性、mask、所有值、精确包结束和 epoch/hash 全部可提交时，身份才与值、active mask、record epoch/hash 一起生效。DORMANT/DESTROY 控制记录也在完整校验后原子提交身份；malformed、stale 或 conflict 不留下半次绑定。后续 BRA1 保留身份。显式对象销毁退休 generation 后，gen2 可重新绑定同一 id，旧 generation 的延迟包仍为 STALE。
+
+既有 AOI enter/stay/leave 无需第二套 scheduler：baseline、dirty 和 DORMANT 都经同一编码器产生相应 BRA1/BRA2，dirty/epoch/budget 重试规则不变。实际用例固定 id `0x1020304050607080`，在 AOI enter/stay/leave 后均按 id 找到原 handle，DORMANT 后 active mask 为 0 而身份保留；Tasks 1–3 的 direct/replication/session 最终 focused CTest 为 `5/5 PASS`。
+
+本切片只关闭 Aspect 线上身份表达与关联缺口。core_app aspect 持久身份生产启用、跨 World/跨 handle 自动迁移、共享 live World、权威 simulation 合并和完整 CryENGINE parity 仍开放；BRA2 的 gen2 复用不是跨 World 迁移。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -1048,3 +1048,28 @@ full 携带完整 BIND 和目标 hash，delta 精确表达 UNBIND/BIND；空身�
 publication 必须捕获实际 UNBIND 和 BIND；reliable 在慢读者逐出后允许 full 重同步到相同状态，并在 NEED_FULL 前已排队的过期 delta 上继续拒绝到 full，不把合法逐出当成每迁移必有 delta。普通关联选择（两项新场景、CI 语义、world、world_reliable、prediction_interest、loopback）**7/7 PASS（113.85 秒）**。Clang ASan+UBSan+LSan 下 recovery、loopback、map 和两项生产场景 **5/5 PASS（45.97 秒）**，无地址、泄漏或 UB 诊断。
 
 不同实体的历史重绑由 Session 真实 socket 覆盖，生产固定对象和预测槽不为此新增虚假改绑入口。aspect、跨 World 换级身份迁移、共享 live World、跨机、原生平台与完整 CryENGINE parity 未因此关闭。独立 scoped review（含最终测试环境修正复核）为 **Ready: Yes**，无未关闭发现；完整 CTest、fuzz 和远端工作流结果以 `Implementation_Status.md` 的实际记录为准。
+
+
+## 补充（2026-12-25）：Aspect 持久身份与 BRA2
+
+`af63fbea`、`313e3213`、`4d68398c` 在既有 `BreakAspectStore`、AOI scheduler 和 `BreakAspectSession` 上交付可选持久身份；`6683c673` 只把 core_app 的六处 `BreakAspectStoreConfig` 显式补为 `persistent_identity=false`。代码锚点是 `break_aspect_object_bind_identity`，另有 `break_aspect_object_identity` 与 `break_aspect_object_find_identity`。零初始化、默认配置以及启用但未绑定的对象都继续输出原 BRA1；schema hash、BRFG、消息 ID `0x4009` 和固定 Snowflake 不变。
+
+BRA2 只在 Store 显式启用且对象已绑定非零 u64 身份时使用。固定头字段的精确字节布局如下，后续 varint 与值规则完全复用 BRA1：
+
+```text
+offset  0..3   magic = "BRA2"
+offset  4..11  schema_hash:u64le
+offset 12..19  object_id:u64le
+offset 20..27  persistent_id:u64le（非零）
+offset 28..    record_epoch:varuint || kind:u8 || aspect_mask:varuint || values...
+```
+
+BRA1 的 `record_epoch` 仍从 offset 20 开始，没有为身份预留字节。BRA2 的 33 字节 golden 使用 `persistent_id=0x0102030405060708`、epoch 1、DIRTY、mask 2 和 U32 值 300，依次断言身份字节位于 20..27、epoch/kind/mask 位于 28/29/30、值字节 `ac 02` 位于 31/32。持久身份开关和 id 均不进入 schema hash；增加的 8 字节仍受原有包容量、分片和带宽预算约束。
+
+身份在一个 live 对象生命周期内只能绑定一次：同 id 重绑幂等，改绑或与其它 live 对象冲突返回 REJECTED；DORMANT/DESTROY 控制记录不会退休身份。只有显式 `break_aspect_object_destroy` 退休 generation 后，合法 create/adopt 得到的 gen2 才能复用同一 id，旧 gen1 包仍返回 STALE。
+
+接收端仍先按线传 handle 找到已 pre-adopt 的 live 对象，未绑定对象可从合法 BRA2 学习身份。`break_aspect_apply` 在提交前完成 magic、schema、身份冲突、handle、kind、mask、全部值、精确包结束以及 record epoch/hash 检查；只有整包成功才同时提交身份、值、active mask 和 record epoch/hash。BASELINE/DIRTY 与 DORMANT/DESTROY 控制记录遵守同一原子边界，后续 BRA1 不清除已学习身份。**不会按 persistent id 选择另一个 handle、自动创建对象或执行跨 World/跨 handle 隐式迁移。**
+
+AOI enter/stay/leave 继续走同一 encode/fragment/publish 路径和显式 epoch owner，同步路径不分配内存。Tasks 1–3 的实际验收为 direct `22/22`、AOI replication `11/11`、真实 socket Session `13/13`，最终 focused CTest `5/5 PASS`；真实主路径为 socket AUTH → Session handler → BRFG bridge/reassembly → owner `break_aspect_session_drain` → `break_aspect_apply`，没有直接注入 completion。bridge 的新增去重仅覆盖仍在 completion 队列中的合法单片完整重传，其它完成后重传边界不由本切片扩张。
+
+本项不交付 core_app aspect 持久身份生产启用或自动权威身份生成，不交付跨 World/跨 handle 迁移、共享 live World、权威 simulation 合并或完整 CryENGINE parity。Task 4 的最终门禁与远端结果以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
