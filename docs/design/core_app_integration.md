@@ -3590,3 +3590,8 @@ TDD 的 transport RED 先因配置成员不存在而编译失败，CLI RED 为�
 - **普通 level load**：候选关卡在首次 GPU 上传前就记录 mesh 设备与清理所有权，任一后续上传失败都会销毁已上传的部分网格；`core_app_level_commit` 未提交而失败时，普通加载负责销毁整个 candidate，checkpoint 原有清理路径不变。第二次上传注入失败连续执行两次，创建/销毁计数各为 4，runtime **155/155**。测试替换的是设备边界，未冒充真实驱动故障。
 - **分段语音运行**：客户端记录 capture active；connect、公开 step 和后续 run 都按需幂等启动，stop 后清状态。同一客户端 `run(...,1)` 后 `run(...,2)` 在手动和 threaded 下都成功，发送帧数继续增长，gaps/send_failures 为 0。测试使用真实服务端与两个连续 World 包，不再由测试手动重启 capture 掩盖生命周期。
 - **最终实体 scope**：level-user 的物理距离通过只表示继续检查，不再提前返回 true；距离失败或 NaN 才直接拒绝，最终仍执行 `break_net_entity_scope_keep`。Runtime 与 reliable 两种配置均覆盖“近距离其他 slot 的持久 id 已释放仍必须裁掉”，net_transport 内部 **186/186**。
+
+## 补充（2026-12-25）：蒙皮法线中间值与震屏断言完整性
+
+- **大法线**：`core_app_mesh_transform_normal` 在有限输入变换后的单精度长度平方溢出时，以 double 重算逆缩放、旋转和归一化，避免返回零法线。普通路径及零缩放/低长度回退不变；`test_core_app_mesh` **6/6**，关联 runtime 回归通过。
+- **震屏合同**：七组 CLI 运行分别提取视图轨迹后，每组都必须恰有 **11 条 `event=view`**，然后才比较参数顺序、独立覆盖、显式零值及默认轨迹。这样缺视图输出不会被空列表比较误判为通过；CLI 配置行为没有变化。

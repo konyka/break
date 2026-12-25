@@ -17896,3 +17896,16 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **文档**：同步更新 `Build_Guide.md` 与 flow_graph、movie_sequence、core_app_integration、animation_extended、lua_debug_binding、items_weapons、client_prediction、online_session_network、rhi_runtime_backend 设计文档。compat/ctest_config 的 `git archive HEAD` 干净树验证须在代码提交后执行，不能拿未提交工作区的测试与旧 HEAD 归档混跑。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## 数值中间值、Vulkan 绑定回收与轨迹合同复审（2026-12-25）
+
+- **同步与范围**：开始时普通 `git fetch` 后本地与 `origin/master` 均为 `10c20ab9`，工作区干净，无新增上游提交。分组复审发现 Camera 下溢、武器速度/角速度中间值、蒙皮法线溢出、Vulkan 纹理数组绑定失败回收，以及震屏测试空列表假绿五类问题；网络、应用生命周期和 D3D12 指定范围未发现新的明确缺陷。
+- **Camera**：精确零方向与极小非零方向分开处理；后者在单精度平方和下溢时复用 double 长度回退。直接节点和真实 `post_vector` 都覆盖 `(1e-30,0,0)`，flow node **12/12**、Flow Runtime **52/52**。普通路径和精确零方向的旧行为不变。
+- **武器散布**：普通有限 `len2 >= FLT_MIN` 且乘积有限非零时保留原 f32 路径；溢出、次正规/零下溢平方和及乘积下溢改用 double。角速度项在 double 下先钳到 `[0,3]`。四种独立配置覆盖大速度配小系数、`3e-23` 速度配大系数，weapons **31/31**，关联 kernel/core_app combat 回归通过。独立复审指出初版未处理次正规平方和后，新用例实测旧候选相差 **7433920** 并失败，最终增量 scoped 复审为 Ready。
+- **蒙皮法线**：有限大法线经 `R*(normal/scale)` 后长度平方溢出时，以 double 重算逆缩放、旋转和归一化，不再产生零法线。轴向与混合非均匀缩放用例均由浮点输入和变换矩阵计算 double 参考，mesh **6/6**，core_app runtime 回归通过。
+- **Vulkan**：`rhi_texture_array_create` 将分配与绑定失败分开；绑定失败现在释放 memory 并销毁 image。仅 `BREAK_RHI_VK_TESTING` 变体提供 bind 注入；真实 MoltenVK 上旧实现复现一个 `VkDeviceMemory` 泄漏及验证层错误，修复后失败计数回基线、恢复创建成功、设备销毁计数为零。发布后端不包含测试符号。
+- **震屏测试合同**：七组轨迹统一要求各 **11 条 `event=view`** 后才比较，空列表不再冒充有效差异或一致。生产 CLI 覆盖行为未改。
+- **本地验证**：修复相关 focused CTest **8/8**，追加 combat **3/3**。最终 macOS Metal **562 registered = 557 PASS + 5 个配置 SKIP + 0 FAIL（562.83 秒）**；macOS MoltenVK **568 = 562 PASS + 6 个配置 SKIP + 0 FAIL（378.66 秒）**。静态调用顺序 **1125 files，0 findings**；状态账本树与 Git 均为 **64 delivered + 14 open + 32 kept，9 documents，0 findings**，本轮缺陷修复没有新增能力交付行。
+- **Snowflake 波动记录**：固定依赖 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，首轮 CI 精确选择 **75/75**。最终数值增量后的复跑与两套完整平台测试并行，`test_core_app_network_remote_voice_upload`、`test_core_app_network_combat_projectile_drop`、`test_core_app_network_combat_projectile_lifecycle` 三项失败，日志显示固定场景服务端先结束、客户端未完成预期请求。平台测试结束后三项顺序隔离 **3/3 PASS（45.63 秒）**；未修改场景、延长物理轨迹或屏蔽断言。最终无并行平台负载的 CI 精确选择复验 **75/75 PASS（137.10 秒）**。这些结果不宣称已证明所有负载下的间歇故障永久消失。
+- **文档与边界**：同步 flow_graph、movie_sequence、items_weapons、animation_extended、core_app_integration 和 rhi_runtime_backend 六份设计文档。独立数值/Vulkan scoped 复审均无剩余问题。上述结果不替代真实 Windows D3D12/WARP、真实麦克风/扬声器、远端 Snowflake 或所有环境下的间歇时序验收。

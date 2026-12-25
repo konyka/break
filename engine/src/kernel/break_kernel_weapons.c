@@ -1,5 +1,6 @@
 #include <kernel/break_kernel_internal.h>
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
@@ -382,6 +383,25 @@ BreakKernelError break_kernel_weapon_spread_update_if_required(
     return BREAK_KERNEL_OK;
 }
 
+static f64 spread_vector_product_wide(Vec3 v, f32 multiplier) {
+    const f64 x = v.e[0];
+    const f64 y = v.e[1];
+    const f64 z = v.e[2];
+    return sqrt(x * x + y * y + z * z) * (f64)multiplier;
+}
+
+static f32 spread_vector_product(Vec3 v, f32 multiplier) {
+    const f32 len2 = v.e[0] * v.e[0] + v.e[1] * v.e[1] + v.e[2] * v.e[2];
+    const f32 product = sqrtf(len2) * multiplier;
+    if (len2 >= FLT_MIN && isfinite(product) && product != 0.0f) {
+        return product;
+    }
+    if (v.e[0] == 0.0f && v.e[1] == 0.0f && v.e[2] == 0.0f) {
+        return product;
+    }
+    return (f32)spread_vector_product_wide(v, multiplier);
+}
+
 BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity entity,
                                             Vec3 shooter_velocity, f32 *out_degrees) {
     if (!kernel || !out_degrees || !isfinite(shooter_velocity.e[0]) ||
@@ -400,10 +420,7 @@ BreakKernelError break_kernel_weapon_spread(const BreakKernel *kernel, Entity en
     const BreakKernelWeaponDesc *weapon = &kernel->weapons[actor->weapon_id];
     f32 spread = actor->spread;
     if (weapon->spread_speed_m != 0.0f) {
-        f32 speed = sqrtf(shooter_velocity.e[0] * shooter_velocity.e[0] +
-                          shooter_velocity.e[1] * shooter_velocity.e[1] +
-                          shooter_velocity.e[2] * shooter_velocity.e[2]);
-        spread += speed * weapon->spread_speed_m;
+        spread += spread_vector_product(shooter_velocity, weapon->spread_speed_m);
     }
     if (!isfinite(spread)) {
         return BREAK_KERNEL_INVALID;
@@ -436,8 +453,13 @@ BreakKernelError break_kernel_weapon_spread_full(const BreakKernel *kernel, Enti
     const BreakKernelWeaponDesc *weapon = &kernel->weapons[kernel->actors[slot].weapon_id];
     if (weapon->spread_rotation_m != 0.0f) {
         Vec3 w = input->angular_velocity;
-        f32 rotation = sqrtf(w.e[0] * w.e[0] + w.e[1] * w.e[1] + w.e[2] * w.e[2]) *
-                       weapon->spread_rotation_m;
+        f32 rotation = spread_vector_product(w, weapon->spread_rotation_m);
+        if (!isfinite(rotation)) {
+            f64 wide = spread_vector_product_wide(w, weapon->spread_rotation_m);
+            if (wide < 0.0) wide = 0.0;
+            if (wide > 3.0) wide = 3.0;
+            rotation = (f32)wide;
+        }
         if (rotation < 0.0f) rotation = 0.0f;
         if (rotation > 3.0f) rotation = 3.0f;
         spread += rotation;

@@ -99,8 +99,32 @@ TEST(animated_normals_scale_before_rotation_and_preserve_tangent_perpendicularit
     ASSERT_FLOAT_EQ(vec3_dot(normal, transformed_tangent), 0.0f, 1e-5f);
 }
 
+TEST(animated_large_finite_normals_normalize_without_overflow) {
+    Vec3 normal = core_app_mesh_transform_normal(QUAT_IDENTITY, vec3(1.0f, 1.0f, 1.0f),
+                                                 vec3(1e30f, 0.0f, 0.0f));
+    ASSERT_FLOAT_EQ(normal.e[0], 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(normal.e[1], 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(normal.e[2], 0.0f, 0.0f);
+
+    const Quat rotation = {{0.0f, 0.6f, 0.0f, 0.8f}};
+    const Vec3 input = vec3(1e30f, -2e30f, 0.5e30f);
+    const Mat4 m = mat4_from_quat(rotation);
+    const double x = (double)input.e[0] / 2.0;
+    const double y = input.e[1];
+    const double z = (double)input.e[2] / 0.5;
+    const double tx = m.e[0][0] * x + m.e[1][0] * y + m.e[2][0] * z;
+    const double ty = m.e[0][1] * x + m.e[1][1] * y + m.e[2][1] * z;
+    const double tz = m.e[0][2] * x + m.e[1][2] * y + m.e[2][2] * z;
+    const double length = sqrt(tx * tx + ty * ty + tz * tz);
+    normal = core_app_mesh_transform_normal(rotation, vec3(2.0f, 1.0f, 0.5f), input);
+    ASSERT_FLOAT_EQ(normal.e[0], tx / length, 1e-6);
+    ASSERT_FLOAT_EQ(normal.e[1], ty / length, 1e-6);
+    ASSERT_FLOAT_EQ(normal.e[2], tz / length, 1e-6);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(mesh_convert_reads_the_32_byte_scene_layout);
+    RUN_TEST(animated_large_finite_normals_normalize_without_overflow);
     RUN_TEST(mesh_convert_rejects_capacity_overflow_without_writing);
     RUN_TEST(mesh_convert_rejects_null_source_for_nonzero_count);
     RUN_TEST(animated_normals_use_inverse_transpose_for_all_basis_vectors);

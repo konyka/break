@@ -121,3 +121,9 @@ Vulkan 普通纹理和 cubemap 读回在 staging buffer/memory 已创建后若�
 D3D12 通用显式视口按当前绑定目标选择方向：交换链保持正高度，离屏/MRT 使用 `TopLeftY=y+h`、负高度，使 NDC -Y 位于内存第 0 行；depth-only 与独立全目标视口保持原行为。macOS 可运行的状态测试覆盖四种目标，真实 Windows D3D12/WARP 仍须由对应工作流验证。
 
 静态调用顺序扫描不再要求续行必须直接以 `name(` 开头，能够识别 `static` 独占一行及声明符括号另起一行的合法多行声明；新增两项自检，原扫描器对这两项均漏报。本轮实际扫描 1125 个文件、0 findings，其余已知文本扫描边界未宣称消除。
+
+## 补充（2026-12-25）：纹理数组绑定失败的内存回收
+
+`rhi_texture_array_create` 将设备内存分配和 `vkBindImageMemory` 失败分开清理。分配成功、绑定失败时同时释放 `VkDeviceMemory` 并销毁 image，避免资源句柄尚未登记就返回导致设备销毁也无法回收。分配失败仍只需销毁 image，后续 image view 和上传失败路径不变。
+
+`test_rhi_vk_alloc_fault` 新增仅测试变体使用的 bind 故障注入，在真实 MoltenVK 设备上检查失败后内存计数回到基线、关闭注入后创建恢复，以及设备销毁后的 buffer/memory 计数为零。发布后端不包含该测试符号。此结果不代表原生 Windows Vulkan 或其他驱动已运行。

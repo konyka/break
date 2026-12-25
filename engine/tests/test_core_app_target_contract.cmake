@@ -182,10 +182,15 @@ if(EXISTS "${CONTRACT_BUILD_ROOT}/shake-script-default.trace" AND
     file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-amount.trace" shake_amount_views REGEX "event=view ")
     file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-zero-radius.trace" shake_zero_radius_views REGEX "event=view ")
     file(STRINGS "${CONTRACT_BUILD_ROOT}/shake-zero-amount.trace" shake_zero_amount_views REGEX "event=view ")
-    list(LENGTH shake_before_views shake_before_count)
-    if(NOT shake_before_count EQUAL 11)
-        record_error("environment shake did not produce 11 view records: ${shake_before_count}")
-    endif()
+    foreach(shake_views IN ITEMS
+            shake_default_views shake_before_views shake_after_views
+            shake_standalone_views shake_amount_views shake_zero_radius_views
+            shake_zero_amount_views)
+        list(LENGTH ${shake_views} shake_view_count)
+        if(NOT shake_view_count EQUAL 11)
+            record_error("${shake_views} did not contain 11 view records: ${shake_view_count}")
+        endif()
+    endforeach()
     if(NOT "${shake_before_views}" STREQUAL "${shake_after_views}")
         record_error("environment shake radius depends on option order")
     endif()
