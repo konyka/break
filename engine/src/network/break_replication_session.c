@@ -100,6 +100,38 @@ static BreakReplicationSessionCompletion *bridge_completion_at(
                                 bridge->config.completion_capacity];
 }
 
+static uint32_t bridge_fragment_checksum(const uint8_t *data, size_t size)
+{
+    uint32_t hash = 2166136261u;
+    size_t i;
+    for (i = 0u; i < size; ++i) {
+        hash ^= data[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static bool bridge_queued_single_duplicate(BreakReplicationSessionBridge *bridge,
+                                           BreakConnectionKey connection,
+                                           uint64_t expected_base_id,
+                                           const BreakReplicationFragment *fragment)
+{
+    size_t i;
+    if (fragment->fragment_count != 1u || fragment->base_id != expected_base_id ||
+        fragment->checksum != bridge_fragment_checksum(fragment->data, fragment->size)) {
+        return false;
+    }
+    for (i = 0u; i < bridge->completion_count; ++i) {
+        const BreakReplicationSessionCompletion *entry = bridge_completion_at(bridge, i);
+        if (entry->connection == connection && entry->delta_id == fragment->delta_id &&
+            entry->payload_size == fragment->size &&
+            memcmp(entry->payload, fragment->data, fragment->size) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void break_replication_session_bridge_destroy(BreakReplicationSessionBridge *bridge)
 {
     size_t i;
@@ -298,6 +330,11 @@ bool break_replication_session_handle_message(
         const uint64_t now = bridge->config.clock(bridge->config.clock_user);
         bridge->expired_streams +=
             break_replication_reassembly_pool_tick(slot->pool, now);
+        if (bridge_queued_single_duplicate(bridge, connection, slot->expected_base_id,
+                                           &fragment)) {
+            bridge->duplicate_fragments++;
+            return true;
+        }
         result = break_replication_reassembly_pool_push_at(
             slot->pool, &fragment, now,
             &completed_delta_id, &payload, &payload_size);

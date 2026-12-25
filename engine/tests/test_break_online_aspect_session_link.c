@@ -13,7 +13,7 @@ static uint64_t test_aspect_session_link_clock(void *user)
  * library's public link interface, not through an explicit break_online. */
 TEST(aspect_session_api_links_without_explicit_break_online)
 {
-    BreakAspectStoreConfig store_config = {2u, 16u, 128u};
+    BreakAspectStoreConfig store_config = {2u, 16u, 128u, false};
     BreakAspectSchema schema = {2u, 1u, BREAK_ASPECT_U32, 4u};
     BreakAspectStore *store = NULL;
     BreakAspectSessionConfig config;
