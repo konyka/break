@@ -2006,3 +2006,8 @@ focused 普通与 Clang ASan+UBSan+LSan 均 **6/6 PASS**；直接 fuzz 2000 次�
 两种拓扑分别验证：生产服务端/独立客户端学习 id 1/2；canonical peer/生产 remote（及公共组件 driver）学习 source **1234605616436508552**、target **2464388554683811993**。最终修正的 ready 配对对启用/未启用生产 remote 重放相同 level/combat prelude 和完整 BRA2；未启用方 `errors=1`，保留 World applied=1、combat shots=1、damage=1、health=93，但 Aspect initializations/applied/rejected/drained/projection/identities 全为 0。首个 completed packet 在任何 Aspect commit 前被拒绝会销毁半初始化 receiver。实测 Task 1 transport **190/190**、focused **2/2（10.84 秒）**，Task 2 新旧回路 **2/2（48.47 秒）**，Task 3 direct **10/10**、当时 focused **10/10（32.08 秒）**。本地 CI 选择注册 **79**、新项 **2**、语义 **1/1 PASS**，远端工作流 **NOT RUN**。
 
 仍开放：动态 Aspect id 分配、跨 World/跨 handle 迁移、共享 live World 和权威 simulation 合并。生产服务端/生产客户端专用 Aspect 回路 **NOT RUN**；不能把上述两种拓扑拼接成该结论。跨机、公网、实体平台、QNX、`#326`、全进程 core_app TSan 和完整 CryENGINE parity 也保持开放。Task 4 的本地 sanitizer、完整 CTest/fuzz、七项合同与最终 HEAD archive 结果以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+验证补充（2026-12-26）：上一追加段关于“生产服务端/生产客户端专用 Aspect 回路 NOT RUN”的时点边界已收窄。既有生产 projectile 三进程测试原本就覆盖生产双端 BRA1 Aspect；新增 `test_core_app_network_remote_projectile_production_aspect_identity` 在同一拓扑上交付 BRA2 身份验收。生产 remote 从线上学习 source/target id 1/2，默认四项继续 BRA1 且身份 0/0。launcher 未接线和 remote opt-in 缺失两种 RED 均已实测，恢复后新旧 **2/2 PASS（2.69 秒）**。
+
+这只关闭固定对象的本地生产双端身份回路缺口，不关闭动态 Aspect id、跨 World/跨 handle 迁移、共享 live World、跨机、公网、实体平台、QNX、`#326` 或完整 CryENGINE parity。完整门禁与远端结果以 `docs/Implementation_Status.md` 为准。

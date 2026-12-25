@@ -18052,3 +18052,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **最终 HEAD 合同与推送**：`c663b638` 的七项仓库/CI 合同 **7/7 PASS（192.21 秒）**，其中 compat/config 直接归档该 HEAD。`e4d372c5..c663b638` 已普通 fast-forward 推送，本地和 `git ls-remote` 均为 `c663b638369d7e73e3609f374ab0aeb5fb1fa650`，未强推。
 - **远端结果**：主 CI `51846276137` 整体 `completed/failure`，逐项为 **24 success + 3 skipped + 1 cancelled，0 个产品失败 job**；唯一取消为 macOS Cocoa + MoltenVK `160288434347`，零步骤，不能记为通过。macOS Snowflake `160288434372` 虽 job success，但依赖 token 不可用，checkout/build/test 全 skipped，Snowflake 实际验收仍 **NOT RUN**。Windows D3D12 `51846276099` 与 Proton `51848593651` 均 `completed/success`；该 SHA 未触发 QUIC，不预写其结果。本纯收据提交自身的工作流不循环追加。
+
+
+## 生产双端 Aspect BRA2 身份回路（2026-12-26）
+
+- **拓扑与范围**：`cd15cad9` 仅修改测试/CMake。新 `test_core_app_network_remote_projectile_production_aspect_identity` 复用生产服务端、生产 remote 和独立开火端三进程拓扑，两个生产端均 opt-in；独立开火端不是生产客户端替代品。原生产 projectile 测试已经有 BRA1 Aspect 证据，本项补同拓扑 BRA2 身份，不新增产品能力台账行。
+- **RED/GREEN**：先注册并断言身份而保持 launcher 未接线，新项功能完成但 source/target=0/0，按预期 RED。接通两个 launcher 后，新项从实际 BRA2 学习 1/2，默认项保持 0/0，新旧 **2/2 PASS**。临时仅关闭 remote opt-in，新项以 `runtime returned INVALID` RED；按变异前 blob hash 精确恢复后再次 **2/2 PASS（2.69 秒）**。
+- **审查与 CI**：独立 scoped review 无 Critical/Important；唯一 Minor 是身份搜索未与最终 stats 绑定，现已要求完整 stats 行同时包含原统计子串和身份尾部，复跑 **2/2 PASS**。CI 执行语义先因缺新名称和 80 计数 RED，补齐 workflow 后 **1/1 PASS（0.03 秒）**，完整正则本地注册 **Total Tests: 80**。
+- **边界**：生产 remote 不预绑 1/2，BRCE target、projectile、Aspect apply/drain 和 convergence 断言均保留。动态迁移、共享 live World、跨机、QNX、`#326` 和完整 CryENGINE parity 继续开放；sanitizer、完整 CTest/fuzz、最终合同和远端工作流在实际执行后追加。

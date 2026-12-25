@@ -477,7 +477,8 @@ endforeach()
 foreach(identity_test IN ITEMS test_core_app_network_world_prediction_identity_self_only
         test_core_app_network_world_reliable_prediction_identity_self_only
         test_core_app_network_world_identity test_core_app_network_world_identity_reliable
-        test_core_app_network_aspect_identity test_core_app_network_remote_combat_aspect_identity)
+        test_core_app_network_aspect_identity test_core_app_network_remote_combat_aspect_identity
+        test_core_app_network_remote_projectile_production_aspect_identity)
     string(FIND "${snowflake_step}" "|${identity_test}|" identity_offset)
     if(identity_offset EQUAL -1)
         fail("snowflake-replication-macos must execute ${identity_test}")
@@ -504,10 +505,10 @@ foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_net
         fail("snowflake-replication-macos must execute ${remote_test}")
     endif()
 endforeach()
-foreach(remote_count IN ITEMS "Total Tests: 79" "0 tests failed out of 79")
+foreach(remote_count IN ITEMS "Total Tests: 80" "0 tests failed out of 80")
     string(FIND "${snowflake_step}" "${remote_count}" remote_count_offset)
     if(remote_count_offset EQUAL -1)
-        fail("snowflake-replication-macos registration/execution count must be 79")
+        fail("snowflake-replication-macos registration/execution count must be 80")
     endif()
 endforeach()
 

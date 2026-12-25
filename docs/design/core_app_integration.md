@@ -3634,3 +3634,10 @@ TDD 先得到配置/测试视图及四个 CLI 场景的 RED，再取得 transpor
 Aspect persistent id 不改变 BRCE：正例 combat/Aspect target 仍为 **4294967298**，用 persistent target id 查询两种状态均失败。disabled direct open 返回 INVALID 且 receiver=NULL。CI 精确正则本地注册 **79**，新增两项注册为 **2**，语义 **1/1 PASS**，不表示远端执行。Tasks 1–3 的完整仓库门禁留到 Task 4，实际结果见 `docs/Implementation_Status.md`；本切片远端 CI/Windows/Proton/QUIC/Snowflake 与全进程 core_app TSan **NOT RUN**。
 
 剩余边界是动态 Aspect id 分配、跨 World/跨 handle 迁移、共享 live World 和权威合并。上述两组测试没有运行生产服务端/生产客户端专用 Aspect 回路，不能据组合证据声称该拓扑已通过；跨机、公网、实体平台、QNX、`#326` 和完整 CryENGINE parity 仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：生产服务端/生产客户端的 Aspect 身份验收
+
+新增 `test_core_app_network_remote_projectile_production_aspect_identity` 直接复用生产 projectile 三进程拓扑，而不是组合独立测试证据。生产服务端与生产 remote 都显式使用 `--aspect-identity`，独立 fire-only 客户端负责真实开火；最终同一 stats 行必须同时满足原 projectile/BRCE/Aspect/convergence 条件和 `aspect_source_identity=1 aspect_target_identity=2`。remote 仍只 pre-adopt，id 来自实际 BRA2 apply。
+
+原生产 default 已覆盖 BRA1 Aspect，现与 reload/inflight/lethal 一样额外要求默认身份 0/0。新场景未接 launcher 时因 0/0 RED，接线后与 default **2/2 PASS**；省略 remote opt-in 的敏感性变异因 BRA2 拒绝 RED，恢复后 **2/2 PASS（2.69 秒）**。没有修改产品 C/C++ 或协议。Snowflake CI 选择为 **80** 项，实际远端执行不预写。动态身份分配、跨 World/跨 handle 迁移和共享 live World 不在本切片。

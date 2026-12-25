@@ -1089,3 +1089,12 @@ AOI enter/stay/leave 继续走同一 encode/fragment/publish 路径和显式 epo
 macOS Snowflake 精确选择的本地注册由 77 增至 **79**，两个新 CTest 注册 **2** 项，执行语义合同 **1/1 PASS**；这是本地选择/合同证据，不是远端 CI 通过。Tasks 1–3 未运行完整仓库 sanitizer、完整 CTest/fuzz、七项合同或最终 HEAD archive，Task 4 的实际结果见 `docs/Implementation_Status.md` 本切片记录。本切片远端 CI/Windows/Proton/QUIC/Snowflake **NOT RUN**；全进程 Snowflake/core_app TSan **NOT RUN**。
 
 这里只关闭固定 core_app Aspect 身份的生产接线。动态身份分配、跨 World/跨 handle 迁移、共享 live World、权威 simulation 合并仍未交付；persistent id 不会自动创建对象或改选 handle。两种既有回路不组成**生产服务端/生产客户端专用 Aspect 回路**，该拓扑仍 **NOT RUN**。跨机、公网、原生实体平台、QNX、`#326` 和完整 CryENGINE parity 也保持开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：生产双端 BRA2 身份回路
+
+`cd15cad9` 参数化既有 `test_core_app_remote_projectile_production.cmake` 三进程拓扑，新增 `test_core_app_network_remote_projectile_production_aspect_identity`。拓扑是生产 core_app 服务端、生产 `core_app --connect --aspect-identity` 接收端和独立开火端；独立开火端只驱动战斗，不冒充第三个生产客户端。服务端同时 opt-in，生产 remote 从真实 BRFG/BRA2 学习 source/target id **1/2**。
+
+此前生产 projectile 场景已经覆盖同一生产双端拓扑的 BRA1 Aspect apply/drain、health 和 BRCE 收敛；本节补的是该拓扑的 BRA2 身份证据，而不是首次出现任何生产双端 Aspect 回路。原 default/reload/inflight/lethal 继续默认 BRA1，新增身份统计必须为 0/0，新项必须为 1/2，并绑定同一完整最终 stats 行检查。
+
+TDD 中，launcher 未接线时新项功能完成但身份 0/0，按预期 RED；接线后新旧 **2/2 PASS**。临时只关闭生产 remote 的身份开关，服务端 BRA2 使接收端 `runtime returned INVALID`，新项 RED；精确恢复后再次 **2/2 PASS（2.69 秒）**。CI Snowflake 选择由 79 增至 **80**。完整门禁和远端结果以 `docs/Implementation_Status.md` 实际记录为准；动态迁移、共享 live World、跨机和完整 parity 仍开放。
