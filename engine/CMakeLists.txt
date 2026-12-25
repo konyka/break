@@ -1122,7 +1122,7 @@ if(BREAK_ENABLE_SNOWFLAKE)
             ${SNOWFLAKE_SOURCE_DIR}/include)
         target_link_libraries(break_net_test PUBLIC break_replication_core break_online snow::net)
         target_compile_definitions(break_net_test PUBLIC
-            BREAK_ENABLE_SNOWFLAKE=1 BREAK_NET_TESTING=1)
+            BREAK_ENABLE_SNOWFLAKE=1 BREAK_NET_TESTING=1 BREAK_WORLD_DELTA_TESTING=1)
         if(BREAK_ENABLE_CRYPTO)
             target_compile_definitions(break_net_test PUBLIC BREAK_ENABLE_CRYPTO=1)
             target_link_libraries(break_net_test PUBLIC

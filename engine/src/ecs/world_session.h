@@ -231,6 +231,10 @@ bool break_world_session_sender_state(const BreakWorldSession *session,
 void break_world_session_stats(const BreakWorldSession *session,
                                BreakWorldSessionStats *out_stats);
 
+#ifdef BREAK_WORLD_DELTA_TESTING
+void break_world_session_test_fail_identity_delta_once(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

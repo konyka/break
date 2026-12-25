@@ -14,6 +14,14 @@
 #define WORLD_SESSION_DEFAULT_PACKET_BYTES BREAK_NET_MAX_PAYLOAD_SIZE
 #define WORLD_SESSION_DEFAULT_NEED_FULL_INTERVAL 30u
 
+#ifdef BREAK_WORLD_DELTA_TESTING
+static bool world_session_test_fail_identity_delta = false;
+void break_world_session_test_fail_identity_delta_once(void)
+{
+    world_session_test_fail_identity_delta = true;
+}
+#endif
+
 typedef struct {
     u64 delta_id;
     BreakWorldSnapshot *target;
@@ -788,6 +796,12 @@ static bool world_session_encode_identity_delta(BreakWorldDeltaWire *message,
     size_t target_index = 0u;
     bool ok = false;
     if (!base || !target) return false;
+#ifdef BREAK_WORLD_DELTA_TESTING
+    if (world_session_test_fail_identity_delta) {
+        world_session_test_fail_identity_delta = false;
+        return false;
+    }
+#endif
     message->version = BREAK_WORLD_DELTA_WIRE_VERSION_V2;
     message->identity_hash = break_net_entity_map_binding_hash(target);
     if (message->identity_hash == 0u ||
@@ -1030,9 +1044,17 @@ static BreakNetSendResult world_session_build_attempt_from_snapshot(
     if (!full) {
         if (!base) goto invalid;
         if (!world_session_encode_delta(session, base, target, base_identity, identity,
-                                        &wire, &wire_size) ||
-            wire_size > session->packet_byte_limit ||
-            world_session_history_would_exceed(session, connection, wire_size)) {
+                                        &wire, &wire_size)) {
+            if (session->identity_publisher) {
+                failure = BREAK_NET_SEND_OVERLOAD;
+                goto invalid;
+            }
+            free(wire);
+            wire = NULL;
+            wire_size = 0u;
+            full = true;
+        } else if (wire_size > session->packet_byte_limit ||
+                   world_session_history_would_exceed(session, connection, wire_size)) {
             free(wire);
             wire = NULL;
             wire_size = 0u;
@@ -1070,7 +1092,7 @@ static BreakNetSendResult world_session_build_attempt_from_snapshot(
         attempt->fragment_count == 0u ||
         attempt->fragment_count > session->fragment_count_limit) {
         world_session_clear_attempt(attempt);
-        return BREAK_NET_SEND_INVALID;
+        return session->identity_publisher ? BREAK_NET_SEND_OVERLOAD : BREAK_NET_SEND_INVALID;
     }
     connection->next_delta_id++;
     return BREAK_NET_SEND_OK;

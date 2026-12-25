@@ -5725,6 +5725,18 @@ static bool world_identity_receive_delta_ack(NetClient *c, WorldPeer *peer) {
     return false;
 }
 
+static bool world_attempt_transition_matches(const WorldAttempt *attempt,
+                                             BreakWorldDeltaWireIdentityKind kind,
+                                             BreakNetEntityId id, Entity entity,
+                                             bool allow_full_resync)
+{
+    if (attempt->kind == BREAK_WORLD_DELTA_WIRE_DELTA) {
+        return world_attempt_has_identity(attempt, kind, id, entity);
+    }
+    return allow_full_resync && attempt->kind == BREAK_WORLD_DELTA_WIRE_FULL &&
+           world_attempt_has_identity(attempt, kind, id, entity);
+}
+
 static bool world_wait_persistent_transition(NetClient *c, WorldPeer *peer,
                                              BreakWorldDeltaWireIdentityKind kind,
                                              BreakNetEntityId id, Entity entity,
@@ -5735,7 +5747,7 @@ static bool world_wait_persistent_transition(NetClient *c, WorldPeer *peer,
         bool visible;
         if (!world_identity_receive_ack(c, peer, &attempt)) return false;
         visible = world_persistent_visible(peer, id, entity);
-        if (world_attempt_has_identity(&attempt, kind, id, entity) &&
+        if (world_attempt_transition_matches(&attempt, kind, id, entity, allow_full_resync) &&
             ((kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND && visible) ||
              (kind == BREAK_WORLD_DELTA_WIRE_IDENTITY_UNBIND &&
               world_persistent_hidden(peer, id)))) {
@@ -5806,6 +5818,10 @@ static void scenario_world_identity_impl(bool reliable) {
     WORLD_IDENTITY_CHECK(world_identity_receive_ack(&a, &a_peer, &attempt));
     WORLD_IDENTITY_CHECK(attempt.kind == BREAK_WORLD_DELTA_WIRE_FULL);
     full_a++;
+    WORLD_IDENTITY_CHECK(!world_attempt_transition_matches(
+        &attempt, BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 3u, (Entity){3u, 1u}, false));
+    WORLD_IDENTITY_CHECK(world_attempt_transition_matches(
+        &attempt, BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND, 3u, (Entity){3u, 1u}, true));
     WORLD_IDENTITY_CHECK(world_identity_fixed_objects(&a_peer));
     WORLD_IDENTITY_CHECK(world_persistent_visible(&a_peer, 3u, (Entity){3u, 1u}));
     WORLD_IDENTITY_CHECK(world_persistent_hidden(&a_peer, 4u));
@@ -5871,6 +5887,9 @@ static void scenario_world_identity_impl(bool reliable) {
     WORLD_IDENTITY_CHECK(recovered == 1u);
     WORLD_IDENTITY_CHECK(world_identity_receive_delta_ack(&a, &a_peer));
 
+    if (reliable) {
+        WORLD_IDENTITY_CHECK(a_peer.full_attempts >= 2u && a_peer.delta_attempts >= 1u);
+    }
     break_world_session_stats(a_peer.session, &a_stats);
     break_world_session_stats(b_peer.session, &b_stats);
     independent = a_peer.session != b_peer.session && a_stats.rejected_packets != 0u &&

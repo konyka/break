@@ -83,6 +83,7 @@ typedef struct {
     bool fair_outbound_admission;
     bool identity_receive;
     BreakNetEntityMap *identity_publisher;
+    u32 fragment_count_limit;
     BreakRuntimeBus *bus;                   /* owned; NULL for adapter-free tests */
     BreakRuntimeWorldSession *adapter;      /* owned; NULL for adapter-free tests */
     BreakWorldSnapshotPublication *publication; /* owned; NULL disables */
@@ -276,10 +277,12 @@ static bool socket_start_with_connections(SocketFixture *fixture, bool include_d
     bool fair_outbound_admission = fixture->fair_outbound_admission;
     bool identity_receive = fixture->identity_receive;
     BreakNetEntityMap *identity_publisher = fixture->identity_publisher;
+    u32 fragment_count_limit = fixture->fragment_count_limit;
     memset(fixture, 0, sizeof(*fixture));
     fixture->fair_outbound_admission = fair_outbound_admission;
     fixture->identity_receive = identity_receive;
     fixture->identity_publisher = identity_publisher;
+    fixture->fragment_count_limit = fragment_count_limit;
     fixture->client_fd = -1;
     fixture->inactive_client_fd = -1;
     memset(&schema, 0, sizeof(schema));
@@ -336,7 +339,7 @@ static bool socket_start_with_connections(SocketFixture *fixture, bool include_d
     world_config.bridge.max_metadata_bytes_per_connection = 8192u;
     world_config.bridge.max_total_metadata_bytes = 8192u * max_connections;
     world_config.bridge.max_fragment_bytes = 64u;
-    world_config.bridge.max_fragment_count = 64u;
+    world_config.bridge.max_fragment_count = fragment_count_limit != 0u ? fragment_count_limit : 64u;
     world_config.bridge.completion_capacity = 8u;
     world_config.bridge.max_completion_packet_bytes = 8192u;
     world_config.bridge.max_completion_queue_bytes = 16384u;
@@ -1510,6 +1513,211 @@ cleanup:
     break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
     break_world_delta_wire_clear(&message);
     break_world_snapshot_release(target);
+    socket_dispose(&fixture);
+    break_net_entity_map_destroy(publisher);
+}
+
+TEST(world_session_publisher_delta_encode_failure_does_not_fallback_to_full)
+{
+    SocketFixture fixture;
+    BreakNetEntityMapConfig map_config = {8u, 1u};
+    BreakNetEntityMap *publisher = NULL;
+    BreakWorldSnapshot *first = NULL;
+    BreakWorldSnapshot *second = NULL;
+    BreakWorldSessionSenderState sender;
+    SocketAttempt first_attempt;
+    SocketAttempt second_attempt;
+    BreakWorldDeltaWire message;
+    Entity entity;
+    BreakNetSendResult result;
+    u64 empty_hash;
+
+    memset(&fixture, 0, sizeof(fixture));
+    memset(&message, 0, sizeof(message));
+    fixture.client_fd = -1;
+    fixture.inactive_client_fd = -1;
+    LOOPBACK_CHECK(break_net_entity_map_create(&map_config, &publisher));
+    fixture.identity_publisher = publisher;
+    LOOPBACK_CHECK(socket_start(&fixture, true));
+    LOOPBACK_CHECK(connect_authenticate(&fixture));
+    entity = world_create_entity(fixture.authoritative);
+    LOOPBACK_CHECK(add_value(fixture.authoritative, entity, 10u));
+    LOOPBACK_CHECK(break_net_entity_map_adopt(publisher, 100u, 7u, entity) ==
+                   BREAK_NET_ENTITY_OK);
+    first = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    LOOPBACK_CHECK(first != NULL);
+    LOOPBACK_CHECK(break_world_session_publish_snapshot(
+                       fixture.session, fixture.connection, first, TEST_LEVEL) ==
+                   BREAK_NET_SEND_OK);
+    LOOPBACK_CHECK(collect_published_identity(&fixture, &first_attempt, &message));
+    LOOPBACK_CHECK(write_attempt_ack(&fixture, &first_attempt, 1u, 0u));
+    LOOPBACK_CHECK(wait_sender_confirmed(&fixture, break_world_snapshot_id(first)));
+
+    LOOPBACK_CHECK(break_net_entity_map_reset_bindings(publisher));
+    second = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 20u);
+    LOOPBACK_CHECK(second != NULL);
+    empty_hash = break_net_entity_map_binding_hash(publisher);
+    break_world_session_test_fail_identity_delta_once();
+    result = break_world_session_publish_snapshot(fixture.session, fixture.connection,
+                                                  second, TEST_LEVEL);
+    LOOPBACK_CHECK(result == BREAK_NET_SEND_OVERLOAD);
+    LOOPBACK_CHECK(break_net_reactor_outbound_count(fixture.reactor) == 0u);
+    LOOPBACK_CHECK(break_world_session_sender_state(fixture.session, fixture.connection,
+                                                    &sender));
+    LOOPBACK_CHECK(!sender.attempt_pending && sender.history_count == 0u &&
+                   sender.confirmed_snapshot_id == break_world_snapshot_id(first) &&
+                   sender.next_delta_id == 2u);
+
+    LOOPBACK_CHECK(break_world_session_publish_snapshot(
+                       fixture.session, fixture.connection, second, TEST_LEVEL) ==
+                   BREAK_NET_SEND_OK);
+    LOOPBACK_CHECK(collect_published_identity(&fixture, &second_attempt, &message));
+    LOOPBACK_CHECK(second_attempt.delta_id == 2u);
+    LOOPBACK_CHECK(message.kind == BREAK_WORLD_DELTA_WIRE_DELTA);
+    LOOPBACK_CHECK(message.base_snapshot_id == break_world_snapshot_id(first));
+    LOOPBACK_CHECK(message.identity_record_count == 1u);
+    LOOPBACK_CHECK(has_identity_unbind(&message, 100u, entity));
+    LOOPBACK_CHECK(message.identity_hash == empty_hash);
+
+cleanup:
+    break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
+    break_world_delta_wire_clear(&message);
+    break_world_snapshot_release(second);
+    break_world_snapshot_release(first);
+    socket_dispose(&fixture);
+    break_net_entity_map_destroy(publisher);
+}
+
+TEST(world_session_publisher_fragment_limit_is_overload_and_empty_full_retries)
+{
+    SocketFixture fixture;
+    BreakNetEntityMapConfig map_config = {8u, 1u};
+    BreakNetEntityMap *publisher = NULL;
+    BreakWorldSnapshot *target = NULL;
+    BreakWorldSnapshot *empty = NULL;
+    BreakWorldSessionSenderState sender;
+    SocketAttempt attempt;
+    BreakWorldDeltaWire message;
+    World *empty_world = NULL;
+    Entity entity;
+    BreakNetSendResult result;
+    u64 empty_hash;
+
+    memset(&fixture, 0, sizeof(fixture));
+    memset(&message, 0, sizeof(message));
+    fixture.client_fd = -1;
+    fixture.inactive_client_fd = -1;
+    LOOPBACK_CHECK(break_net_entity_map_create(&map_config, &publisher));
+    fixture.identity_publisher = publisher;
+    fixture.fragment_count_limit = 2u;
+    LOOPBACK_CHECK(socket_start(&fixture, true));
+    LOOPBACK_CHECK(connect_authenticate(&fixture));
+    entity = world_create_entity(fixture.authoritative);
+    LOOPBACK_CHECK(add_value(fixture.authoritative, entity, 10u));
+    LOOPBACK_CHECK(add_value(fixture.authoritative,
+                             world_create_entity(fixture.authoritative), 20u));
+    LOOPBACK_CHECK(break_net_entity_map_adopt(publisher, 100u, 7u, entity) ==
+                   BREAK_NET_ENTITY_OK);
+    target = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    LOOPBACK_CHECK(target != NULL);
+    result = break_world_session_publish_snapshot(fixture.session, fixture.connection,
+                                                  target, TEST_LEVEL);
+    LOOPBACK_CHECK(result == BREAK_NET_SEND_OVERLOAD);
+    LOOPBACK_CHECK(break_net_reactor_outbound_count(fixture.reactor) == 0u);
+    LOOPBACK_CHECK(break_world_session_sender_state(fixture.session, fixture.connection,
+                                                    &sender));
+    LOOPBACK_CHECK(!sender.attempt_pending && sender.history_count == 0u &&
+                   sender.next_delta_id == 1u);
+
+    LOOPBACK_CHECK(break_net_entity_map_reset_bindings(publisher));
+    empty_hash = break_net_entity_map_binding_hash(publisher);
+    empty_world = world_create();
+    LOOPBACK_CHECK(empty_world != NULL);
+    empty = break_world_snapshot_build(empty_world, fixture.schemas, 20u);
+    LOOPBACK_CHECK(empty != NULL);
+    LOOPBACK_CHECK(break_world_session_publish_snapshot(
+                       fixture.session, fixture.connection, empty, TEST_LEVEL) ==
+                   BREAK_NET_SEND_OK);
+    LOOPBACK_CHECK(collect_published_identity(&fixture, &attempt, &message));
+    LOOPBACK_CHECK(attempt.delta_id == 1u && attempt.fragment_count == 2u);
+    LOOPBACK_CHECK(message.kind == BREAK_WORLD_DELTA_WIRE_FULL);
+    LOOPBACK_CHECK(message.record_count == 0u && message.identity_record_count == 0u);
+    LOOPBACK_CHECK(message.identity_records == NULL && message.identity_hash == empty_hash);
+
+cleanup:
+    break_world_delta_wire_clear(&message);
+    break_world_snapshot_release(empty);
+    break_world_snapshot_release(target);
+    world_destroy(empty_world);
+    socket_dispose(&fixture);
+    break_net_entity_map_destroy(publisher);
+}
+
+TEST(world_session_publisher_swaps_identity_positions_with_unique_records)
+{
+    SocketFixture fixture;
+    BreakNetEntityMapConfig map_config = {8u, 1u};
+    BreakNetEntityMap *publisher = NULL;
+    BreakWorldSnapshot *first = NULL;
+    BreakWorldSnapshot *second = NULL;
+    SocketAttempt first_attempt;
+    SocketAttempt second_attempt;
+    BreakWorldDeltaWire message;
+    Entity first_entity;
+    Entity second_entity;
+    u64 swapped_hash;
+
+    memset(&fixture, 0, sizeof(fixture));
+    memset(&message, 0, sizeof(message));
+    fixture.client_fd = -1;
+    fixture.inactive_client_fd = -1;
+    LOOPBACK_CHECK(break_net_entity_map_create(&map_config, &publisher));
+    fixture.identity_publisher = publisher;
+    LOOPBACK_CHECK(socket_start(&fixture, true));
+    LOOPBACK_CHECK(connect_authenticate(&fixture));
+    first_entity = world_create_entity(fixture.authoritative);
+    second_entity = world_create_entity(fixture.authoritative);
+    LOOPBACK_CHECK(add_value(fixture.authoritative, first_entity, 10u));
+    LOOPBACK_CHECK(add_value(fixture.authoritative, second_entity, 20u));
+    LOOPBACK_CHECK(break_net_entity_map_adopt(publisher, 100u, 7u, first_entity) ==
+                   BREAK_NET_ENTITY_OK);
+    LOOPBACK_CHECK(break_net_entity_map_adopt(publisher, 200u, 7u, second_entity) ==
+                   BREAK_NET_ENTITY_OK);
+    first = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 10u);
+    LOOPBACK_CHECK(first != NULL);
+    LOOPBACK_CHECK(break_world_session_publish_snapshot(
+                       fixture.session, fixture.connection, first, TEST_LEVEL) ==
+                   BREAK_NET_SEND_OK);
+    LOOPBACK_CHECK(collect_published_identity(&fixture, &first_attempt, &message));
+    LOOPBACK_CHECK(write_attempt_ack(&fixture, &first_attempt, 1u, 0u));
+    LOOPBACK_CHECK(wait_sender_confirmed(&fixture, break_world_snapshot_id(first)));
+
+    LOOPBACK_CHECK(break_net_entity_map_release(publisher, 100u) == BREAK_NET_ENTITY_OK);
+    LOOPBACK_CHECK(break_net_entity_map_release(publisher, 200u) == BREAK_NET_ENTITY_OK);
+    LOOPBACK_CHECK(break_net_entity_map_adopt(publisher, 100u, 7u, second_entity) ==
+                   BREAK_NET_ENTITY_OK);
+    LOOPBACK_CHECK(break_net_entity_map_adopt(publisher, 200u, 7u, first_entity) ==
+                   BREAK_NET_ENTITY_OK);
+    second = break_world_snapshot_build(fixture.authoritative, fixture.schemas, 20u);
+    LOOPBACK_CHECK(second != NULL);
+    swapped_hash = break_net_entity_map_binding_hash(publisher);
+    LOOPBACK_CHECK(break_world_session_publish_snapshot(
+                       fixture.session, fixture.connection, second, TEST_LEVEL) ==
+                   BREAK_NET_SEND_OK);
+    LOOPBACK_CHECK(collect_published_identity(&fixture, &second_attempt, &message));
+    LOOPBACK_CHECK(message.kind == BREAK_WORLD_DELTA_WIRE_DELTA);
+    LOOPBACK_CHECK(message.identity_record_count == 2u);
+    LOOPBACK_CHECK(has_identity_bind(&message, 100u, second_entity));
+    LOOPBACK_CHECK(has_identity_bind(&message, 200u, first_entity));
+    LOOPBACK_CHECK(message.identity_records[0].identity == 100u &&
+                   message.identity_records[1].identity == 200u);
+    LOOPBACK_CHECK(message.identity_records[0].entity.index != message.identity_records[1].entity.index);
+    LOOPBACK_CHECK(message.identity_hash == swapped_hash);
+
+cleanup:
+    break_world_delta_wire_clear(&message);
+    break_world_snapshot_release(second);
+    break_world_snapshot_release(first);
     socket_dispose(&fixture);
     break_net_entity_map_destroy(publisher);
 }
@@ -3136,6 +3344,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publisher_filters_identity_to_target_and_preserves_retry_bytes);
     RUN_TEST(world_session_publisher_delta_keeps_empty_identity_change_set);
     RUN_TEST(world_session_publisher_clone_failure_is_atomic);
+    RUN_TEST(world_session_publisher_delta_encode_failure_does_not_fallback_to_full);
+    RUN_TEST(world_session_publisher_fragment_limit_is_overload_and_empty_full_retries);
+    RUN_TEST(world_session_publisher_swaps_identity_positions_with_unique_records);
     RUN_TEST(world_session_real_socket_control_correlation_preserves_v1_v2_and_sequences);
     RUN_TEST(world_session_real_socket_reorders_duplicates_and_recovers_with_full);
     RUN_TEST(world_session_same_socket_rebaselines_and_rejects_late_traffic);
