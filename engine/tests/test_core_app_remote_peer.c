@@ -454,7 +454,7 @@ static bool peer_aspect_source_init(RemoteAspectSource *source) {
         {7u, 1u, BREAK_ASPECT_I32, 4u},
         {8u, 1u, BREAK_ASPECT_U32, 4u},
     };
-    BreakAspectStoreConfig config = {3u, 16u, 2048u};
+    BreakAspectStoreConfig config = {3u, 16u, 2048u, false};
     memset(source, 0, sizeof(*source));
     source->user = (BreakOnlineHandle){1u, 1u};
     source->chaser = (BreakOnlineHandle){2u, 1u};

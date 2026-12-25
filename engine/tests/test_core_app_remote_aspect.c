@@ -40,7 +40,7 @@ static BreakAspectStore *test_source_store(void)
         {7u, 1u, BREAK_ASPECT_I32, 4u},
         {8u, 1u, BREAK_ASPECT_U32, 4u}
     };
-    BreakAspectStoreConfig config = {3u, 16u, TEST_PACKET_CAPACITY};
+    BreakAspectStoreConfig config = {3u, 16u, TEST_PACKET_CAPACITY, false};
     BreakAspectStore *store = NULL;
     u32 i;
     if (break_aspect_store_create(&config, &store) != BREAK_RUNTIME_OK) return NULL;

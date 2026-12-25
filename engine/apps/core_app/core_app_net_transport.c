@@ -1063,7 +1063,7 @@ static bool net_aspect_store_create(BreakAspectStore **out, bool combat) {
         {6u, 1u, BREAK_ASPECT_U32, 4u},
     };
     BreakAspectStoreConfig config = {
-        CORE_APP_ASPECT_STORE_OBJECTS, 16u, CORE_APP_ASPECT_PACKET_BYTES};
+        CORE_APP_ASPECT_STORE_OBJECTS, 16u, CORE_APP_ASPECT_PACKET_BYTES, false};
     *out = NULL;
     if (break_aspect_store_create(&config, out) != BREAK_RUNTIME_OK) return false;
     for (u32 i = 0u; i < sizeof(schemas) / sizeof(schemas[0]); ++i) {

@@ -42,7 +42,7 @@ static BreakRuntimeError remote_aspect_store_create(BreakAspectStore **out,
         {7u, 1u, BREAK_ASPECT_I32, 4u},
         {8u, 1u, BREAK_ASPECT_U32, 4u}
     };
-    BreakAspectStoreConfig config = {3u, 16u, REMOTE_ASPECT_PACKET_BYTES};
+    BreakAspectStoreConfig config = {3u, 16u, REMOTE_ASPECT_PACKET_BYTES, false};
     BreakRuntimeError result;
     u32 i;
     *out = NULL;

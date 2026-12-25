@@ -1583,7 +1583,7 @@ static bool aspect_peer_init_mode(AspectPeer *peer, bool combat) {
         {5u, 1u, BREAK_ASPECT_F32, 4u},
         {6u, 1u, BREAK_ASPECT_U32, 4u},
     };
-    BreakAspectStoreConfig config = {3u, 16u, NET_CLIENT_ASPECT_PACKET_BYTES};
+    BreakAspectStoreConfig config = {3u, 16u, NET_CLIENT_ASPECT_PACKET_BYTES, false};
     memset(peer, 0, sizeof(*peer));
     peer->handles[0] = (BreakOnlineHandle){1u, 1u};
     peer->handles[1] = (BreakOnlineHandle){2u, 1u};

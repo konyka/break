@@ -391,7 +391,7 @@ static bool runtime_fixture_init_mode(RuntimeFixture *fixture, bool projectile,
         !break_session_manager_auth_succeeded(fixture->manager, COMBAT_CONNECTION)) {
         return false;
     }
-    BreakAspectStoreConfig store_config = {4u, 16u, 1024u};
+    BreakAspectStoreConfig store_config = {4u, 16u, 1024u, false};
     if (break_aspect_store_create(&store_config, &fixture->store) != BREAK_RUNTIME_OK) return false;
     for (u32 id = 1u; id <= 8u; ++id) {
         BreakAspectSchema schema = {id, 1u, id == 7u ? BREAK_ASPECT_I32 : BREAK_ASPECT_U32, 4u};
