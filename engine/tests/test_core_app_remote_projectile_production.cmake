@@ -287,9 +287,12 @@ if(ASPECT_IDENTITY)
 else()
     set(expected_aspect_identities "aspect_source_identity=0 aspect_target_identity=0")
 endif()
-string(REGEX MATCH "event=network_client_stats[^\n]*${expected_aspect_identities}"
-    aspect_identity_stats "${production_trace}")
-if("${aspect_identity_stats}" STREQUAL "")
+string(REGEX MATCH "event=network_client_stats[^\n]*\n"
+    production_stats_line "${production_trace}")
+string(FIND "${production_stats_line}" "${production_stats}" production_stats_at)
+string(FIND "${production_stats_line}" "${expected_aspect_identities}" aspect_identities_at)
+if("${production_stats_line}" STREQUAL "" OR production_stats_at LESS 0 OR
+   aspect_identities_at LESS 0)
     message(FATAL_ERROR
         "incorrect production Aspect identities: ${expected_aspect_identities}\n${production_trace}")
 endif()
