@@ -822,6 +822,10 @@ static bool world_session_encode_identity_delta(BreakWorldDeltaWire *message,
         }
     }
     if (count > BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT) goto done;
+    if (count == 0u) {
+        free(records);
+        records = NULL;
+    }
     message->identity_records = records;
     message->identity_record_count = (u32)count;
     records = NULL;
@@ -960,7 +964,34 @@ static bool world_session_history_would_exceed(const BreakWorldSession *session,
     return packet_bytes > session->history_byte_limit - connection->history_bytes;
 }
 
-static bool world_session_build_attempt_from_snapshot(
+static bool world_session_filter_identity_to_target(BreakNetEntityMap *identity,
+                                                    const BreakWorldSnapshot *target)
+{
+    BreakNetEntityMapStats stats;
+    u32 index = 0u;
+    if (!identity || !target ||
+        break_net_entity_map_stats(identity, &stats) != BREAK_NET_ENTITY_OK) {
+        return false;
+    }
+    while (index < stats.bound) {
+        BreakNetEntityId id = 0u;
+        u32 world_key = 0u;
+        Entity entity = ENTITY_NULL;
+        if (break_net_entity_map_binding_at(identity, index, &id, &world_key, &entity) !=
+            BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+        if (break_world_snapshot_has_entity(target, entity)) {
+            ++index;
+        } else {
+            if (break_net_entity_map_release(identity, id) != BREAK_NET_ENTITY_OK) return false;
+            --stats.bound;
+        }
+    }
+    return true;
+}
+
+static BreakNetSendResult world_session_build_attempt_from_snapshot(
     BreakWorldSession *session, BreakWorldSessionConnection *connection,
     BreakWorldSnapshot *target, u64 level_generation, bool strict_tick)
 {
@@ -972,6 +1003,7 @@ static bool world_session_build_attempt_from_snapshot(
     size_t wire_size = 0u;
     bool full = connection->force_full || !connection->confirmed;
     BreakReplicationFragmentResult fragment_result;
+    BreakNetSendResult failure = BREAK_NET_SEND_INVALID;
     if (!target || break_world_snapshot_tick(target) == 0u ||
         break_world_snapshot_schema_hash(target) != break_schema_hash(session->schemas) ||
         level_generation != session->level_generation) {
@@ -989,7 +1021,11 @@ static bool world_session_build_attempt_from_snapshot(
     }
     if (session->identity_publisher) {
         identity = break_net_entity_map_clone(session->identity_publisher);
-        if (!identity) goto invalid;
+        if (!identity) {
+            failure = BREAK_NET_SEND_OVERLOAD;
+            goto invalid;
+        }
+        if (!world_session_filter_identity_to_target(identity, target)) goto invalid;
     }
     if (!full) {
         if (!base) goto invalid;
@@ -1004,10 +1040,12 @@ static bool world_session_build_attempt_from_snapshot(
         }
     }
     if (full && !world_session_encode_full(session, target, identity, &wire, &wire_size)) {
+        if (session->identity_publisher) failure = BREAK_NET_SEND_OVERLOAD;
         goto invalid;
     }
     if (wire_size == 0u || wire_size > session->packet_byte_limit ||
         wire_size > session->history_byte_limit || connection->next_delta_id == 0u) {
+        if (session->identity_publisher) failure = BREAK_NET_SEND_OVERLOAD;
         goto invalid;
     }
     memset(attempt, 0, sizeof(*attempt));
@@ -1032,16 +1070,16 @@ static bool world_session_build_attempt_from_snapshot(
         attempt->fragment_count == 0u ||
         attempt->fragment_count > session->fragment_count_limit) {
         world_session_clear_attempt(attempt);
-        return false;
+        return BREAK_NET_SEND_INVALID;
     }
     connection->next_delta_id++;
-    return true;
+    return BREAK_NET_SEND_OK;
 
 invalid:
     free(wire);
     break_net_entity_map_destroy(identity);
     break_world_snapshot_release(target);
-    return false;
+    return failure;
 }
 
 static BreakNetSendResult world_session_resume_attempt(
@@ -1089,6 +1127,7 @@ BreakNetSendResult break_world_session_publish(BreakWorldSession *session,
     size_t slot;
     BreakWorldSessionConnection *state;
     BreakWorldSnapshot *owned;
+    BreakNetSendResult build_result;
     if (!session || !session->reactor) return BREAK_NET_SEND_CLOSED;
     slot = world_session_connection_index(session, connection);
     if (slot == session->max_connections) return BREAK_NET_SEND_CLOSED;
@@ -1096,10 +1135,9 @@ BreakNetSendResult break_world_session_publish(BreakWorldSession *session,
     if (state->attempt.active) return world_session_resume_attempt(session, state);
     if (!world) return BREAK_NET_SEND_INVALID;
     owned = break_world_snapshot_build(world, session->schemas, tick);
-    if (!world_session_build_attempt_from_snapshot(session, state, owned,
-                                                   session->level_generation, false)) {
-        return BREAK_NET_SEND_INVALID;
-    }
+    build_result = world_session_build_attempt_from_snapshot(
+        session, state, owned, session->level_generation, false);
+    if (build_result != BREAK_NET_SEND_OK) return build_result;
     return world_session_resume_attempt(session, state);
 }
 
@@ -1111,6 +1149,7 @@ BreakNetSendResult break_world_session_publish_filtered(
     BreakWorldSessionConnection *state;
     BreakWorldSnapshot *full;
     BreakWorldSnapshot *target;
+    BreakNetSendResult build_result;
     if (!keep) return break_world_session_publish(session, connection, world, tick);
     if (!session || !session->reactor) return BREAK_NET_SEND_CLOSED;
     slot = world_session_connection_index(session, connection);
@@ -1123,10 +1162,9 @@ BreakNetSendResult break_world_session_publish_filtered(
     target = break_world_snapshot_filter(full, keep, keep_user);
     break_world_snapshot_release(full);
     if (!target) return BREAK_NET_SEND_INVALID;
-    if (!world_session_build_attempt_from_snapshot(session, state, target,
-                                                   session->level_generation, false)) {
-        return BREAK_NET_SEND_INVALID;
-    }
+    build_result = world_session_build_attempt_from_snapshot(
+        session, state, target, session->level_generation, false);
+    if (build_result != BREAK_NET_SEND_OK) return build_result;
     return world_session_resume_attempt(session, state);
 }
 
@@ -1136,16 +1174,16 @@ BreakNetSendResult break_world_session_publish_snapshot(
 {
     size_t slot;
     BreakWorldSessionConnection *state;
+    BreakNetSendResult build_result;
     if (!session || !session->reactor) return BREAK_NET_SEND_CLOSED;
     slot = world_session_connection_index(session, connection);
     if (slot == session->max_connections) return BREAK_NET_SEND_CLOSED;
     state = &session->connections[slot];
     if (state->attempt.active) return world_session_resume_attempt(session, state);
     break_world_snapshot_retain(target);
-    if (!world_session_build_attempt_from_snapshot(session, state, target, level_generation,
-                                                   true)) {
-        return BREAK_NET_SEND_INVALID;
-    }
+    build_result = world_session_build_attempt_from_snapshot(session, state, target,
+                                                             level_generation, true);
+    if (build_result != BREAK_NET_SEND_OK) return build_result;
     return world_session_resume_attempt(session, state);
 }
 
@@ -1197,10 +1235,9 @@ BreakNetSendResult break_world_session_publish_snapshot_view_id(
     }
     target_id = break_world_snapshot_id(view);
     target_tick = break_world_snapshot_tick(view);
-    if (!world_session_build_attempt_from_snapshot(session, state, view, level_generation,
-                                                   true)) {
-        return BREAK_NET_SEND_INVALID;
-    }
+    result = world_session_build_attempt_from_snapshot(session, state, view, level_generation,
+                                                       true);
+    if (result != BREAK_NET_SEND_OK) return result;
     result = world_session_resume_attempt(session, state);
     if (result == BREAK_NET_SEND_OK || result == BREAK_NET_SEND_OVERLOAD) {
         if (out_target_id) *out_target_id = target_id;

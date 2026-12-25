@@ -9358,6 +9358,7 @@ endif()
             src/core/log.c src/core/profiler.c src/platform/time.c)
         target_include_directories(test_world_session_loopback PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/src ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(test_world_session_loopback PRIVATE BREAK_WORLD_DELTA_TESTING=1)
         if(ENGINE_PLATFORM STREQUAL "linux")
             target_compile_definitions(test_world_session_loopback PRIVATE
                 ENGINE_PLATFORM_LINUX=1 _POSIX_C_SOURCE=199309L)
@@ -9368,7 +9369,7 @@ endif()
             target_link_libraries(test_world_session_loopback PRIVATE kernel32)
         endif()
         target_link_libraries(test_world_session_loopback PRIVATE
-            runtime_world_session_test runtime_core)
+            break_ecs_replication_test runtime_world_session_test runtime_core)
         add_test(NAME test_world_session_loopback COMMAND test_world_session_loopback)
         set_tests_properties(test_world_session_loopback PROPERTIES
             TIMEOUT 60 LABELS "ecs;replication;session;wire;recovery;loopback")
