@@ -398,14 +398,14 @@ TEST(tmp_truncation_uses_distinct_compact_fallbacks) {
     (void)test_tmp(second, sizeof(second),
                    "same_prefix_with_a_very_long_suffix_b");
     ASSERT_TRUE(strcmp(first, second) != 0);
-    snprintf(expected, sizeof(expected), "/tmp/break_8073d8d7_%d",
-             (int)TEST_GETPID());
+    snprintf(expected, sizeof(expected), "%s/break_8073d8d7_%d",
+             test_tmp_root(), (int)TEST_GETPID());
     ASSERT_TRUE(strcmp(first, expected) == 0);
-    snprintf(expected, sizeof(expected), "/tmp/break_8173da6a_%d",
-             (int)TEST_GETPID());
+    snprintf(expected, sizeof(expected), "%s/break_8173da6a_%d",
+             test_tmp_root(), (int)TEST_GETPID());
     ASSERT_TRUE(strcmp(second, expected) == 0);
-    snprintf(expected, sizeof(expected), "/tmp/break_x_%d",
-             (int)TEST_GETPID());
+    snprintf(expected, sizeof(expected), "%s/break_x_%d",
+             test_tmp_root(), (int)TEST_GETPID());
     (void)test_tmp(first, sizeof(first), "x");
     ASSERT_TRUE(strcmp(first, expected) == 0);
 }

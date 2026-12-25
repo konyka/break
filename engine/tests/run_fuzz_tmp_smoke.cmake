@@ -1,0 +1,70 @@
+foreach(required FUZZER WORK ARGS)
+    if(NOT DEFINED ${required} OR "${${required}}" STREQUAL "")
+        message(FATAL_ERROR "${required} is required")
+    endif()
+endforeach()
+
+file(REMOVE_RECURSE "${WORK}")
+string(REPEAT "x" 96 long_component)
+set(long_root "${WORK}/${long_component}")
+file(MAKE_DIRECTORY "${long_root}")
+
+function(run_fuzzer label expect_success)
+    execute_process(
+        COMMAND "${FUZZER}" ${ARGN}
+        WORKING_DIRECTORY "${WORK}"
+        RESULT_VARIABLE result
+        OUTPUT_VARIABLE stdout
+        ERROR_VARIABLE stderr
+        TIMEOUT 120)
+    set(log "${stdout}${stderr}")
+    if(expect_success AND NOT "${result}" STREQUAL "0")
+        message(FATAL_ERROR "${label}: exit=${result}, expected success\n${log}")
+    endif()
+    if(NOT expect_success AND "${result}" STREQUAL "0")
+        message(FATAL_ERROR "${label}: unexpected success\n${log}")
+    endif()
+    set(RUN_LOG "${log}" PARENT_SCOPE)
+endfunction()
+
+function(require_log marker)
+    string(FIND "${RUN_LOG}" "${marker}" index)
+    if(index EQUAL -1)
+        message(FATAL_ERROR "missing '${marker}'\n${RUN_LOG}")
+    endif()
+endfunction()
+
+set(ENV{TMPDIR} "${long_root}")
+run_fuzzer("long TMPDIR probe" TRUE --tmp-probe)
+require_log("TMP PROBE seed=${long_root}/")
+require_log("TMP PROBE mut=${long_root}/")
+require_log("probe_seed")
+require_log("probe_mut")
+require_log("TMP PROBE OK")
+
+if(WIN32)
+    set(ENV{TMPDIR} "")
+    run_fuzzer("Windows default probe" TRUE --tmp-probe)
+    require_log("TMP PROBE seed=fuzz_")
+    require_log("TMP PROBE mut=fuzz_")
+    require_log("TMP PROBE OK")
+    string(FIND "${RUN_LOG}" "/tmp/" index)
+    if(NOT index EQUAL -1)
+        message(FATAL_ERROR "Windows default changed to /tmp\n${RUN_LOG}")
+    endif()
+endif()
+
+string(REPEAT "y" 600 overflow_root)
+set(ENV{TMPDIR} "${overflow_root}")
+run_fuzzer("overflow TMPDIR probe" FALSE --tmp-probe)
+require_log("FUZZ PATH TRUNCATED")
+
+set(ENV{TMPDIR} "${long_root}")
+run_fuzzer("long TMPDIR fuzz smoke" TRUE ${ARGS})
+require_log("fuzz done")
+file(GLOB leftovers "${long_root}/fuzz_*")
+if(leftovers)
+    message(FATAL_ERROR "temporary files were not removed: ${leftovers}")
+endif()
+file(REMOVE_RECURSE "${WORK}")
+message(STATUS "fuzz temporary paths and smoke passed: ${FUZZER}")

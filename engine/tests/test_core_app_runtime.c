@@ -2199,7 +2199,7 @@ TEST(resource_table_overload_does_not_touch_live_slots) {
 }
 
 static FILE *audio_trace_open(void) {
-    return tmpfile();
+    return test_tmpfile();
 }
 
 static void audio_trace_read(FILE *trace, char *out, usize capacity) {

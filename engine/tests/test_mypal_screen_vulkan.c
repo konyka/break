@@ -519,7 +519,7 @@ static int g_saved_stderr = -1;
 
 static bool capture_begin(void) {
   fflush(stderr);
-  g_capture = tmpfile();
+  g_capture = test_tmpfile();
   if (g_capture == NULL) return false;
   g_saved_stderr = dup(STDERR_FILENO);
   if (g_saved_stderr < 0 || dup2(fileno(g_capture), STDERR_FILENO) < 0) {

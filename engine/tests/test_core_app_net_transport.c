@@ -93,7 +93,7 @@ TEST(destroy_reports_stop_timeout_and_keeps_the_reactor) {
     CoreAppNetworkHooks hooks;
     StepThreadArgs args;
     pthread_t thread;
-    FILE *trace = tmpfile();
+    FILE *trace = test_tmpfile();
     snprintf(cert, sizeof(cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(key, sizeof(key), "%s/snow_test_key.pem", fixtures);
     test_tmp(port_file, sizeof(port_file), "core_app_net_transport.port");
@@ -145,7 +145,7 @@ TEST(voice_frame_counts_invalid_and_skipped_frames) {
     CoreAppNetTransportConfig config;
     CoreAppNetworkHooks hooks;
     BreakVoiceFrame frame;
-    FILE *trace = tmpfile();
+    FILE *trace = test_tmpfile();
     snprintf(cert, sizeof(cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(key, sizeof(key), "%s/snow_test_key.pem", fixtures);
     test_tmp(port_file, sizeof(port_file), "core_app_net_transport_voice.port");
@@ -218,7 +218,7 @@ TEST(reactor_events_are_published_on_the_bus) {
     const BreakRuntimeQueueConfig queue_config = {2u, 0u};
     const u16 kind = CORE_APP_NET_EVENT_KIND;
     const unsigned char payload[3] = {1u, 2u, 3u};
-    FILE *trace = tmpfile();
+    FILE *trace = test_tmpfile();
     snprintf(cert, sizeof(cert), "%s/snow_test_cert.pem", fixtures);
     snprintf(key, sizeof(key), "%s/snow_test_key.pem", fixtures);
     test_tmp(port_file, sizeof(port_file), "core_app_net_transport_bus.port");
@@ -327,7 +327,7 @@ static bool aspect_fixture_start_combat_mode(AspectTransportFixture *fixture, co
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
     (void)remove(fixture->port_file);
-    fixture->trace = tmpfile();
+    fixture->trace = test_tmpfile();
     if (!fixture->trace || TEST_SETENV(k_psk_env, k_psk_hex) != 0) return false;
     fixture->config.bind = "127.0.0.1:0";
     fixture->config.tls_cert = fixture->cert;
@@ -1354,7 +1354,7 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     snprintf(fixture->key, sizeof(fixture->key), "%s/snow_test_key.pem", fixtures);
     test_tmp(fixture->port_file, sizeof(fixture->port_file), name);
     (void)remove(fixture->port_file);
-    fixture->trace = tmpfile();
+    fixture->trace = test_tmpfile();
     if (!fixture->trace || TEST_SETENV(k_psk_env, k_psk_hex) != 0) return false;
     fixture->config.bind = "127.0.0.1:0";
     fixture->config.tls_cert = fixture->cert;
@@ -5609,7 +5609,7 @@ static void ring_fixture_paths(RingFixture *f, const char *name) {
 static bool ring_fixture_start(RingFixture *f) {
     FILE *port = NULL;
     unsigned value = 0u;
-    f->trace = tmpfile();
+    f->trace = test_tmpfile();
     f->transport = f->trace ? core_app_net_transport_create(&f->config) : NULL;
     if (!f->transport) return false;
     if (f->remote_clock) {
@@ -5648,7 +5648,7 @@ static bool ring_world_prediction_start(RingFixture *f) {
     unsigned value = 0u;
     f->config.world_replication = true;
     f->config.prediction = true;
-    f->trace = tmpfile();
+    f->trace = test_tmpfile();
     f->transport = f->trace ? core_app_net_transport_create(&f->config) : NULL;
     if (!f->transport || break_runtime_bus_create(&f->world_bus) != BREAK_RUNTIME_OK ||
         core_app_net_transport_attach_bus(f->transport, f->world_bus) != BREAK_RUNTIME_OK ||
@@ -8225,7 +8225,7 @@ TEST(keyring_start_fails_on_a_bad_file) {
     ring_fixture_paths(&f, "core_app_keyring_start_bad");
     hook_before = break_session_auth_configured_internal();
     written = ring_write_text(f.ring, "0102030405060708 not-hex\n");
-    f.trace = tmpfile();
+    f.trace = test_tmpfile();
     f.transport = f.trace ? core_app_net_transport_create(&f.config) : NULL;
     if (written && f.transport) {
         core_app_net_transport_hooks(f.transport, &f.hooks);
@@ -10070,7 +10070,7 @@ TEST(identity_directory_open_error_is_not_first_run) {
     ring_fixture_paths(&f, "core_app_identity_open_error");
     f.config.identity_directory_file = directory;
     ASSERT_TRUE(ring_write(f.ring, true, false));
-    f.trace = tmpfile();
+    f.trace = test_tmpfile();
     f.transport = f.trace ? core_app_net_transport_create(&f.config) : NULL;
     ASSERT_NOT_NULL(f.transport);
     core_app_net_transport_hooks(f.transport, &f.hooks);
@@ -10113,7 +10113,7 @@ TEST(identity_directory_rejects_malformed_files_and_recovers) {
     ring_fixture_paths(&f, "core_app_identity_bad");
     f.config.identity_directory_file = directory;
     written = ring_write(f.ring, true, false);
-    f.trace = tmpfile();
+    f.trace = test_tmpfile();
     f.transport = f.trace ? core_app_net_transport_create(&f.config) : NULL;
     ASSERT_TRUE(written);
     ASSERT_NOT_NULL(f.transport);
@@ -11587,11 +11587,16 @@ static bool remote_core_inject_resolve(RemoteCoreFixture *fixture, u64 generatio
 static bool remote_core_wait_cached(RemoteCoreFixture *fixture, const u8 key_id[8]) {
     CoreAppIdentityRemote *remote =
         core_app_net_transport_identity_remote_for_test(fixture->core.transport);
-    for (u32 i = 0u; i < 1000u; ++i) {
+    u64 deadline = ring_now_ms() + 5000u;
+    while (ring_now_ms() < deadline) {
         if (core_app_identity_remote_lookup(remote, key_id, NULL)) return true;
         ring_tick(&fixture->core);
+        {
+            struct timespec pause = {0, 1000000L};
+            (void)nanosleep(&pause, NULL);
+        }
     }
-    return false;
+    return core_app_identity_remote_lookup(remote, key_id, NULL);
 }
 
 static bool remote_core_pending_response(RemoteCoreFixture *fixture, RingClient *client,

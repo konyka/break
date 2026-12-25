@@ -145,11 +145,15 @@ if(WIN32)
         "A preparation Win32 error")
 else()
     find_program(SH_EXECUTABLE sh REQUIRED)
+    set(temp_root "$ENV{TMPDIR}")
+    if(temp_root STREQUAL "")
+        set(temp_root "/tmp")
+    endif()
     foreach(slot A B)
         string(TOLOWER "${slot}" lower_slot)
         set(pid_file "${WORK}/prepare-${lower_slot}.pid")
         set(launch_script [=[printf '%s\n' "$$" > "$1"
-: > "/tmp/break_core_app_assets_LOWER_$$"
+: > "${TMPDIR:-/tmp}/break_core_app_assets_LOWER_$$"
 exec "$2"
 ]=])
         string(REPLACE "LOWER" "${lower_slot}" launch_script "${launch_script}")
@@ -173,7 +177,7 @@ exec "$2"
         if(NOT pid MATCHES "^[0-9]+$")
             record_error("prepare ${slot}: invalid launcher pid '${pid}'; output=${output}")
         else()
-            set(expected_path "/tmp/break_core_app_assets_${lower_slot}_${pid}")
+            set(expected_path "${temp_root}/break_core_app_assets_${lower_slot}_${pid}")
             expect_contains("${output}"
                 "FAIL: CORE_APP_TEST stage=prepare slot=${slot} step=prepare.file_size path=${expected_path} raw=1 "
                 "${slot} preparation diagnostic")
@@ -183,10 +187,10 @@ exec "$2"
             if(NOT prepare_count EQUAL 1)
                 record_error("prepare ${slot}: diagnostic count=${prepare_count}, want=1; output=${output}")
             endif()
-            file(REMOVE "/tmp/break_core_app_assets_a_${pid}")
-            file(REMOVE "/tmp/break_core_app_assets_b_${pid}")
-            file(REMOVE_RECURSE "/tmp/break_core_app_assets_a_${pid}")
-            file(REMOVE_RECURSE "/tmp/break_core_app_assets_b_${pid}")
+            file(REMOVE "${temp_root}/break_core_app_assets_a_${pid}")
+            file(REMOVE "${temp_root}/break_core_app_assets_b_${pid}")
+            file(REMOVE_RECURSE "${temp_root}/break_core_app_assets_a_${pid}")
+            file(REMOVE_RECURSE "${temp_root}/break_core_app_assets_b_${pid}")
         endif()
     endforeach()
 endif()

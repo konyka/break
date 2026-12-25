@@ -58,7 +58,9 @@ static inline const char *test_tmp(char *buf, size_t cap, const char *name) {
     if (tmp[i] != '\0') test_tmp_path_truncated();
     written = snprintf(buf, cap, "%s/break_%s_%d", norm, name, (int)TEST_GETPID());
 #else
-    written = snprintf(buf, cap, "/tmp/break_%s_%d", name, (int)TEST_GETPID());
+    const char *tmp = getenv("TMPDIR");
+    if (!tmp || !*tmp) tmp = "/tmp";
+    written = snprintf(buf, cap, "%s/break_%s_%d", tmp, name, (int)TEST_GETPID());
 #endif
     if (written < 0) test_tmp_path_truncated();
     if ((size_t)written < cap) return buf;
@@ -77,7 +79,7 @@ static inline const char *test_tmp(char *buf, size_t cap, const char *name) {
         written = snprintf(buf, cap, "%s/break_%08lx_%d", norm, hash,
                            (int)TEST_GETPID());
 #else
-        written = snprintf(buf, cap, "/tmp/break_%08lx_%d", hash,
+        written = snprintf(buf, cap, "%s/break_%08lx_%d", tmp, hash,
                            (int)TEST_GETPID());
 #endif
     }
@@ -97,7 +99,26 @@ static inline const char *test_tmp_root(void) {
     if (tmp[i] != '\0') test_tmp_path_truncated();
     return root;
 #else
-    return "/tmp";
+    {
+        const char *tmp = getenv("TMPDIR");
+        return tmp && *tmp ? tmp : "/tmp";
+    }
+#endif
+}
+
+static inline FILE *test_tmpfile(void) {
+#if defined(_WIN32)
+    return tmpfile();
+#else
+    char path[512];
+    FILE *stream;
+    (void)test_tmp(path, sizeof(path), "tmpfile");
+    stream = fopen(path, "w+b");
+    if (stream != NULL && remove(path) != 0) {
+        fclose(stream);
+        return NULL;
+    }
+    return stream;
 #endif
 }
 

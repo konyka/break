@@ -22,12 +22,23 @@
 #endif
 
 /* R630: pid-unique scratch path (parallel trees never collide). */
+#define FUZZ_TMP_PATH_CAP 512
 static void fuzz_tmp_path(char *out, size_t cap, const char *name) {
+    const char *dir = getenv("TMPDIR");
+    int written;
 #ifdef _WIN32
-    snprintf(out, cap, "fuzz_%d_%s", (int)fuzz_getpid(), name);
+    if (!dir || !*dir)
+        written = snprintf(out, cap, "fuzz_%d_%s", (int)fuzz_getpid(), name);
+    else
+        written = snprintf(out, cap, "%s/fuzz_%d_%s", dir, (int)fuzz_getpid(), name);
 #else
-    snprintf(out, cap, "/tmp/fuzz_%d_%s", (int)fuzz_getpid(), name);
+    if (!dir || !*dir) dir = "/tmp";
+    written = snprintf(out, cap, "%s/fuzz_%d_%s", dir, (int)fuzz_getpid(), name);
 #endif
+    if (written < 0 || (size_t)written >= cap) {
+        fputs("FUZZ PATH TRUNCATED\n", stderr);
+        abort();
+    }
 }
 
 static unsigned long long rng_state = 0x9E3779B9u; /* 64-bit on LLP64 too */
@@ -106,6 +117,25 @@ static int write_file(const char *p, const unsigned char *b, long n) {
     return ok;
 }
 
+static int fuzz_tmp_probe(void) {
+    char seed[FUZZ_TMP_PATH_CAP], mut[FUZZ_TMP_PATH_CAP];
+    int seed_ok, mut_ok;
+    fuzz_tmp_path(seed, sizeof(seed), "probe_seed");
+    fuzz_tmp_path(mut, sizeof(mut), "probe_mut");
+    if (strcmp(seed, mut) == 0) return 0;
+    seed_ok = write_file(seed, (const unsigned char *)"s", 1);
+    mut_ok = write_file(mut, (const unsigned char *)"m", 1);
+    printf("TMP PROBE seed=%s\nTMP PROBE mut=%s\n", seed, mut);
+    if (!seed_ok || !mut_ok) {
+        remove(seed);
+        remove(mut);
+        return 0;
+    }
+    if (remove(seed) != 0 || remove(mut) != 0) return 0;
+    printf("TMP PROBE OK\n");
+    return 1;
+}
+
 /* Boundary values for the u32 count/offset/size fields. Byte-level flips alone
  * essentially never produce these, yet they are exactly where wraparound and
  * overflow bugs live. */
@@ -146,8 +176,10 @@ int main(int argc, char **argv) {
     unsigned iters = argc > 1 ? (unsigned)atoi(argv[1]) : 20000;
     if (argc > 2) rng_state = (unsigned long long)atoi(argv[2]);
     log_set_level(LOG_FATAL);
+    if (argc > 1 && strcmp(argv[1], "--tmp-probe") == 0)
+        return fuzz_tmp_probe() ? 0 : 2;
 
-    char mut_pak[80];
+    char mut_pak[FUZZ_TMP_PATH_CAP];
     fuzz_tmp_path(mut_pak, sizeof(mut_pak), "mut.pak");
 
     static const u32 versions[2] = { VFS_PAK_VERSION_V1, VFS_PAK_VERSION };

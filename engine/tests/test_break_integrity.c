@@ -229,7 +229,49 @@ TEST(unsupported_platform_reports_check_error) {
 
 #endif
 
+#if !defined(_WIN32)
+TEST(temporary_paths_honor_tmpdir) {
+    char path[300], previous[300];
+    const char *existing = getenv("TMPDIR");
+    bool root_matches, path_matches, wrote = false;
+    int restore_result, stream_ok = 0;
+
+    ASSERT_TRUE(existing == NULL || strlen(existing) < sizeof(previous));
+    if (existing != NULL) strcpy(previous, existing);
+    ASSERT_EQ(TEST_SETENV("TMPDIR", "."), 0);
+    root_matches = strcmp(test_tmp_root(), ".") == 0;
+    (void)test_tmp(path, sizeof(path), "tmpdir_env");
+    path_matches = strncmp(path, "./break_tmpdir_env_",
+                           strlen("./break_tmpdir_env_")) == 0;
+    if (path_matches) {
+        wrote = write_file(path, "x", 1u);
+        if (wrote) remove(path);
+    }
+    {
+        FILE *stream = test_tmpfile();
+        char byte = 0;
+        if (stream != NULL) {
+            stream_ok = fwrite("z", 1u, 1u, stream) == 1u &&
+                        fflush(stream) == 0 &&
+                        fseek(stream, 0, SEEK_SET) == 0 &&
+                        fread(&byte, 1u, 1u, stream) == 1u && byte == 'z';
+            if (fclose(stream) != 0) stream_ok = 0;
+        }
+    }
+    restore_result = existing != NULL ? TEST_SETENV("TMPDIR", previous)
+                                     : TEST_UNSETENV("TMPDIR");
+    ASSERT_EQ(restore_result, 0);
+    ASSERT_TRUE(path_matches);
+    ASSERT_TRUE(root_matches);
+    ASSERT_TRUE(wrote);
+    ASSERT_TRUE(stream_ok);
+}
+#endif
+
 TEST_MAIN_BEGIN()
+#if !defined(_WIN32)
+    RUN_TEST(temporary_paths_honor_tmpdir);
+#endif
     RUN_TEST(matching_file_is_clean_and_a_flipped_byte_is_a_mismatch);
     RUN_TEST(missing_or_unreadable_file_is_a_check_error_not_clean);
     RUN_TEST(mixed_results_combine_and_bad_arguments_are_errors);

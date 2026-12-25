@@ -11088,12 +11088,26 @@ endif()
     if(ENGINE_BUILD_FUZZ_SMOKE)
         # Explicit fuzz lane only: these targets are EXCLUDE_FROM_ALL and are
         # built before CTest runs them, so ordinary CTest has no Not Run tests.
-        add_test(NAME fuzz_scene_serial_smoke COMMAND fuzz_scene_serial 500 7)
+        add_test(NAME fuzz_scene_serial_smoke
+            COMMAND ${CMAKE_COMMAND}
+            "-DFUZZER=$<TARGET_FILE:fuzz_scene_serial>"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/fuzz_scene_serial_tmp"
+            "-DARGS=500;7"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fuzz_tmp_smoke.cmake")
         add_test(NAME fuzz_net_packet_smoke   COMMAND fuzz_net_packet 2000 11)
         add_test(NAME fuzz_decode_image_smoke COMMAND fuzz_decode_image 2000 13)
-        add_test(NAME fuzz_vfs_pak_smoke      COMMAND fuzz_vfs_pak 2000 17)
-        add_test(NAME fuzz_asset_gltf_smoke   COMMAND fuzz_asset_gltf 800 23
-                 "${CMAKE_SOURCE_DIR}/assets/test.glb")
+        add_test(NAME fuzz_vfs_pak_smoke
+            COMMAND ${CMAKE_COMMAND}
+            "-DFUZZER=$<TARGET_FILE:fuzz_vfs_pak>"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/fuzz_vfs_pak_tmp"
+            "-DARGS=2000;17"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fuzz_tmp_smoke.cmake")
+        add_test(NAME fuzz_asset_gltf_smoke
+            COMMAND ${CMAKE_COMMAND}
+            "-DFUZZER=$<TARGET_FILE:fuzz_asset_gltf>"
+            "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/fuzz_asset_gltf_tmp"
+            "-DARGS=800;23;${CMAKE_SOURCE_DIR}/assets/test.glb"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fuzz_tmp_smoke.cmake")
         add_test(NAME fuzz_mycompose_tree_smoke COMMAND fuzz_mycompose_tree 2000 19)
         add_test(NAME fuzz_mycompose_intent_smoke COMMAND fuzz_mycompose_intent 2000 29)
         add_test(NAME fuzz_core_app_checkpoint_smoke COMMAND fuzz_core_app_checkpoint 200 31)

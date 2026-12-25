@@ -21,12 +21,23 @@
 
 /* R630: pid-unique scratch paths (parallel trees/runs never collide;
  * R444's test_tmp pattern for the manual fuzzers). */
+#define FUZZ_TMP_PATH_CAP 512
 static void fuzz_tmp_path(char *out, size_t cap, const char *name) {
+    const char *dir = getenv("TMPDIR");
+    int written;
 #ifdef _WIN32
-    snprintf(out, cap, "fuzz_%d_%s", (int)fuzz_getpid(), name);
+    if (!dir || !*dir)
+        written = snprintf(out, cap, "fuzz_%d_%s", (int)fuzz_getpid(), name);
+    else
+        written = snprintf(out, cap, "%s/fuzz_%d_%s", dir, (int)fuzz_getpid(), name);
 #else
-    snprintf(out, cap, "/tmp/fuzz_%d_%s", (int)fuzz_getpid(), name);
+    if (!dir || !*dir) dir = "/tmp";
+    written = snprintf(out, cap, "%s/fuzz_%d_%s", dir, (int)fuzz_getpid(), name);
 #endif
+    if (written < 0 || (size_t)written >= cap) {
+        fputs("FUZZ PATH TRUNCATED\n", stderr);
+        abort();
+    }
 }
 
 enum { COMP_A = 1, COMP_B = 2 };
@@ -59,6 +70,25 @@ static int write_file(const char *p, const unsigned char *b, long n) {
     int ok = fwrite(b, 1, (size_t)n, f) == (size_t)n;
     fclose(f);
     return ok;
+}
+
+static int fuzz_tmp_probe(void) {
+    char seed[FUZZ_TMP_PATH_CAP], mut[FUZZ_TMP_PATH_CAP];
+    int seed_ok, mut_ok;
+    fuzz_tmp_path(seed, sizeof(seed), "probe_seed");
+    fuzz_tmp_path(mut, sizeof(mut), "probe_mut");
+    if (strcmp(seed, mut) == 0) return 0;
+    seed_ok = write_file(seed, (const unsigned char *)"s", 1);
+    mut_ok = write_file(mut, (const unsigned char *)"m", 1);
+    printf("TMP PROBE seed=%s\nTMP PROBE mut=%s\n", seed, mut);
+    if (!seed_ok || !mut_ok) {
+        remove(seed);
+        remove(mut);
+        return 0;
+    }
+    if (remove(seed) != 0 || remove(mut) != 0) return 0;
+    printf("TMP PROBE OK\n");
+    return 1;
 }
 
 static void register_components(World *w) {
@@ -126,8 +156,11 @@ int main(int argc, char **argv) {
     unsigned iters = argc > 1 ? (unsigned)atoi(argv[1]) : 20000;
     if (argc > 2) rng_state = (unsigned long long)atoi(argv[2]);
     log_set_level(LOG_FATAL);
+    if (argc > 1 && strcmp(argv[1], "--tmp-probe") == 0)
+        return fuzz_tmp_probe() ? 0 : 2;
 
-    char bscn[80], json[80], mut_b[80], mut_j[80];
+    char bscn[FUZZ_TMP_PATH_CAP], json[FUZZ_TMP_PATH_CAP];
+    char mut_b[FUZZ_TMP_PATH_CAP], mut_j[FUZZ_TMP_PATH_CAP];
     fuzz_tmp_path(bscn, sizeof(bscn), "seed.bscn");
     fuzz_tmp_path(json, sizeof(json), "seed.json");
     fuzz_tmp_path(mut_b, sizeof(mut_b), "mut.bscn");

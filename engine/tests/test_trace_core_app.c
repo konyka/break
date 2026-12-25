@@ -178,7 +178,7 @@ static u64 fake_clock(void)
 static const char *written(const char *text, bool formatted)
 {
     static char buf[8192];
-    FILE *f = tmpfile();
+    FILE *f = test_tmpfile();
     if (!f) return "<no tmpfile>";
     int n = formatted ? break_trace_core_app_fprintf(f, "%s", text)
                       : break_trace_core_app_write(f, text);
