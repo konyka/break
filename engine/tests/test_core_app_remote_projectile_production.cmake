@@ -129,6 +129,9 @@ endif()
 if(NOT DEFINED LETHAL)
     set(LETHAL 0)
 endif()
+if(NOT DEFINED ASPECT_IDENTITY)
+    set(ASPECT_IDENTITY 0)
+endif()
 set(mode_count 0)
 foreach(mode RELOAD INFLIGHT LETHAL)
     if(${mode})
@@ -205,11 +208,13 @@ execute_process(
         -DTRACE_FILE=${WORK_DIR}/server.trace -DPORT_FILE=${WORK_DIR}/server.port
         -DTLS_CERT=${TLS_CERT} -DTLS_KEY=${TLS_KEY}
         -DFIRE_REPORT=${WORK_DIR}/fire.report -DPRODUCTION_READY=${WORK_DIR}/production.ready
+        -DASPECT_IDENTITY=${ASPECT_IDENTITY}
         -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_server_launch.cmake
     COMMAND "${CMAKE_COMMAND}"
         -DCORE_APP=${CORE_APP} -DPORT_FILE=${WORK_DIR}/server.port
         -DCA_FILE=${TLS_CERT} -DTRACE_FILE=${WORK_DIR}/production.trace
         -DSERVER_READY_FILE=${WORK_DIR}/production.ready
+        -DCLIENT_ASPECT_IDENTITY=${ASPECT_IDENTITY}
         -P ${REMOTE_TEST_SOURCE_DIR}/test_core_app_remote_launch.cmake
     COMMAND "${CMAKE_COMMAND}" -E env "CORE_APP_TEST_PSK=${good_psk}"
         "CORE_APP_TEST_REMOTE_COMBAT_TRACE=${WORK_DIR}/production.trace"
@@ -276,6 +281,17 @@ if(RELOAD OR INFLIGHT)
     if(applied LESS 2 OR acks LESS 2)
         message(FATAL_ERROR "production receiver applied=${applied} acks=${acks}, expected at least 2\n${production_stats}")
     endif()
+endif()
+if(ASPECT_IDENTITY)
+    set(expected_aspect_identities "aspect_source_identity=1 aspect_target_identity=2")
+else()
+    set(expected_aspect_identities "aspect_source_identity=0 aspect_target_identity=0")
+endif()
+string(REGEX MATCH "event=network_client_stats[^\n]*${expected_aspect_identities}"
+    aspect_identity_stats "${production_trace}")
+if("${aspect_identity_stats}" STREQUAL "")
+    message(FATAL_ERROR
+        "incorrect production Aspect identities: ${expected_aspect_identities}\n${production_trace}")
 endif()
 string(REGEX MATCH
     "aspect_applied_packets=([1-9][0-9]*) aspect_rejected_packets=0 aspect_drained_packets=([1-9][0-9]*)"

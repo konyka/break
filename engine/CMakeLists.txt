@@ -7185,6 +7185,19 @@ endif()
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_projectile_production.cmake)
         set_tests_properties(test_core_app_network_remote_projectile_production PROPERTIES
             LABELS "network;snowflake;core_app;combat" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_projectile_production_aspect_identity
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DNET_CLIENT=$<TARGET_FILE:test_core_app_net_client>
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_fire_view_server.scenario
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_projectile_production_aspect_identity
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -DASPECT_IDENTITY=1
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_projectile_production.cmake)
+        set_tests_properties(test_core_app_network_remote_projectile_production_aspect_identity PROPERTIES
+            LABELS "network;snowflake;core_app;combat;aspect" TIMEOUT 180)
         add_test(NAME test_core_app_network_remote_projectile_production_reload
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>
