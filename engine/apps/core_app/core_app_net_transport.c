@@ -3398,7 +3398,9 @@ static void net_pump(CoreAppNetTransport *t, int timeout_ms, u32 *budget, u32 ti
         core_app_identity_remote_step(t->identity_remote);
         net_identity_remote_observe(t);
     }
-    (void)break_net_reactor_step(t->reactor, timeout_ms);
+    if (break_net_reactor_event_queue_empty(t->reactor)) {
+        (void)break_net_reactor_step(t->reactor, timeout_ms);
+    }
     while (*budget > 0u && break_net_reactor_poll_event(t->reactor, &event) == BREAK_NET_EVENT_OK) {
         bool session_applied = false;
         (*budget)--;
@@ -4416,6 +4418,23 @@ static BreakRuntimeError net_drain(void *user) {
     net_send_pending(t);
     net_aspect_tick_drain(t, time_microseconds() / 1000u);
     net_world_tick_drain(t, time_microseconds() / 1000u);
+    {
+        const u64 deadline = time_microseconds() + UINT64_C(1000000);
+        for (;;) {
+            const u64 now = time_microseconds();
+            u32 budget = CORE_APP_NET_EVENTS_PER_TICK;
+            bool drained;
+            if (now >= deadline) break;
+            drained = break_net_reactor_drain(
+                t->reactor, deadline - now >= UINT64_C(10000)
+                                ? 10u
+                                : (u32)((deadline - now) / UINT64_C(1000)));
+            net_pump(t, 0, &budget, t->current_tick);
+            net_aspect_tick_drain(t, time_microseconds() / 1000u);
+            net_world_tick_drain(t, time_microseconds() / 1000u);
+            if (drained) break;
+        }
+    }
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         if (t->keys[i] != 0u) net_close_slot(t, i);
     }

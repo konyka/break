@@ -43,5 +43,19 @@ Vec3 core_app_mesh_transform_normal(Quat rotation, Vec3 scale, Vec3 normal) {
         m.e[0][1] * scaled.e[0] + m.e[1][1] * scaled.e[1] + m.e[2][1] * scaled.e[2],
         m.e[0][2] * scaled.e[0] + m.e[1][2] * scaled.e[1] + m.e[2][2] * scaled.e[2]
     }};
-    return vec3_dot(out, out) > 1e-12f ? vec3_normalize(out) : normal;
+    const f32 length_squared = vec3_dot(out, out);
+    if (isfinite(length_squared)) {
+        return length_squared > 1e-12f ? vec3_normalize(out) : normal;
+    }
+    const double x = (double)normal.e[0] / scale.e[0];
+    const double y = (double)normal.e[1] / scale.e[1];
+    const double z = (double)normal.e[2] / scale.e[2];
+    const double wide_x = m.e[0][0] * x + m.e[1][0] * y + m.e[2][0] * z;
+    const double wide_y = m.e[0][1] * x + m.e[1][1] * y + m.e[2][1] * z;
+    const double wide_z = m.e[0][2] * x + m.e[1][2] * y + m.e[2][2] * z;
+    const double wide_length_squared = wide_x * wide_x + wide_y * wide_y + wide_z * wide_z;
+    if (!(wide_length_squared > 1e-12) || !isfinite(wide_length_squared)) return normal;
+    const double inv_length = 1.0 / sqrt(wide_length_squared);
+    return vec3((f32)(wide_x * inv_length), (f32)(wide_y * inv_length),
+                (f32)(wide_z * inv_length));
 }

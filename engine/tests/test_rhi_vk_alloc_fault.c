@@ -94,6 +94,22 @@ int main(void) {
     expect_true(rhi_handle_valid(recovered), "texture allocation did not recover", &failures);
     if (rhi_handle_valid(recovered)) rhi_texture_destroy(dev, recovered);
 
+    {
+        u64 before_buffers, before_memories, after_buffers, after_memories;
+        rhi_vk_test_resource_counts(&before_buffers, &before_memories);
+        rhi_vk_set_bind_image_failure_for_test(true);
+        tex = rhi_texture_array_create(dev, 2u, 2u, 2u, RHI_FORMAT_R8G8B8A8_UNORM);
+        rhi_vk_set_bind_image_failure_for_test(false);
+        expect_true(!rhi_handle_valid(tex), "array bind failure returned a texture", &failures);
+        if (rhi_handle_valid(tex)) rhi_texture_destroy(dev, tex);
+        rhi_vk_test_resource_counts(&after_buffers, &after_memories);
+        expect_counts("array bind failure resource counts", after_buffers, after_memories,
+                      before_buffers, before_memories, &failures);
+        recovered = rhi_texture_array_create(dev, 2u, 2u, 2u, RHI_FORMAT_R8G8B8A8_UNORM);
+        expect_true(rhi_handle_valid(recovered), "texture array bind did not recover", &failures);
+        if (rhi_handle_valid(recovered)) rhi_texture_destroy(dev, recovered);
+    }
+
     rhi_vk_set_alloc_failure_after_for_test(1u);
     buffer = rhi_buffer_create(dev, &buffer_desc);
     rhi_vk_set_alloc_failure_after_for_test(UINT32_MAX);

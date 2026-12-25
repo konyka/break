@@ -810,6 +810,10 @@ BRWD/v2 头为 72 字节：原 v1 的 60 字节字段保持原位，offset 60 �
 
 `BreakWorldSessionConfig.identity_capacity` 默认 0。启用后 open 为每个连接独立创建 map，分配失败不留下 bridge 连接；close/destroy 释放，rebaseline 在新 full 前保留 last-good map。`break_world_session_identity_entity` 与 `..._identity_id` 只查询该连接的 confirmed map，失败清零输出。drain 中 v2 走上述联合 apply，随后才推进 baseline 和 ACK；无 map 的 v2、任何事务失败都不 ACK，按既有规则 NEED_FULL。
 
-验证：`test_net_entity_map` 15 例、`test_world_delta_wire` 41 例、`test_world_session` 22 例；focused 普通和 ASan+UBSan+LSan 均 **6/6 PASS**。真实双 socket `world_session_two_sockets_apply_independent_brwd_v2_identity` 通过固定 Snowflake Session/BRFG 验证每连接 full/delta/失败/恢复，loopback **11/11**。共享 map、提前 commit、失败仍 ACK、hash 不校验等变异均判红并恢复。
+BRWD 初交付基线验证：`test_net_entity_map` 15 例、`test_world_delta_wire` 44 例、`test_world_session` 22 例；focused 普通和 ASan+UBSan+LSan 均 **6/6 PASS**。真实双 socket `world_session_two_sockets_apply_independent_brwd_v2_identity` 通过固定 Snowflake Session/BRFG 验证每连接 full/delta/失败/恢复，loopback **11/11**。共享 map、提前 commit、失败仍 ACK、hash 不校验等变异均判红并恢复。
+
+2026-12-25 复审补强：身份去重不再对每条记录扫描全部前序记录。至多 32 条时保留既有逐对检查；更多记录时使用 key/index 辅助数组，先按 id 排序查重，再仅对 BIND 按完整 Entity 排序查重，最坏复杂度为 `O(n log n)`，原记录顺序和 canonical re-encode 不变。辅助数组分配失败返回 `OVER_LIMIT`，decode 清理已分配记录并保持输出为零。新增第 45 个 wire 用例，以 65,536 条合法记录检查编码/解码的比较次数上界、两种大集合重复、逐字节顺序及分配失败，不依赖耗时阈值；测试计数钩子与故障注入仅在 `BREAK_WORLD_DELTA_TESTING` 变体中编译。
+
+本轮 `test_world_delta_wire` 为 **45/45**，map/wire/Session/loopback **4/4 PASS**。独立 AppleClang ASan+UBSan 的 map/wire **2/2 PASS**，无地址或未定义行为报告；此平台不支持 `detect_leaks=1`，以 `detect_leaks=0` 运行支持项，不构成 LSan 证据。上述初交付基线的 sanitizer 范围不冒充本次新增用例的 LSan 验证。
 
 本项不接 core_app、Runtime adapter 或 aspect，不自动生成权威映射发布，不承诺跨 World 换级迁移、跨机、TLS 或完整资产链。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

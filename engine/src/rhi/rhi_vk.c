@@ -625,6 +625,15 @@ static RHIResult vk_lifecycle_result(VkResult result) {
 #ifdef BREAK_RHI_VK_TESTING
 static bool g_vk_test_queue_wait_failure = false;
 static bool g_vk_test_fence_wait_failure = false;
+static bool g_vk_test_bind_image_failure = false;
+void rhi_vk_set_bind_image_failure_for_test(bool enable) {
+    g_vk_test_bind_image_failure = enable;
+}
+static VkResult vk_test_bind_image_memory(VkDevice device, VkImage image,
+                                          VkDeviceMemory memory, VkDeviceSize offset) {
+    if (g_vk_test_bind_image_failure) return VK_ERROR_INITIALIZATION_FAILED;
+    return vkBindImageMemory(device, image, memory, offset);
+}
 void rhi_vk_set_queue_wait_failure_for_test(bool enable) {
     g_vk_test_queue_wait_failure = enable;
 }
@@ -660,6 +669,7 @@ void rhi_vk_test_resource_counts(u64 *buffers, u64 *memories) {
 #define vkCreateBuffer vk_test_create_buffer
 #define vkDestroyBuffer vk_test_destroy_buffer
 #define vkFreeMemory vk_test_free_memory
+#define vkBindImageMemory vk_test_bind_image_memory
 #endif
 
 static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
@@ -6953,9 +6963,14 @@ RHITexture rhi_texture_array_create(RHIDevice *dev, u32 width, u32 height,
     ai.allocationSize = mem_req.size;
     ai.memoryTypeIndex = vk_find_memory(vk, mem_req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     VkDeviceMemory mem;
-    if (vk_allocate_memory(vk, &ai, &mem) != VK_SUCCESS ||
-        vkBindImageMemory(vk->device, image, mem, 0) != VK_SUCCESS) {
+    if (vk_allocate_memory(vk, &ai, &mem) != VK_SUCCESS) {
         LOG_WARN("VK: failed to allocate/bind texture array memory");
+        vkDestroyImage(vk->device, image, NULL);
+        return RHI_HANDLE_NULL;
+    }
+    if (vkBindImageMemory(vk->device, image, mem, 0) != VK_SUCCESS) {
+        LOG_WARN("VK: failed to allocate/bind texture array memory");
+        vkFreeMemory(vk->device, mem, NULL);
         vkDestroyImage(vk->device, image, NULL);
         return RHI_HANDLE_NULL;
     }

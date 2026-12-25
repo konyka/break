@@ -62,4 +62,3 @@ if(NOT client_rc EQUAL EXPECTED_RC)
     message(FATAL_ERROR
         "production remote core_app: rc=${client_rc} expected=${EXPECTED_RC}\n${client_out}\n${client_err}")
 endif()
-message(STATUS "production core_app remote exited with expected rc=${client_rc}")

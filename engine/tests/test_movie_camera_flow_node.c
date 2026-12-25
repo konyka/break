@@ -227,8 +227,21 @@ TEST(camera_large_finite_direction_normalizes_without_overflow) {
     ASSERT_FLOAT_EQ(host.camera.ypr.z, 0.3f, 2e-6f);
 }
 
+TEST(camera_tiny_nonzero_direction_normalizes_without_underflow) {
+    MovieCameraFlowHost host = make_host();
+    MovieCameraFlowInputs inputs = make_inputs();
+    inputs.direction = (MovieVec3){1e-30f, 0.0f, 0.0f};
+    movie_camera_flow_node_activate(MOVIE_CAMERA_FLOW_CAMERA, &host, &inputs, 2u);
+    ASSERT_EQ(host.apply_count, 1u);
+    ASSERT_FLOAT_EQ(host.camera.direction.x, 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(host.camera.direction.y, 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(host.camera.direction.z, 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(host.camera.ypr.x, -1.57079632679f, 1e-5f);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(initialize_follows_each_nodes_regular_update_policy);
+    RUN_TEST(camera_tiny_nonzero_direction_normalizes_without_underflow);
     RUN_TEST(camera_activate_reads_only_active_ports_and_normalizes_direction);
     RUN_TEST(camera_zero_direction_preserves_camera_but_active_port_still_applies);
     RUN_TEST(update_returns_the_current_camera_outputs_only_for_the_local_entity);

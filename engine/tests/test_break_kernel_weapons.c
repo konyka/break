@@ -1663,7 +1663,44 @@ TEST(dead_actor_cannot_fire_or_consume_ammo) {
     destroy_kernel(kernel, world);
 }
 
+TEST(weapon_spread_extreme_finite_velocities_use_wide_intermediates) {
+    for (u32 mode = 0u; mode < 4u; ++mode) {
+        World *world = make_world();
+        BreakKernel *kernel = make_kernel(world, 4u);
+        ASSERT_NOT_NULL(kernel);
+        BreakKernelItemDesc ammo = {AMMO_ID, 30u};
+        ASSERT_EQ(break_kernel_item_define(kernel, &ammo), BREAK_KERNEL_OK);
+        BreakKernelWeaponDesc weapon = full_spread_desc();
+        weapon.spread_speed_m = mode == 0u ? 1e-30f : (mode == 2u ? 1e30f : 0.0f);
+        weapon.spread_rotation_m = mode == 1u ? 1e-30f : (mode == 3u ? 3e22f : 0.0f);
+        if (mode >= 2u) {
+            weapon.spread_min = 0.0f;
+            weapon.spread_max = 0.0f;
+        }
+        ASSERT_EQ(break_kernel_weapon_define(kernel, &weapon), BREAK_KERNEL_OK);
+        Entity actor = spawn_pawn(kernel);
+        ASSERT_EQ(break_kernel_weapon_equip(kernel, actor, WEAPON_ID), BREAK_KERNEL_OK);
+        BreakKernelSpreadInput input;
+        memset(&input, 0, sizeof(input));
+        const bool linear = (mode & 1u) == 0u;
+        const f32 magnitude = mode < 2u ? 1e30f : 3e-23f;
+        if (linear) input.velocity = vec3(magnitude, 0.0f, 0.0f);
+        else input.angular_velocity = vec3(magnitude, 0.0f, 0.0f);
+        const Vec3 velocity = linear ? input.velocity : input.angular_velocity;
+        const f32 multiplier = linear ? weapon.spread_speed_m : weapon.spread_rotation_m;
+        const f64 x = velocity.e[0], y = velocity.e[1], z = velocity.e[2];
+        const f64 base = mode < 2u ? 1.5 : 0.0;
+        const f32 expected = (f32)(base + sqrt(x * x + y * y + z * z) * (f64)multiplier);
+        f32 spread = -1.0f;
+        ASSERT_EQ(break_kernel_weapon_spread_full(kernel, actor, &input, &spread),
+                  BREAK_KERNEL_OK);
+        ASSERT_FLOAT_EQ(spread, expected, 0.0f);
+        destroy_kernel(kernel, world);
+    }
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(weapon_spread_extreme_finite_velocities_use_wide_intermediates);
     RUN_TEST(dead_actor_cannot_fire_or_consume_ammo);
     RUN_TEST(fire_cooldown_reload_and_intent_follow_authoritative_state);
     RUN_TEST(reload_without_reserve_rejects_and_failed_deduction_can_retry);

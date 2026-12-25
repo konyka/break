@@ -1029,3 +1029,9 @@ TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 serv
 后续审查补充分段恢复：客户端显式记录 capture active，connect、公开 step 和每次 run 都按需幂等启动，stop 后清状态。同一客户端先 `run(...,1)` 再 `run(...,2)`，手动与 threaded 均返回 OK，第二个 World 包被应用且发送帧数增长，不再因 capture 只在首次 connect 启动而停止上行。`test_core_app_network_remote_voice_upload` 新增 `voice_world`/`voice_world_threaded` 两个真实服务端场景；本轮还把漏出 CI 的 `test_core_app_remote_voice_playback_unit`、`test_core_app_remote_voice_options` 纳入 Snowflake 选择。
 
 生产弹丸回路补充两项关闭稳定性约束：`test_core_app_remote_server_launch.cmake` 等 `fire.report` 与 `production.ready` 都存在后才启动服务端，两个客户端因此已在等待端口，不会错过服务端退出前删除的端口文件。保留原始 stdin 管道，fire 仍等待生产接收端 clock-offset 后连接，生产端保持 session 1、fire 保持 session 2，`launcher_eof` 语义不变。客户端记录 poller 当前读写掩码，只有方向变化才调用 `SnowPollerMod`，避免 kqueue 在每次等待前递增注册代次、丢弃两次等待之间排队的 EOF。原 `.scenario` 不延长，避免改变重力和角色轨迹。最终方案单发真实回路连续 **100/100**，临时 close 记录确认两个 accepted fd 均关闭成功。
+
+## 2026-12-25：RELOAD 的几何与停止边界复审
+
+上述启动屏障不是永久无间歇失败证明。复审又观察到首发被地形阻挡、第二代被 `DynamicWall` 遮挡，以及 accepted fd `close(rc=0)` 后接收端仍 `ESTABLISHED` 的情况。RELOAD 改用已有的近距 `core_app_remote_fire_view_server.scenario` 生成独立输入，在 tick 500 插入一次 `level`，并在 501–530 连续前进以处理换级后的位置和速度重置；原 lifecycle 场景及 INFLIGHT/LETHAL 不变。两发前保留 25 个实际 fixture frames，并等待 User 进入 `z=2.4..2.6` 且目标 `z>2`，避免把地形或墙遮挡误判为生产命中错误。两代 shot/damage/retire、统计和协议断言均未放宽。
+
+关闭路径同时补齐写方向 EOF：adapter 先完成当前输出，在写缓冲为空时执行 `shutdown`，然后设置 close；reactor stop 在 driver 退出后、后端连接句柄销毁前对有效连接兜底关闭写方向，避免与关闭回调或 fd 复用并发。Snowflake 源码和 pin 未修改，普通 close-after-flush 不变。清除所有临时诊断后，RELOAD 连续 **100/100 PASS**；独立 scoped 复审未发现锁顺序或夹具语义问题。这些证据仍不覆盖所有负载、跨机或原生 Windows。

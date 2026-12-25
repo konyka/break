@@ -1947,6 +1947,33 @@ TEST(camera_large_direction_event_produces_a_finite_unit_direction) {
     fixture_destroy(&f);
 }
 
+TEST(camera_tiny_direction_event_produces_a_finite_unit_direction) {
+    Fixture f;
+    ASSERT_TRUE(fixture_make(&f));
+    u32 event = add(&f, node(BREAK_FLOW_NODE_EVENT));
+    BreakFlowNodeDesc d = node(BREAK_FLOW_NODE_CAMERA);
+    d.entity = f.actor;
+    u32 camera = add(&f, d);
+    ASSERT_TRUE(edge(&f, BREAK_FLOW_PORT_VECTOR, event, BREAK_FLOW_EVENT_VECTOR_OUT,
+                     camera, 1u));
+    BreakFlowRuntime *runtime = break_flow_runtime_create(f.graph, f.kernel, NULL);
+    ASSERT_NOT_NULL(runtime);
+    MovieCameraFlowCamera initial = camera_fixture_values();
+    ASSERT_EQ(break_flow_runtime_set_camera_host(runtime, f.actor, &initial), BREAK_FLOW_OK);
+    MovieCameraFlowHost *host = break_flow_runtime_camera_host(runtime);
+    ASSERT_EQ(break_flow_runtime_post_vector(runtime, 5u, f.actor,
+                                             (MovieVec3){1e-30f, 0.0f, 0.0f}), BREAK_FLOW_OK);
+    ASSERT_EQ(break_flow_runtime_tick(runtime), BREAK_FLOW_OK);
+    ASSERT_EQ(host->apply_count, 1u);
+    ASSERT_FLOAT_EQ(host->camera.direction.x, 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(host->camera.direction.y, 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(host->camera.direction.z, 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(host->camera.ypr.x, -1.57079632679f, 1e-5f);
+    ASSERT_FLOAT_EQ(host->applied.direction.x, 1.0f, 1e-6f);
+    break_flow_runtime_destroy(runtime);
+    fixture_destroy(&f);
+}
+
 TEST(targeted_post_rejects_out_of_range_indices_without_queue_changes) {
     Fixture f;
     ASSERT_TRUE(fixture_make(&f));
@@ -2032,5 +2059,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(camera_regular_update_rejects_a_direct_nonfinite_write);
     RUN_TEST(camera_activation_rejects_a_direct_nonfinite_write);
     RUN_TEST(camera_large_direction_event_produces_a_finite_unit_direction);
+    RUN_TEST(camera_tiny_direction_event_produces_a_finite_unit_direction);
     RUN_TEST(targeted_post_rejects_out_of_range_indices_without_queue_changes);
 TEST_MAIN_END()

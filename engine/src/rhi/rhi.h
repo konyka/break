@@ -1047,11 +1047,12 @@ f64          rhi_gpu_timer_elapsed_ms(RHIGPUTimer *t);
 #ifdef BREAK_RHI_VK_TESTING
 void rhi_vk_set_alloc_failure_for_test(bool enable);
 /* Fail the first allocation after `successful` further allocations;
- * UINT32_MAX disables the countdown. Map/wait hooks fail only their named
+ * UINT32_MAX disables the countdown. Map/bind/wait hooks fail only their named
  * operation. Wait hooks perform the real wait first, then report a synthetic
  * error so failure-path tests never leave submitted work in flight. */
 void rhi_vk_set_alloc_failure_after_for_test(u32 successful);
 void rhi_vk_set_map_failure_for_test(bool enable);
+void rhi_vk_set_bind_image_failure_for_test(bool enable);
 void rhi_vk_set_queue_wait_failure_for_test(bool enable);
 void rhi_vk_set_fence_wait_failure_for_test(bool enable);
 #endif

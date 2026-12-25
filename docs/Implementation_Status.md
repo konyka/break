@@ -17897,3 +17897,48 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **文档**：同步更新 `Build_Guide.md` 与 flow_graph、movie_sequence、core_app_integration、animation_extended、lua_debug_binding、items_weapons、client_prediction、online_session_network、rhi_runtime_backend 设计文档。compat/ctest_config 的 `git archive HEAD` 干净树验证须在代码提交后执行，不能拿未提交工作区的测试与旧 HEAD 归档混跑。
 
 本提交自身的远端工作流结果不在此预写。
+
+
+## 数值中间值、Vulkan 绑定回收与轨迹合同复审（2026-12-25）
+
+- **同步与范围**：开始时普通 `git fetch` 后本地与 `origin/master` 均为 `10c20ab9`，工作区干净，无新增上游提交。分组复审发现 Camera 下溢、武器速度/角速度中间值、蒙皮法线溢出、Vulkan 纹理数组绑定失败回收，以及震屏测试空列表假绿五类问题；网络、应用生命周期和 D3D12 指定范围未发现新的明确缺陷。
+- **Camera**：精确零方向与极小非零方向分开处理；后者在单精度平方和下溢时复用 double 长度回退。直接节点和真实 `post_vector` 都覆盖 `(1e-30,0,0)`，flow node **12/12**、Flow Runtime **52/52**。普通路径和精确零方向的旧行为不变。
+- **武器散布**：普通有限 `len2 >= FLT_MIN` 且乘积有限非零时保留原 f32 路径；溢出、次正规/零下溢平方和及乘积下溢改用 double。角速度项在 double 下先钳到 `[0,3]`。四种独立配置覆盖大速度配小系数、`3e-23` 速度配大系数，weapons **31/31**，关联 kernel/core_app combat 回归通过。独立复审指出初版未处理次正规平方和后，新用例实测旧候选相差 **7433920** 并失败，最终增量 scoped 复审为 Ready。
+- **蒙皮法线**：有限大法线经 `R*(normal/scale)` 后长度平方溢出时，以 double 重算逆缩放、旋转和归一化，不再产生零法线。轴向与混合非均匀缩放用例均由浮点输入和变换矩阵计算 double 参考，mesh **6/6**，core_app runtime 回归通过。
+- **Vulkan**：`rhi_texture_array_create` 将分配与绑定失败分开；绑定失败现在释放 memory 并销毁 image。仅 `BREAK_RHI_VK_TESTING` 变体提供 bind 注入；真实 MoltenVK 上旧实现复现一个 `VkDeviceMemory` 泄漏及验证层错误，修复后失败计数回基线、恢复创建成功、设备销毁计数为零。发布后端不包含测试符号。
+- **震屏测试合同**：七组轨迹统一要求各 **11 条 `event=view`** 后才比较，空列表不再冒充有效差异或一致。生产 CLI 覆盖行为未改。
+- **本地验证**：修复相关 focused CTest **8/8**，追加 combat **3/3**。最终 macOS Metal **562 registered = 557 PASS + 5 个配置 SKIP + 0 FAIL（562.83 秒）**；macOS MoltenVK **568 = 562 PASS + 6 个配置 SKIP + 0 FAIL（378.66 秒）**。静态调用顺序 **1125 files，0 findings**；状态账本树与 Git 均为 **64 delivered + 14 open + 32 kept，9 documents，0 findings**，本轮缺陷修复没有新增能力交付行。
+- **Snowflake 波动记录**：固定依赖 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，首轮 CI 精确选择 **75/75**。最终数值增量后的复跑与两套完整平台测试并行，`test_core_app_network_remote_voice_upload`、`test_core_app_network_combat_projectile_drop`、`test_core_app_network_combat_projectile_lifecycle` 三项失败，日志显示固定场景服务端先结束、客户端未完成预期请求。平台测试结束后三项顺序隔离 **3/3 PASS（45.63 秒）**；未修改场景、延长物理轨迹或屏蔽断言。最终无并行平台负载的 CI 精确选择复验 **75/75 PASS（137.10 秒）**。这些结果不宣称已证明所有负载下的间歇故障永久消失。
+- **文档与边界**：同步 flow_graph、movie_sequence、items_weapons、animation_extended、core_app_integration 和 rhi_runtime_backend 六份设计文档。独立数值/Vulkan scoped 复审均无剩余问题。上述结果不替代真实 Windows D3D12/WARP、真实麦克风/扬声器、远端 Snowflake 或所有环境下的间歇时序验收。
+
+
+## 上游 BRWD 身份接收整合与去重修复（2026-12-25）
+
+- **同步**：推送前再次 fetch 发现上游新增 **12 个提交**（BRWD v2 身份编解码、事务映射、每连接 World Session 接收及文档）。本地已验证修复先普通提交，再无冲突 rebase 到 `dae70a10`，保留全部远端历史，没有强推或覆盖。
+- **上游审查**：事务映射、World/身份联合提交、每连接隔离与恢复未发现新的明确 C 实现缺陷；发现最大合法身份记录的二次方去重资源耗尽路径，以及设计文档将实际 44 个 wire 用例写成 41 个的计数偏差。
+- **去重实现**：至多 32 条记录保留原逐对检查；更多记录用 key/index 辅助数组分别按 id、BIND Entity 排序查重，最坏 `O(n log n)`，不排序原身份记录，不改变 canonical re-encode、UNBIND 共用 Entity 或 FULL 形状约束。辅助分配失败返回 `OVER_LIMIT`，decode 清理已分配数组并保持输出为零。比较计数和分配故障钩子只存在于 `BREAK_WORLD_DELTA_TESTING`。
+- **回归证据**：65,536 条合法 BIND 的旧实现实际执行约 **21.47 亿次**比较并突破测试上界；新实现编码和解码均满足 `64*n` 的比较预算。另覆盖大集合重复 id/Entity、逐字节记录顺序、辅助分配失败和输出清零。`test_world_delta_wire` **45/45**，map/wire/Session/loopback **4/4 PASS**，fuzz **2000 次**（accepted 587、rejected 1223、over_limit 190）。独立 scoped 复审为 Ready；文档计数更新为 45。
+- **Sanitizer**：独立 AppleClang ASan+UBSan 构建的 map/wire **2/2 PASS**，无地址或未定义行为报告。首次 `detect_leaks=1` 因该平台不支持而中止，改以 `detect_leaks=0` 运行支持项；这不构成 LSan 证据，也没有把环境失败写成测试通过。
+- **当前账本与边界**：上游身份功能交付行使状态账本变为 **65 delivered + 14 open + 32 kept，9 documents，0 findings**，Git 半边同为 65 rows、0 findings。静态调用顺序仍为 **1125 files，0 findings**。最终完整平台与 Snowflake 结果见下节；本项不把测试辅助钩子纳入发布库，也不宣称 core_app/Runtime adapter 已接 BRWD 身份。
+
+
+## BRWD、RELOAD 与网络停止路径最终验证（2026-12-25）
+
+- **RELOAD 夹具**：复用现有近距 `core_app_remote_fire_view_server.scenario`，只在独立生成场景中的 tick 500 插入一次换级，并在 501–530 连续前进以恢复换级重置的位置和速度；原 lifecycle、INFLIGHT、LETHAL 不变。两发前仍等待 25 个实际 fixture frames，再要求 User 位于 `z=2.4..2.6`、目标 `z>2`，避免地形及 `DynamicWall` 遮挡。命中、伤害、退休、换代、事件编号和协议断言均未放宽，没有延长超时或接受 blocked 结果。
+- **停止与关闭顺序**：`break_net_process_server_closes` 先完成当前输出，只有 transceiver 写缓冲为空才执行 `shutdown(SHUT_WR/SD_SEND)`，随后设置 close 并再次 output，保留 close-after-flush。`break_net_reactor_stop` 只处理有效 identity/uid 对应的当前连接，在 STEP 退出和 THREAD join 之后、`SnowNetThreadDestroy` 之前兜底关闭写方向，避免与关闭回调或 fd 复用并发；stop 不是优雅排空。Snowflake 源码和 pin 未修改，主仓库与外部依赖没有遗留临时诊断改动。
+- **网络回归**：新增 `break_net_adapter_stop_shutdown_follows_driver_exit` 用真实客户端同时验证 driver 已退出和对端 `recv == 0`。临时恢复旧的 shutdown 顺序时该测试明确失败（60/61），恢复最终实现后通过。最终生产 RELOAD 使用 `--repeat until-fail:100` 连续 **100/100 PASS（36.50 秒）**。这不能据此宣称所有负载、跨机或原生 Windows 下的间歇故障永久消失。
+- **最终 macOS Metal**：**562 registered = 557 PASS + 5 SKIP + 0 FAIL（559.20 秒）**。SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`、`test_core_app_crash_context`，不计 PASS。
+- **最终 macOS MoltenVK**：**568 registered = 562 PASS + 6 SKIP + 0 FAIL（374.29 秒）**。除上述五项外另跳过 `test_mypal_screen_vulkan_sim`。
+- **最终 Snowflake**：固定依赖 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，CI 精确选择 **75/75 PASS（136.69 秒）**，构建目录 `/tmp/break-review30-scope`。这是本机真实 TCP 回路，不是远端 Snowflake CI 验收。
+- **BRWD 与资源边界**：`test_world_delta_wire` **45/45**，map/wire/Session/loopback **4/4 PASS**，`fuzz_world_delta_wire 2000 47` 为 accepted 587、rejected 1223、over_limit 190。独立 AppleClang ASan+UBSan 的 map/wire **2/2 PASS**，无地址或未定义行为报告；此平台不支持 `detect_leaks=1`，最终以 `detect_leaks=0` 运行支持项，**没有 LSan 证据**。`git diff --check`、静态调用顺序（1125 files，0 findings）及树/Git 状态账本（65 delivered + 14 open + 32 kept，9 documents，0 findings）均通过。
+- **文档与未覆盖项**：同步 core_app、物品武器、在线会话、运行时网络及 BRWD 设计文档。归档合同须在新提交 HEAD 上执行，不把未提交工作区与旧 HEAD 的混合结果预写为通过。真实 Windows D3D12/WARP、远端 Snowflake、真实音频设备、跨机与完整 CryENGINE parity 均不由上述本地结果替代。
+
+## 语音与 World 正常停机的 TCP 复位修复（2026-12-25）
+
+- **范围与根因**：BRWD 热修完整门禁多次遇到上游 `voice_upload` 在第二 World 包前 `BREAK_RUNTIME_CLOSED`。独立 Linux 诊断捕获 `ECONNRESET (104)`、socket 同时可读且 terminal、客户端明文队列仍有 396 字节。`net_drain` 先于 `net_destroy` 执行旧立即 close，持续上行语音使服务端销毁带未读输入的 socket；仅在 destroy 后补排空为时过晚。Snowflake 固定 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，产品源码与 pin 未改。
+- **TDD 与生产修复**：新增 STEP-only `break_net_reactor_drain`，只接管尚无 close 请求的连接；适配器 outbound、Snow connection queue 和 transceiver buffer 全部为空后才 `SHUT_WR`，保留读方向直到对端读完最终数据并关闭。显式 close 清除等待标志且不会被后续 drain 重设；超时仍走原强制 stop。core_app 在共享 1000 ms 期限内交替执行最多 10 ms drain 与既有 `net_pump`，后者先消费已有事件再决定是否 step。
+- **饱和生命周期**：OPENED/CLOSE/ERROR 均不可淘汰；控制事件到来且 256 项队列满时，仅淘汰最老的 MESSAGE_RECEIVED/SEND_DRAINED 并释放载荷。真实 TCP 回归发送 **65,536 个合法 PING（1,441,792 字节）**，要求最终 22 字节 PING、干净 EOF 和实际 CLOSE 事件。新 API 先链接 RED；提前 `SetClose` 的变异以 `client.sent != upload_size` 判红。环绕队列用例先以 `event.type != OPENED` 判红，修复后保留 OPENED→CLOSE 顺序。
+- **TLS 与 close 优先级**：真实 TLS STEP 用例在服务端 PING 已排队时延迟握手。未检查适配器 outbound 时先复现解析期段错误，补齐三层排空条件后，PING 完整到达且原始 `recv == 0`，全套 TLS **11/11 PASS**。另一真实 socket 用例先 close 后 drain，修复前 `drained=false`，修复后最终 PING 与 EOF 均通过。适配器完整内部用例 **64/64 PASS**。
+- **生产与启动器**：`voice_uplink` 与原始 `voice_upload` 各连续 **20/20 PASS**；手动和 threaded 两 World、语音续传、gaps/send_failures=0 断言均未放宽。四个 projectile production 场景与 transport/Session/adapter/TLS 的 focused 集合 **9/9 PASS**。CMake remote launcher 不再向多进程管道打印成功消息；此前可发生 core_app 已返回 0、包装进程却 SIGPIPE 的假产品失败，错误诊断和返回码合同不变。
+- **独立审查**：`agent-953` 初审及两轮补充意见覆盖 CLOSE 丢失、适配器 outbound、显式 close 优先级、OPENED 淘汰和 TLS 干净 EOF；每项均先取得 RED 后修复。最终 scoped 复审所有 findings **ADDRESSED**，无新增 Critical/Important/Minor，**Ready to merge: Yes**。
+- **回归证据与待办**：审查前一轮 Snowflake label 为 **95/95 PASS（428.23 秒）**；其后审查修正不能由该轮冒充覆盖。最终 Clang ASan+UBSan+LSan 的 adapter、TLS、transport、Session、voice uplink/upload focused **6/6 PASS**，启用 `detect_leaks=1` 和 UBSan halt，无内存、泄漏或未定义行为诊断。树与 Git 状态账本均为 **65 delivered + 14 open + 32 kept，9 documents，0 findings**，本次缺陷修复没有新增能力交付行。最终代码的 Snowflake、完整 CTest、七项合同、fuzz/libFuzzer、主树/BRWD 合并复验及远端结果按实际输出追加。真实跨机、实体平台、完整 CryENGINE parity 和 `#326` 均未因此关闭。

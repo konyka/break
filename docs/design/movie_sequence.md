@@ -718,3 +718,9 @@ checkpoint 仍使用 v6，不保存额外的来源标记；选中的位置、Rad
 `CoreAppConfig` 新增 Radius/Shake 两个显式覆盖标志；只有对应 CLI 选项实际出现时才置位，包括显式 `0`。`app_shake_properties` 只用 Lua 填充未显式覆盖的属性，不再把 `--environment-shake-radius 0` 或 `--environment-shake-amount 0` 改回脚本的 30/0.05。未置标志的 programmatic 配置仍沿用脚本属性。target contract 增加脚本默认轨迹对照，以及 Radius 15、Shake 0.2、两个显式零值的真实运行。
 
 Camera 方向与安全四元数归一化保留普通单精度公式，只在有限分量的平方和溢出时改用 double 计算长度。`(1e30,0,0)` 方向归一化为 `+X`，`{FLT_MAX,0,0,0}` 四元数归一化为有限单位四元数，不再落入零向量或错误 `+Y`。Camera 激活先计算候选宿主，非有限结果不做部分提交。直接测试为 flow node **11/11**、camera math **8/8**。
+
+## 68. 极小 Camera 方向与震屏轨迹合同（2026-12-25）
+
+Camera 激活现在区分精确零方向和“分量非零但单精度平方和下溢为零”的方向。后者复用 double 长度回退，`1e-30` 的 X 方向能归一化并更新 YPR；精确零方向仍保留旧相机、只应用其他激活端口。普通有限方向继续走原单精度路径。直接 flow node **12/12**、Flow Runtime **52/52**，同时覆盖真实 `post_vector` 事件路径。
+
+震屏 target contract 对默认、参数前后顺序、独立 Radius、Amount 和两个显式零值共七条轨迹统一要求 **11 条 `event=view`**，再进行逐项比较。某个运行缺失全部视图记录时不再因空列表“不相等”或“同时为空”而假通过；原生产覆盖标志和轨迹比较不变。

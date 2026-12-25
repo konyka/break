@@ -633,3 +633,35 @@ World Session 在 owner drain 内把 BRWD/v2 的 World snapshot 与持久身份�
 真实 `test_world_session_loopback` 双 TCP socket 经固定 Snowflake acceptor/reactor、SessionManager 和反序重复 BRFG 分片验证：A/B 收到不同映射，drain 前不可见；A 的重绑/UNBIND 不改变 B；B 的 hash 错误只让 B 返回 NEED_FULL，A 继续 delta/ACK；B 用 full 恢复后可再发 delta，close/reopen 后旧 id 消失。恢复后 loopback **11/11 PASS**，focused 普通与 ASan+UBSan+LSan 均 **6/6 PASS**。
 
 本项不改变 Runtime adapter、core_app、aspect、消息 ID、BRFG/envelope/Session 或固定 Snowflake，不自动发布权威映射，不交付跨 World 换级迁移、跨机或完整 CryENGINE parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-25）：停止与关闭的写方向 EOF
+
+`break_net_process_server_closes` 在已有 close-after-flush 路径上先完成当前输出；只有 transceiver 写缓冲为空时才关闭写方向，随后照常设置 close 并再次输出。这样既保留已接受数据的发送顺序，也明确让对端在数据之后收到 EOF，不依赖后端销毁句柄的时序。`break_net_reactor_stop` 不是优雅排空：driver 退出后、后端连接句柄销毁前还会对仍有效的连接执行写关闭，覆盖未进入正常 close 流程的停止路径。普通单连接 close 的队列语义不变，Snowflake 源码及 pin 不变。
+
+真实生产 reload 中曾出现 accepted fd `close(rc=0)` 后接收端仍长时间 `ESTABLISHED`、poll 无事件且 `recv=EAGAIN` 的间歇情形。临时诊断确认仅在后补 `shutdown` 时可能得到 `EBADF`，因此写关闭位于正常 close 流程中，并在 stop 的 driver 退出后、后端连接句柄销毁前执行。清除诊断和外部依赖试验后，主仓库实现的 RELOAD 连续 **100/100 PASS**。这不宣称所有负载下的间歇故障永久消失，最终门禁以 `Implementation_Status.md` 的实际结果为准。
+
+## 补充（2026-12-25）：正常 drain 的对端 EOF 与 RST 防护
+
+仅有写方向 `shutdown` 仍不足以保证正常关闭。原 `net_drain` 先对每个连接执行立即 close，若客户端仍在上传语音，服务端销毁带未读输入的 socket 可产生 `ECONNRESET`，使客户端在最后 World 分片前丢失连接。临时诊断实际捕获到 `errno=104`、socket 同时可读且带 terminal、客户端明文队列仍有 396 字节；因此不能把该复位当作正常 EOF，也不能只放宽接收端结果。
+
+新增 `break_net_reactor_drain` 专用于 STEP 模式正常停机：先把尚无 close 请求的连接设为拒绝新发送，排空已有 outbound 和 Snowflake 输出，再关闭写方向但保留读方向。只有该连接的适配器 outbound、connection send queue 与 transceiver send buffer 都为空才执行 `SHUT_WR`；`drain_peer_close` 连接不调用 `SnowConnectionSetClose`，而是继续泵输入，直到对端读完最终字节、收到 EOF 并主动关闭。显式 `break_net_reactor_close[_if_epoch]` 会清除该标志且不会被后续 drain 重新设置，使普通 close-after-flush 仍能完成；强制 stop 的语义及 Snowflake pin 不变。core_app 不在一次长调用后才开始处理事件，而是在同一 1000 ms 总期限内以最多 10 ms 的适配器时间片和既有 `net_pump` 交替执行；`net_pump` 先消费已有事件再决定是否 step。OPENED/CLOSE/ERROR 都是不可淘汰的生命周期事件；CLOSE/ERROR 到来且 256 项事件队列已满时，只淘汰最老的 MESSAGE_RECEIVED 或 SEND_DRAINED 并释放载荷，保留打开/关闭顺序、Session 状态和 closed 统计。
+
+```mermaid
+sequenceDiagram
+    participant C as Remote client
+    participant N as core_app net_drain
+    participant R as BreakNetReactor
+    loop 同一 1000 ms 期限内，最多 10 ms/片
+        N->>R: break_net_reactor_drain(slice)
+        R->>R: 排空适配器与连接输出队列
+        R->>C: 最终 World 字节 + SHUT_WR
+        N->>N: net_pump 先消费既有事件
+    end
+    C->>C: 读取最终 World，随后 recv == 0
+    C->>R: 对端关闭连接
+    R->>N: 无 live identity，返回 true
+    N->>N: net_close_slot + 既有 net_pump
+    Note over N,R: 到期或显式 close 进入普通 close-after-flush，最终仍可强制 stop
+```
+
+TDD 用真实 TCP 让客户端持续发送 **65,536 个合法 PING 帧（1,441,792 字节）**，再读取服务端最后一个 22 字节 PING；必须完整解码后收到干净 `recv == 0`，并实际取得 CLOSE 事件。新 API 未实现时先链接 RED；临时恢复提前 `SetClose` 后，测试以 `client.sent != client.upload_size` 判红，恢复后通过。饱和队列最初漏掉 CLOSE 事件，现已由该用例覆盖并修复；另一用例证明先 close 后 drain 不会被重新转换为对端等待。真实 TLS 延迟握手用例还要求适配器 outbound 未排空时不得提前 `SHUT_WR`，最终响应必须先于关闭到达。原始 `voice_world` 与 `voice_world_threaded` 合同继续要求两个 World 包和语音续传，不延长 scenario、不放宽断言；修复后整项连续 **20/20 PASS**。完整 Snowflake 与全量结果以 `Implementation_Status.md` 的最终记录为准。

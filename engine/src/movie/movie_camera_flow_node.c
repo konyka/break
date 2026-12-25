@@ -50,8 +50,8 @@ void movie_camera_flow_node_activate(MovieCameraFlowNodeKind kind,
     MovieVec3 direction = camera.direction;
     const f32 len2 = direction.x * direction.x + direction.y * direction.y +
                      direction.z * direction.z;
-    if (len2 > 0.0f) {
-        if (isfinite(len2)) {
+    if (len2 > 0.0f || direction.x != 0.0f || direction.y != 0.0f || direction.z != 0.0f) {
+        if (len2 > 0.0f && isfinite(len2)) {
             const f32 inv_len = 1.0f / sqrtf(len2 + FLT_MIN);
             direction.x *= inv_len;
             direction.y *= inv_len;

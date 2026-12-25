@@ -18,6 +18,7 @@
 #include <snow/endpoint.h>
 #include <snow/tcp_client.h>
 #include <arpa/inet.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -491,6 +492,40 @@ TEST(break_net_adapter_event_queue_full_releases_owned_packet)
     break_net_event_release(&event);
     ASSERT_EQ(break_net_reactor_poll_event(reactor, &event), BREAK_NET_EVENT_OK);
     break_net_event_release(&event);
+    break_net_reactor_destroy(reactor);
+}
+
+TEST(break_net_adapter_close_preserves_opened_when_queue_wraps)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    BreakNetEvent event = {0};
+    unsigned char payload[] = {0xa1u, 0xb2u, 0xc3u};
+    bool saw_close = false;
+    size_t i;
+
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(reactor, 1u));
+    ASSERT_EQ(break_net_reactor_poll_event(reactor, &event), BREAK_NET_EVENT_OK);
+    break_net_event_release(&event);
+    ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(reactor, 42u));
+    for (i = 0u; i + 1u < BREAK_NET_EVENT_QUEUE_CAPACITY; ++i) {
+        ASSERT_TRUE(break_net_reactor_enqueue_message_for_test(
+            reactor, i + 100u, 11u, 1u, payload, sizeof(payload)));
+    }
+    ASSERT_TRUE(break_net_reactor_enqueue_close_for_test(reactor, 42u));
+    ASSERT_EQ(break_net_reactor_poll_event(reactor, &event), BREAK_NET_EVENT_OK);
+    ASSERT_EQ(event.type, BREAK_NET_EVENT_CONNECTION_OPENED);
+    ASSERT_EQ(event.connection_key, 42u);
+    break_net_event_release(&event);
+    while (break_net_reactor_poll_event(reactor, &event) == BREAK_NET_EVENT_OK) {
+        if (event.type == BREAK_NET_EVENT_CONNECTION_CLOSED &&
+            event.connection_key == 42u) {
+            saw_close = true;
+        }
+        break_net_event_release(&event);
+    }
+    ASSERT_TRUE(saw_close);
     break_net_reactor_destroy(reactor);
 }
 
@@ -2655,6 +2690,217 @@ TEST(break_net_adapter_admission_reused_slot_starts_a_fresh_window)
     break_net_reactor_destroy(reactor);
 }
 
+typedef struct BreakNetDrainClientArgs {
+    int fd;
+    const unsigned char *upload;
+    size_t upload_size;
+    size_t sent;
+    unsigned char response[22];
+    size_t received;
+    ssize_t terminal;
+} BreakNetDrainClientArgs;
+
+static void *break_net_drain_client_main(void *user)
+{
+    BreakNetDrainClientArgs *args = (BreakNetDrainClientArgs *)user;
+    unsigned char extra[16];
+    int send_flags = 0;
+#ifdef MSG_NOSIGNAL
+    send_flags = MSG_NOSIGNAL;
+#endif
+    while (args->sent < args->upload_size) {
+        ssize_t put = send(args->fd, args->upload + args->sent,
+                           args->upload_size - args->sent, send_flags);
+        if (put > 0) {
+            args->sent += (size_t)put;
+        } else if (put < 0 && errno == EINTR) {
+            continue;
+        } else {
+            close(args->fd);
+            return NULL;
+        }
+    }
+    while (args->received < sizeof(args->response)) {
+        struct pollfd pfd = {args->fd, POLLIN, 0};
+        int ready = poll(&pfd, 1, 2000);
+        ssize_t got;
+        if (ready <= 0) {
+            args->terminal = ready == 0 ? -3 : -1;
+            close(args->fd);
+            return NULL;
+        }
+        got = recv(args->fd, args->response + args->received,
+                   sizeof(args->response) - args->received, 0);
+        if (got <= 0) {
+            args->terminal = got;
+            close(args->fd);
+            return NULL;
+        }
+        args->received += (size_t)got;
+    }
+    for (;;) {
+        struct pollfd pfd = {args->fd, POLLIN, 0};
+        int ready = poll(&pfd, 1, 2000);
+        ssize_t got;
+        if (ready <= 0) {
+            args->terminal = ready == 0 ? -3 : -1;
+            break;
+        }
+        got = recv(args->fd, extra, sizeof(extra), 0);
+        if (got <= 0) {
+            args->terminal = got;
+            break;
+        }
+    }
+    close(args->fd);
+    return NULL;
+}
+
+TEST(break_net_adapter_drain_preserves_final_frame_before_clean_eof)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    BreakNetDrainClientArgs client;
+    unsigned char *upload = NULL;
+    size_t upload_frames = 65536u;
+    unsigned char payload[4] = {0xdeu, 0xadu, 0xbeu, 0xefu};
+    pthread_t thread;
+    uint64_t key;
+    bool drained;
+    bool saw_close = false;
+    size_t i;
+
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(acceptor);
+    ASSERT_TRUE(break_net_reactor_set_acceptor(reactor, acceptor));
+    ASSERT_TRUE(break_net_reactor_start(reactor));
+    memset(&client, 0, sizeof(client));
+    client.fd = break_net_test_connect(acceptor);
+    client.terminal = -4;
+    ASSERT_TRUE(client.fd >= 0);
+    key = break_net_test_wait_opened(reactor);
+    ASSERT_TRUE(key != 0u);
+    upload = (unsigned char *)malloc(upload_frames * 22u);
+    ASSERT_NOT_NULL(upload);
+    client.upload = upload;
+    client.upload_size = upload_frames * 22u;
+    for (i = 0u; i < upload_frames; ++i) {
+        BreakNetEnvelope env = {0};
+        unsigned char ordinal[4] = {
+            (unsigned char)i, (unsigned char)(i >> 8u),
+            (unsigned char)(i >> 16u), (unsigned char)(i >> 24u)
+        };
+        size_t wire_size = 0u;
+        env.protocol_version = BREAK_NET_PROTOCOL_VERSION;
+        env.message_id = BREAK_NET_MESSAGE_ID_PING;
+        env.sequence = (uint32_t)i + 1u;
+        env.payload = ordinal;
+        env.payload_size = sizeof(ordinal);
+        ASSERT_EQ(break_net_envelope_encode(&env, upload + i * 22u, 22u, &wire_size),
+                  BREAK_NET_ENVELOPE_OK);
+        ASSERT_EQ(wire_size, 22u);
+    }
+    ASSERT_EQ(break_net_reactor_send(reactor, key, BREAK_NET_MESSAGE_ID_PING,
+                                     BREAK_NET_PROTOCOL_VERSION, payload, sizeof(payload)),
+              BREAK_NET_SEND_OK);
+    ASSERT_EQ(pthread_create(&thread, NULL, break_net_drain_client_main, &client), 0);
+    drained = break_net_reactor_drain(reactor, 5000u);
+    if (!drained) (void)break_net_reactor_stop(reactor, 1000u);
+    ASSERT_EQ(pthread_join(thread, NULL), 0);
+    free(upload);
+    ASSERT_TRUE(drained);
+    ASSERT_EQ(client.sent, client.upload_size);
+    ASSERT_EQ(client.received, sizeof(client.response));
+    ASSERT_EQ(client.terminal, 0);
+    {
+        BreakNetEnvelope env = {0};
+        ASSERT_EQ(break_net_envelope_decode(client.response, sizeof(client.response), &env),
+                  BREAK_NET_ENVELOPE_OK);
+        ASSERT_EQ(env.message_id, BREAK_NET_MESSAGE_ID_PING);
+        ASSERT_EQ(env.payload_size, sizeof(payload));
+        ASSERT_TRUE(memcmp(env.payload, payload, sizeof(payload)) == 0);
+    }
+    for (;;) {
+        BreakNetEvent event = {0};
+        if (break_net_reactor_poll_event(reactor, &event) != BREAK_NET_EVENT_OK) break;
+        if (event.type == BREAK_NET_EVENT_CONNECTION_CLOSED ||
+            event.type == BREAK_NET_EVENT_TRANSPORT_ERROR) {
+            saw_close = true;
+        }
+        break_net_event_release(&event);
+    }
+    ASSERT_TRUE(saw_close);
+    ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
+    break_net_reactor_destroy(reactor);
+    SnowAcceptorDestroy(acceptor);
+}
+
+TEST(break_net_adapter_drain_respects_prior_close)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    unsigned char payload[4] = {0xdeu, 0xadu, 0xbeu, 0xefu};
+    unsigned char response[22];
+    uint64_t deadline;
+    uint64_t key;
+    bool drained;
+    int fd;
+
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(acceptor);
+    ASSERT_TRUE(break_net_reactor_set_acceptor(reactor, acceptor));
+    ASSERT_TRUE(break_net_reactor_start(reactor));
+    fd = break_net_test_connect(acceptor);
+    ASSERT_TRUE(fd >= 0);
+    key = break_net_test_wait_opened(reactor);
+    ASSERT_TRUE(key != 0u);
+    ASSERT_EQ(break_net_reactor_send(reactor, key, BREAK_NET_MESSAGE_ID_PING,
+                                     BREAK_NET_PROTOCOL_VERSION, payload, sizeof(payload)),
+              BREAK_NET_SEND_OK);
+    ASSERT_TRUE(break_net_reactor_close(reactor, key));
+    drained = break_net_reactor_drain(reactor, 100u);
+    if (!drained) (void)break_net_reactor_stop(reactor, 1000u);
+    ASSERT_TRUE(drained);
+    deadline = break_net_monotonic_us() + UINT64_C(1000000);
+    ASSERT_EQ(break_net_test_recv_available(fd, response, sizeof(response), deadline),
+              sizeof(response));
+    {
+        struct pollfd pfd = {fd, POLLIN, 0};
+        ASSERT_EQ(poll(&pfd, 1, 100), 1);
+        ASSERT_EQ(read(fd, response, 1), 0);
+    }
+    close(fd);
+    ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
+    break_net_reactor_destroy(reactor);
+    SnowAcceptorDestroy(acceptor);
+}
+
+TEST(break_net_adapter_stop_shutdown_follows_driver_exit)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_THREAD);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    SnowAcceptor *acceptor = break_net_test_acceptor();
+    int client_fd;
+    unsigned char byte;
+    ssize_t received;
+
+    ASSERT_NOT_NULL(reactor);
+    ASSERT_NOT_NULL(acceptor);
+    client_fd = break_net_test_connect(acceptor);
+    ASSERT_TRUE(client_fd >= 0);
+    ASSERT_TRUE(break_net_reactor_set_acceptor(reactor, acceptor));
+    ASSERT_TRUE(break_net_reactor_start(reactor));
+    ASSERT_TRUE(break_net_reactor_stop(reactor, 1000u));
+    ASSERT_TRUE(break_net_reactor_stop_shutdown_after_driver_exit_for_test(reactor));
+    received = recv(client_fd, &byte, 1u, 0);
+    ASSERT_EQ(received, 0);
+    close(client_fd);
+    break_net_reactor_destroy(reactor);
+    SnowAcceptorDestroy(acceptor);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_rejects_null_config);
     RUN_TEST(break_net_adapter_start_without_acceptor_fails_closed);
@@ -2671,6 +2917,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_thread_stop_timeout_preserves_reactor);
     RUN_TEST(break_net_adapter_step_stop_timeout_waits_for_active_step);
     RUN_TEST(break_net_adapter_thread_mode_drains_queued_command_before_step);
+    RUN_TEST(break_net_adapter_drain_preserves_final_frame_before_clean_eof);
+    RUN_TEST(break_net_adapter_drain_respects_prior_close);
+    RUN_TEST(break_net_adapter_stop_shutdown_follows_driver_exit);
     RUN_TEST(break_net_adapter_malformed_packet_callback_releases_recv_context);
     RUN_TEST(break_net_adapter_close_releases_recv_context_only_after_the_driver_step);
     RUN_TEST(break_net_adapter_late_close_preserves_successor_identity);
@@ -2678,6 +2927,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_new_connection_failure_releases_identity_slot);
     RUN_TEST(break_net_adapter_event_queue_fifo_and_payload_ownership);
     RUN_TEST(break_net_adapter_event_queue_full_releases_owned_packet);
+    RUN_TEST(break_net_adapter_close_preserves_opened_when_queue_wraps);
     RUN_TEST(break_net_adapter_event_hook_reports_queued_and_dropped_events);
     RUN_TEST(break_net_adapter_test_events_carry_explicit_epoch);
     RUN_TEST(break_net_adapter_outbound_drain_drops_stale_uid);

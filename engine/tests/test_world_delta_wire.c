@@ -2283,6 +2283,64 @@ TEST(world_delta_wire_v2_apply_rejects_over_limit_identity_count) {
     fixture_destroy(&fixture);
 }
 
+TEST(world_delta_wire_v2_max_identities_have_bounded_validation_work) {
+    const u32 count = BREAK_WORLD_DELTA_WIRE_MAX_IDENTITY_RECORD_COUNT;
+    const u32 max_index = (u32)ECS_MAX_ENTITIES - 1u;
+    BreakWorldDeltaWire message = golden_v2_message();
+    BreakWorldDeltaWire decoded;
+    BreakWorldDeltaWireIdentityRecord *records =
+        (BreakWorldDeltaWireIdentityRecord *)calloc(count, sizeof(*records));
+    u8 *wire = NULL;
+    usize size = 0u;
+    ASSERT_NOT_NULL(records);
+    message.record_count = 0u;
+    message.records = NULL;
+    message.identity_record_count = count;
+    message.identity_records = records;
+    for (u32 i = 0u; i < count; ++i) {
+        records[i].kind = BREAK_WORLD_DELTA_WIRE_IDENTITY_BIND;
+        records[i].identity = (u64)i + 1u;
+        records[i].entity.index = i % max_index + 1u;
+        records[i].entity.generation = i / max_index + 1u;
+    }
+    break_world_delta_wire_test_reset_identity_comparisons();
+    ASSERT_EQ(break_world_delta_wire_encoded_size(&message, &size),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(size, BREAK_WORLD_DELTA_WIRE_HEADER_SIZE_V2 +
+                       count * BREAK_WORLD_DELTA_WIRE_IDENTITY_RECORD_SIZE);
+    ASSERT_TRUE(break_world_delta_wire_test_identity_comparisons() > 0u);
+    ASSERT_TRUE(break_world_delta_wire_test_identity_comparisons() <= (u64)count * 64u);
+    ASSERT_TRUE(encode_alloc(&message, &wire, &size));
+    break_world_delta_wire_test_reset_identity_comparisons();
+    ASSERT_EQ(break_world_delta_wire_decode(wire, size, &decoded),
+              BREAK_WORLD_DELTA_WIRE_OK);
+    ASSERT_EQ(decoded.identity_record_count, count);
+    ASSERT_TRUE(break_world_delta_wire_test_identity_comparisons() > 0u);
+    ASSERT_TRUE(break_world_delta_wire_test_identity_comparisons() <= (u64)count * 64u);
+    ASSERT_TRUE(memcmp(message.identity_records, decoded.identity_records,
+                       count * sizeof(*records)) == 0);
+    break_world_delta_wire_clear(&decoded);
+    const usize encoded_size = size;
+    break_world_delta_wire_test_fail_identity_aux_allocation(true);
+    ASSERT_EQ(break_world_delta_wire_encoded_size(&message, &size),
+              BREAK_WORLD_DELTA_WIRE_OVER_LIMIT);
+    ASSERT_EQ(size, 0u);
+    memset(&decoded, 0xa5, sizeof(decoded));
+    ASSERT_EQ(break_world_delta_wire_decode(wire, encoded_size, &decoded),
+              BREAK_WORLD_DELTA_WIRE_OVER_LIMIT);
+    ASSERT_TRUE(message_is_zero(&decoded));
+    break_world_delta_wire_test_fail_identity_aux_allocation(false);
+    free(wire);
+    records[count - 1u].identity = records[0].identity;
+    ASSERT_EQ(break_world_delta_wire_encoded_size(&message, &size),
+              BREAK_WORLD_DELTA_WIRE_INVALID);
+    records[count - 1u].identity = (u64)count + 1u;
+    records[count - 1u].entity = records[0].entity;
+    ASSERT_EQ(break_world_delta_wire_encoded_size(&message, &size),
+              BREAK_WORLD_DELTA_WIRE_INVALID);
+    free(records);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_golden_full_layout_and_round_trip);
     RUN_TEST(world_delta_wire_unaligned_decode_borrows_input);
@@ -2328,4 +2386,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_delta_wire_v2_apply_rejects_invalid_message_before_mutation);
     RUN_TEST(world_delta_wire_v2_apply_rejects_null_identity_records);
     RUN_TEST(world_delta_wire_v2_apply_rejects_over_limit_identity_count);
+    RUN_TEST(world_delta_wire_v2_max_identities_have_bounded_validation_work);
 TEST_MAIN_END()
