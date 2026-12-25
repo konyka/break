@@ -18029,3 +18029,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **完整 OpenGL/fuzz**：默认全部目标和 30 个显式 fuzz target 重新构建成功，注册 **730**；未过滤 CTest 为 **730 registered = 726 executed PASS + 4 个既有条件 SKIP + 0 FAIL（476.13 秒）**，fuzz label 在其中 **37** 项全部通过。四个 SKIP 仍为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。
 - **合同与文档**：因 target contract 增加精确 help 限定，七项合同全部重跑并 **7/7 PASS（177.04 秒）**；台账 Git 半边 **68 rows，0 findings**，树半边 **68 delivered + 14 open + 32 kept，9 documents，0 findings**，文档/编码/命名 **4/4 PASS（4.36 秒）**。
 - **沿用与边界**：本次没有修改纯 Aspect 库、TSan 输入或 fuzz 源码，`5ed863e9` 的纯库 TSan 与独立 fuzz-label 证据继续适用，本修正没有重跑，也不把它们记为本次重跑。自动 Vulkan 配置的既有 validation 失败仍是独立 concern；最终提交后的 HEAD archive compat/config 结果记入 `final-fix-report.md`。
+
+
+### 最终审查、集成与远端收据
+
+- **最终独立审查与修正**：whole-branch 初审指出原 disabled 负例只命中通用 level 顺序门及 CLI help 限定不清；`463476a7` 以相同 post-ready 完整 BRA2 的 enabled/disabled 成对回路和精确 help 文本修正。scoped 复审两项均 **ADDRESSED**，首次 Aspect commit 前失败清理没有引入新的 Critical/Important，亦无 out-of-scope 开放发现。`463476a7` 的 HEAD archive compat/config 实测 **2/2 PASS（175.82 秒）**。
+- **普通集成与推送**：远端基线未前进，`8fec90d2..463476a7` 普通 fast-forward 到 `master` 并推送，`git ls-remote` 与本地均为 `463476a7f07e616606953e20d6b7915fd9d1de27`，未强推、未创建 PR。
+- **主 CI**：run `51834599585` 整体 `completed/failure`，逐项为 **24 success + 3 skipped + 1 cancelled，0 个产品失败 job**。唯一取消项是 macOS Snowflake `160251029189`，零步骤，远端 Snowflake 79 项选择虽配置完成但实际网络验收 **NOT RUN**；不能把整体 failure 写成产品测试失败，也不能把取消写成通过。
+- **其它工作流与开放边界**：Windows D3D12 `51834599530`、Proton `51836868645`、QUIC Weak Network `51834599535` 均 `completed/success`。自动 Vulkan 的既有本地 validation 失败仍独立开放；动态 Aspect 身份、跨 World/跨 handle 迁移、共享 live World、专用生产双端 Aspect 回路、跨机、QNX、`#326` 和完整 CryENGINE parity 未因此关闭。本纯收据提交自身的远端工作流不预写、不循环追加。
