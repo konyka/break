@@ -459,6 +459,8 @@ struct CoreAppNetTransport {
     BreakAoIResult aspect_aoi[CORE_APP_NET_MAX_CONNECTIONS];
     CoreAppNetAspectStats aspect_stats;
     bool world_replication;
+    bool world_identity;
+    BreakNetEntityMap *world_identity_publisher;
     BreakComponentSchemaRegistry *world_schemas;
     World *world_authoritative;
     World *world_diagnostics[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1267,6 +1269,7 @@ static BreakWorldSession *net_world_session_create(CoreAppNetTransport *t,
     config.bridge.clock = net_aspect_clock;
     config.bridge.clock_user = t;
     config.packet_byte_limit = CORE_APP_WORLD_PACKET_BYTES;
+    config.identity_publisher = t->world_identity_publisher;
     return break_world_session_create(&config);
 }
 
@@ -1507,6 +1510,30 @@ static void net_client_view_apply(CoreAppNetTransport *t, u32 slot) {
     }
 }
 
+static bool net_world_identity_create(CoreAppNetTransport *t) {
+    BreakNetEntityMapConfig config = {
+        CORE_APP_WORLD_OBJECT_COUNT + CORE_APP_NET_MAX_CONNECTIONS, 1u
+    };
+    if (!t->world_identity) return true;
+    if (!break_net_entity_map_create(&config, &t->world_identity_publisher)) return false;
+    for (u32 i = 0u; i < CORE_APP_WORLD_OBJECT_COUNT; ++i) {
+        if (break_net_entity_map_adopt(t->world_identity_publisher, i + 1u, 1u,
+                                       t->world_objects[i]) != BREAK_NET_ENTITY_OK) {
+            return false;
+        }
+    }
+    if (t->world_prediction_slots_created) {
+        for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+            if (break_net_entity_map_adopt(t->world_identity_publisher,
+                                           CORE_APP_WORLD_OBJECT_COUNT + i + 1u, 1u,
+                                           t->world_prediction_slots[i]) != BREAK_NET_ENTITY_OK) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 static bool net_world_create(CoreAppNetTransport *t) {
     static const BreakComponentSchema schemas[] = {
         {1u, 1u, sizeof(u32), _Alignof(u32),
@@ -1540,6 +1567,7 @@ static bool net_world_create(CoreAppNetTransport *t) {
         return false;
     }
     if (t->world_client_view && !net_client_view_create(t)) return false;
+    if (!net_world_identity_create(t)) return false;
     t->world_session = net_world_session_create(t, 0u);
     if (!t->world_session) return false;
     {
@@ -2131,6 +2159,8 @@ static void net_world_destroy(CoreAppNetTransport *t) {
     break_world_snapshot_log_destroy(t->world_log);
     t->world_log = NULL;
     break_world_session_destroy(t->world_session);
+    break_net_entity_map_destroy(t->world_identity_publisher);
+    t->world_identity_publisher = NULL;
     net_client_view_destroy(t);
     world_destroy(t->world_authoritative);
     break_schema_registry_destroy(t->world_schemas);
@@ -4860,6 +4890,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
         (config->combat_spread_seed != 0u && !config->combat_weapon_spread) ||
         (config->combat_auto_revive && !config->combat) ||
         (config->combat && !config->aspect_replication) ||
+        (config->world_identity && !config->world_replication) ||
         (config->level_users && (!config->world_replication || !config->prediction)) ||
         (config->prediction_anonymous && (!config->world_replication || !config->prediction)) ||
         (config->prediction_identity_self_only &&
@@ -4898,6 +4929,7 @@ CoreAppNetTransport *core_app_net_transport_create(const CoreAppNetTransportConf
     t->combat_auto_revive = config->combat_auto_revive;
     t->combat_spread_seed = config->combat_spread_seed;
     t->world_replication = config->world_replication;
+    t->world_identity = config->world_identity;
     t->world_use_legacy_publish = config->world_use_legacy_publish;
     t->world_reliable = config->world_replication && config->world_reliable_publish;
     t->prediction = config->prediction;
@@ -5102,6 +5134,7 @@ bool core_app_net_transport_world_for_test(CoreAppNetTransport *transport,
     out->created = out->schemas && out->authoritative && out->session;
     memcpy(out->objects, transport->world_objects, sizeof(out->objects));
     out->prediction_ids = transport->client_view_ids;
+    out->identity_publisher = transport->world_identity_publisher;
     if (transport->world_prediction_slots_created) {
         memcpy(out->prediction_slots, transport->world_prediction_slots,
                sizeof(out->prediction_slots));

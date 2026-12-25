@@ -43,6 +43,8 @@ typedef struct CoreAppRemoteConfig {
     struct CoreAppVoice *voice_capture;
     AudioSystem *voice_reference;
     bool voice_capture_threaded;
+    /* Receive the server's independent fixed-object/prediction-slot identity map. */
+    bool world_identity;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {

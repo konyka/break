@@ -1337,8 +1337,10 @@ static bool world_fixture_start_with(AspectTransportFixture *fixture, const char
     const bool interest_cull_fixed_objects = fixture->config.interest_cull_fixed_objects;
     const bool prediction_interest_same_group = fixture->config.prediction_interest_same_group;
     const bool world_client_view = fixture->config.world_client_view;
+    const bool world_identity = fixture->config.world_identity;
     memset(fixture, 0, sizeof(*fixture));
     fixture->config.world_client_view = world_client_view;
+    fixture->config.world_identity = world_identity;
     fixture->config.world_use_legacy_publish = legacy;
     fixture->config.world_reliable_publish = reliable;
     fixture->config.prediction = prediction;
@@ -5382,6 +5384,66 @@ TEST(world_reliable_publish_goes_through_the_runtime_adapter) {
 }
 
 /* --world-reliable without World replication enables nothing. */
+TEST(world_identity_option_is_explicit_and_uses_a_distinct_namespace) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    CoreAppNetTransportConfig config;
+    CoreAppNetTransport *invalid;
+    BreakNetEntityMapStats stats;
+    Entity entity;
+    BreakNetEntityId id;
+    u32 world_key = 0u;
+
+    memset(&config, 0, sizeof(config));
+    config.bind = "127.0.0.1:0";
+    config.tls_cert = "c";
+    config.tls_key = "k";
+    config.psk_env = k_psk_env;
+    config.port_file = "p";
+    config.world_identity = true;
+    invalid = core_app_net_transport_create(&config);
+    core_app_net_transport_free(invalid);
+    ASSERT_TRUE(invalid == NULL);
+
+    ASSERT_TRUE(world_prediction_start(&fixture, "core_app_world_identity_default.port", true, true));
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_TRUE(view.identity_publisher == NULL);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.world_identity = true;
+    ASSERT_TRUE(world_fixture_start_with(&fixture, "core_app_world_identity_enabled.port", true,
+                                         false));
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_NOT_NULL(view.identity_publisher);
+    ASSERT_TRUE(view.identity_publisher != view.prediction_ids);
+    ASSERT_EQ(break_net_entity_map_stats(view.identity_publisher, &stats), BREAK_NET_ENTITY_OK);
+    ASSERT_EQ(stats.bound, CORE_APP_NET_MAX_CONNECTIONS + 2u);
+    for (u32 i = 0u; i < sizeof(view.objects) / sizeof(view.objects[0]); ++i) {
+        ASSERT_EQ(break_net_entity_map_entity(view.identity_publisher, i + 1u, &world_key,
+                                              &entity),
+                  BREAK_NET_ENTITY_OK);
+        ASSERT_EQ(world_key, 1u);
+        ASSERT_EQ(entity.index, view.objects[i].index);
+        ASSERT_EQ(entity.generation, view.objects[i].generation);
+    }
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        ASSERT_EQ(break_net_entity_map_entity(view.identity_publisher, i + 3u, &world_key,
+                                              &entity),
+                  BREAK_NET_ENTITY_OK);
+        ASSERT_EQ(world_key, 1u);
+        ASSERT_EQ(entity.index, view.prediction_slots[i].index);
+        ASSERT_EQ(entity.generation, view.prediction_slots[i].generation);
+        ASSERT_EQ(break_net_entity_map_id(view.prediction_ids, 1u, view.prediction_slots[i], &id),
+                  BREAK_NET_ENTITY_OK);
+        ASSERT_EQ(id, i + 1u);
+    }
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST(world_reliable_publish_needs_world_replication) {
     AspectTransportFixture fixture;
     CoreAppNetWorldTestView view;
@@ -12578,6 +12640,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_reliable_publish_caps_unacked_deltas);
     RUN_TEST(world_reliable_publish_releases_the_reader_on_close);
     RUN_TEST(world_reliable_publish_goes_through_the_runtime_adapter);
+    RUN_TEST(world_identity_option_is_explicit_and_uses_a_distinct_namespace);
     RUN_TEST(world_reliable_publish_needs_world_replication);
     RUN_TEST(world_reliable_publish_survives_a_restarted_tick);
     RUN_TEST(world_reliable_publish_is_off_by_default);

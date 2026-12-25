@@ -163,6 +163,9 @@ typedef struct CoreAppNetTransportConfig {
      * slot. Requires world_replication and prediction; incompatible with
      * prediction_anonymous and world_use_legacy_publish. */
     bool prediction_identity_self_only;
+    /* Publish fixed objects as ids 1..2 and prediction slots as ids 3..10 in a
+     * separate BRWD/v2 identity namespace. Requires world_replication. */
+    bool world_identity;
 } CoreAppNetTransportConfig;
 
 /* Validates the configuration shape (every field present, exactly one of
@@ -276,6 +279,7 @@ typedef struct CoreAppNetWorldTestView {
     /* Combined --world-replication --prediction only; zero otherwise. */
     Entity prediction_slots[CORE_APP_NET_MAX_CONNECTIONS];
     BreakNetEntityMap *prediction_ids;
+    BreakNetEntityMap *identity_publisher;
     u32 prediction_slot_count;
     u64 level_generation;
     u32 open_count;

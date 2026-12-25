@@ -2357,6 +2357,11 @@ static BreakRuntimeError remote_world_initialize(CoreAppRemoteClient *client,
     config.bridge.clock = remote_world_clock;
     config.packet_byte_limit = 16384u;
     config.need_full_tick_interval = 1u;
+    if (client->config.world_identity) {
+        config.identity_capacity = 10u;
+        config.identity_first_id = 1u;
+        config.identity_world_key = 1u;
+    }
     session = break_world_session_create(&config);
     if (!session || !break_world_session_open(session, 1u) ||
         !break_world_session_rebaseline(session, level_generation)) {

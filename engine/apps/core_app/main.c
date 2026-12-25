@@ -85,6 +85,7 @@ static void print_help(void) {
          "  --aspect-replication\n"
          "  --combat (requires --network --aspect-replication)\n"
          "  --world-replication\n"
+         "  --world-identity (requires --world-replication)\n"
          "  --world-reliable\n"
          "  --prediction\n"
          "  --level-users\n"
@@ -848,6 +849,9 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         } else if (strcmp(argv[i], "--world-replication") == 0) {
             net_config.world_replication = true;
             net_option_seen = true;
+        } else if (strcmp(argv[i], "--world-identity") == 0) {
+            net_config.world_identity = true;
+            net_option_seen = true;
         } else if (strcmp(argv[i], "--world-reliable") == 0) {
             net_config.world_reliable_publish = true;
             net_option_seen = true;
@@ -1053,6 +1057,7 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
         remote_config.host = remote_host;
         remote_config.level_users = net_config.level_users;
         remote_config.world_client_view = net_config.world_client_view;
+        remote_config.world_identity = net_config.world_identity;
         if (config.voice_mode != CORE_APP_VOICE_OFF && !net_config.voice_relay) {
             return cli_error("--voice=fake|device requires --voice-relay for remote upload");
         }
@@ -1125,6 +1130,8 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     }
     if (net_config.identity_directory_shared_file && !net_config.keyring_file)
         return cli_error("--identity-directory-shared-file requires --keyring-file");
+    if (net_config.world_identity && !net_config.world_replication)
+        return cli_error("--world-identity requires --world-replication");
     if (net_config.world_reliable_publish && !net_config.world_replication)
         return cli_error("--world-reliable requires --world-replication");
     if (net_config.prediction_interest_same_group &&

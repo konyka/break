@@ -127,6 +127,9 @@ endif()
 if(NOT help_out MATCHES "--combat-auto-revive")
     record_error("help does not list --combat-auto-revive: ${help_out}")
 endif()
+if(NOT help_out MATCHES "--world-identity")
+    record_error("help does not list --world-identity: ${help_out}")
+endif()
 if(NOT help_out MATCHES "--movie PATH")
     record_error("help does not list --movie: ${help_out}")
 endif()
@@ -711,6 +714,11 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         --world-client-view)
     unset(ENV{CORE_APP_CONTRACT_PSK})
     file(REMOVE "${CONTRACT_BUILD_ROOT}/remote.trace")
+    set(ENV{CORE_APP_CONTRACT_PSK}
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f00112233445566778899aabbccddeeff0")
+    expect_runtime_failed(remote_world_identity ${remote_cli_valid} --world-identity)
+    unset(ENV{CORE_APP_CONTRACT_PSK})
+    file(REMOVE "${CONTRACT_BUILD_ROOT}/remote.trace")
     foreach(remote_poll_ms IN ITEMS 0 2)
         expect_exit(remote_conflict_poll_${remote_poll_ms} 2 ${remote_cli_valid}
             --net-poll-ms ${remote_poll_ms})
@@ -759,6 +767,10 @@ if(NETWORK_ENABLED AND NETWORK_TRANSPORT)
         endif()
     endforeach()
 
+    expect_exit(world_identity_without_world 2 ${interest_network} --world-identity)
+    expect_last_error(world_identity_without_world "--world-identity requires --world-replication")
+    expect_runtime_failed(world_identity_reaches_runtime
+        ${interest_network} --world-replication --world-identity)
     expect_runtime_failed(world_replication_reaches_runtime
         --network --world-replication --bind 127.0.0.1:0 --tls-cert c.pem
         --tls-key k.pem --psk-env CORE_APP_CONTRACT_PSK --port-file port.txt)
