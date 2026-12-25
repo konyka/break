@@ -502,7 +502,8 @@ endif()
 if(NOT MODE STREQUAL "loopback" AND NOT MODE STREQUAL "late_auth" AND NOT MODE STREQUAL "voice"
    AND NOT MODE STREQUAL "voice_relay" AND NOT MODE STREQUAL "voice_relay_off"
    AND NOT MODE STREQUAL "voice_mute" AND NOT MODE STREQUAL "voice_flood"
-   AND NOT MODE STREQUAL "single" AND NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "world"
+   AND NOT MODE STREQUAL "single" AND NOT MODE STREQUAL "aspect" AND
+   NOT MODE STREQUAL "aspect_identity" AND NOT MODE STREQUAL "world"
    AND NOT MODE STREQUAL "prediction" AND NOT MODE STREQUAL "world_reliable"
    AND NOT MODE STREQUAL "world_prediction" AND NOT MODE STREQUAL "world_reliable_prediction"
    AND NOT MODE STREQUAL "world_prediction_interest"
@@ -565,6 +566,8 @@ elseif(MODE STREQUAL "combat_projectile_lifecycle")
     set(client_mode combat-projectile-lifecycle)
 elseif(MODE STREQUAL "aspect")
     set(client_mode aspect)
+elseif(MODE STREQUAL "aspect_identity")
+    set(client_mode aspect-identity)
 elseif(MODE STREQUAL "world")
     set(client_mode world)
 elseif(MODE STREQUAL "prediction")
@@ -603,6 +606,8 @@ endif()
 set(aspect_args "")
 if(MODE STREQUAL "aspect")
     set(aspect_args --aspect-replication)
+elseif(MODE STREQUAL "aspect_identity")
+    set(aspect_args --aspect-replication --aspect-identity)
 elseif(MODE STREQUAL "combat" OR MODE STREQUAL "combat_origin_tamper")
     set(aspect_args --aspect-replication --combat)
 elseif(MODE STREQUAL "combat_revive")
@@ -839,7 +844,8 @@ foreach(welcome_line IN LISTS welcome_lines)
     endif()
     list(APPEND welcome_sessions "${CMAKE_MATCH_1}")
 endforeach()
-if(NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "combat" AND
+if(NOT MODE STREQUAL "aspect" AND NOT MODE STREQUAL "aspect_identity" AND
+   NOT MODE STREQUAL "combat" AND
    NOT MODE STREQUAL "combat_origin_tamper" AND
    NOT MODE STREQUAL "combat_projectile" AND NOT MODE STREQUAL "combat_projectile_drop" AND
    NOT MODE STREQUAL "combat_projectile_origin_tamper" AND
@@ -1569,10 +1575,10 @@ if(MODE STREQUAL "combat")
     return()
 endif()
 
-if(MODE STREQUAL "aspect")
+if(MODE STREQUAL "aspect" OR MODE STREQUAL "aspect_identity")
     stat_value("${stats}" authenticated authenticated)
     if(NOT authenticated EQUAL 1)
-        message(FATAL_ERROR "only the aspect peer connects in MODE=aspect: ${stats}")
+        message(FATAL_ERROR "only the aspect peer connects in MODE=${MODE}: ${stats}")
     endif()
     if(NOT trace MATCHES "COREAPPTRACE version=1 event=network_aspect_stats[^\n]*")
         message(FATAL_ERROR "the enabled server did not report network_aspect_stats")
@@ -1585,8 +1591,14 @@ if(MODE STREQUAL "aspect")
         endif()
     endforeach()
     expect_at_least("${aspect_stats}" sent_fragments 2)
-    if(NOT report MATCHES "aspect applied=2 values=1 valid_fragments=([0-9]+) duplicates=1 mismatch_fragments=([0-9]+)\n")
-        message(FATAL_ERROR "aspect peer did not complete its wire checks:\n${report}")
+    if(MODE STREQUAL "aspect_identity")
+        if(NOT report MATCHES "aspect_identity applied=2 values=1 source_identity=1 target_identity=2 valid_fragments=([0-9]+) duplicates=1 mismatch_fragments=([0-9]+)\n")
+            message(FATAL_ERROR "aspect identity peer did not complete its wire checks:\n${report}")
+        endif()
+    else()
+        if(NOT report MATCHES "aspect applied=2 values=1 valid_fragments=([0-9]+) duplicates=1 mismatch_fragments=([0-9]+)\n")
+            message(FATAL_ERROR "aspect peer did not complete its wire checks:\n${report}")
+        endif()
     endif()
     if(CMAKE_MATCH_1 LESS 2 OR CMAKE_MATCH_2 LESS 2)
         message(FATAL_ERROR "aspect packets must exercise multiple fragments: ${report}")

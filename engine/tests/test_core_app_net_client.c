@@ -1566,6 +1566,7 @@ typedef struct AspectPeer {
     BreakOnlineHandle handles[2];
     u64 schema_hash;
     u32 applied;
+    bool persistent_identity;
 } AspectPeer;
 
 static void aspect_peer_dispose(AspectPeer *peer) {
@@ -1574,7 +1575,8 @@ static void aspect_peer_dispose(AspectPeer *peer) {
     memset(peer, 0, sizeof(*peer));
 }
 
-static bool aspect_peer_init_mode(AspectPeer *peer, bool combat) {
+static bool aspect_peer_init_config(AspectPeer *peer, bool combat,
+                                    bool persistent_identity) {
     static const BreakAspectSchema schemas[] = {
         {1u, 1u, BREAK_ASPECT_U32, 4u},
         {2u, 1u, BREAK_ASPECT_U32, 4u},
@@ -1583,8 +1585,10 @@ static bool aspect_peer_init_mode(AspectPeer *peer, bool combat) {
         {5u, 1u, BREAK_ASPECT_F32, 4u},
         {6u, 1u, BREAK_ASPECT_U32, 4u},
     };
-    BreakAspectStoreConfig config = {3u, 16u, NET_CLIENT_ASPECT_PACKET_BYTES, false};
+    BreakAspectStoreConfig config = {
+        3u, 16u, NET_CLIENT_ASPECT_PACKET_BYTES, persistent_identity};
     memset(peer, 0, sizeof(*peer));
+    peer->persistent_identity = persistent_identity;
     peer->handles[0] = (BreakOnlineHandle){1u, 1u};
     peer->handles[1] = (BreakOnlineHandle){2u, 1u};
     if (break_aspect_store_create(&config, &peer->store) != BREAK_RUNTIME_OK) return false;
@@ -1617,8 +1621,8 @@ static bool aspect_peer_init_mode(AspectPeer *peer, bool combat) {
     return true;
 }
 
-static bool aspect_peer_init(AspectPeer *peer) {
-    return aspect_peer_init_mode(peer, false);
+static bool aspect_peer_init_mode(AspectPeer *peer, bool combat) {
+    return aspect_peer_init_config(peer, combat, false);
 }
 
 static bool aspect_peer_accept(AspectPeer *peer, const BreakNetEnvelope *env) {
@@ -1628,6 +1632,7 @@ static bool aspect_peer_accept(AspectPeer *peer, const BreakNetEnvelope *env) {
     u8 *payload = NULL;
     size_t payload_size = 0u;
     bool applied = false;
+    const char *magic = peer->persistent_identity ? "BRA2" : "BRA1";
     if (env->protocol_version != BREAK_REPLICATION_WIRE_VERSION ||
         break_replication_wire_decode(env->payload, env->payload_size, &fragment) !=
             BREAK_REPLICATION_FRAGMENT_OK ||
@@ -1641,7 +1646,7 @@ static bool aspect_peer_accept(AspectPeer *peer, const BreakNetEnvelope *env) {
         return true;
     }
     if (result != BREAK_REPLICATION_REASSEMBLY_COMPLETE) return false;
-    applied = payload && payload_size >= 12u && memcmp(payload, "BRA1", 4u) == 0 &&
+    applied = payload && payload_size >= 12u && memcmp(payload, magic, 4u) == 0 &&
               le64(payload + 4u) == peer->schema_hash &&
               break_aspect_apply(peer->store, payload, payload_size) == BREAK_RUNTIME_OK;
     break_replication_reassembly_free(payload);
@@ -1678,6 +1683,18 @@ static bool aspect_peer_values_match(const AspectPeer *peer, const CoreAppSnapsh
                 BREAK_RUNTIME_OK ||
             unsigned_value != entity->flags) {
             return false;
+        }
+    }
+    if (peer->persistent_identity) {
+        for (u32 i = 0u; i < 2u; ++i) {
+            BreakOnlineHandle found = {0u, 0u};
+            if (break_aspect_object_identity(peer->store, peer->handles[i]) != i + 1u ||
+                break_aspect_object_find_identity(peer->store, i + 1u, &found) !=
+                    BREAK_RUNTIME_OK ||
+                found.index != peer->handles[i].index ||
+                found.generation != peer->handles[i].generation) {
+                return false;
+            }
         }
     }
     return true;
@@ -1724,7 +1741,7 @@ static bool aspect_peer_send_packet(NetClient *c, AspectPeer *peer, u64 delta_id
     return sent;
 }
 
-static void scenario_aspect(void) {
+static void scenario_aspect_mode(bool persistent_identity) {
     NetClient a;
     AspectPeer peer;
     CoreAppSnapshot snapshot;
@@ -1734,7 +1751,8 @@ static void scenario_aspect(void) {
     u32 mismatch_fragments = 0u;
     u32 duplicates = 0u;
     memset(&peer, 0, sizeof(peer));
-    check(aspect_peer_init(&peer), "aspect_local_store_and_reassembler");
+    check(aspect_peer_init_config(&peer, false, persistent_identity),
+          "aspect_local_store_and_reassembler");
     check(client_open(&a), "aspect_tls_challenge");
     check(client_auth(&a, g_psk), "aspect_auth_sent");
     if (peer.store && peer.pool) {
@@ -1783,13 +1801,31 @@ static void scenario_aspect(void) {
                   client_next_clock_reply(&a, probe.t0, &reply, &t3, 10000u) == 1,
               "aspect_server_drained_before_close");
     }
-    fprintf(g_report,
-            "aspect applied=%u values=%d valid_fragments=%u duplicates=%u"
-            " mismatch_fragments=%u\n",
-            peer.applied, values_match ? 1 : 0, valid_fragments, duplicates,
-            mismatch_fragments);
+    if (persistent_identity) {
+        fprintf(g_report,
+                "aspect_identity applied=%u values=%d source_identity=%llu target_identity=%llu"
+                " valid_fragments=%u duplicates=%u mismatch_fragments=%u\n",
+                peer.applied, values_match ? 1 : 0,
+                (unsigned long long)break_aspect_object_identity(peer.store, peer.handles[0]),
+                (unsigned long long)break_aspect_object_identity(peer.store, peer.handles[1]),
+                valid_fragments, duplicates, mismatch_fragments);
+    } else {
+        fprintf(g_report,
+                "aspect applied=%u values=%d valid_fragments=%u duplicates=%u"
+                " mismatch_fragments=%u\n",
+                peer.applied, values_match ? 1 : 0, valid_fragments, duplicates,
+                mismatch_fragments);
+    }
     client_close(&a);
     aspect_peer_dispose(&peer);
+}
+
+static void scenario_aspect(void) {
+    scenario_aspect_mode(false);
+}
+
+static void scenario_aspect_identity(void) {
+    scenario_aspect_mode(true);
 }
 
 #define CORE_APP_COMBAT_USER_HISTORY 64u
@@ -8218,6 +8254,7 @@ int main(int argc, char **argv) {
     bool voice_flood = argc == 4 && strcmp(argv[3], "voice-flood") == 0;
     bool single = argc == 4 && strcmp(argv[3], "single") == 0;
     bool aspect = argc == 4 && strcmp(argv[3], "aspect") == 0;
+    bool aspect_identity = argc == 4 && strcmp(argv[3], "aspect-identity") == 0;
     bool combat = argc == 4 && strcmp(argv[3], "combat") == 0;
     bool combat_origin_tamper = argc == 4 && strcmp(argv[3], "combat-origin-tamper") == 0;
     bool combat_revive = argc == 4 && strcmp(argv[3], "combat-revive") == 0;
@@ -8295,6 +8332,7 @@ int main(int argc, char **argv) {
         voice_flood = argc > 4 && strcmp(argv[3], "voice-flood") == 0;
         single = argc > 4 && strcmp(argv[3], "single") == 0;
         aspect = argc > 4 && strcmp(argv[3], "aspect") == 0;
+        aspect_identity = argc > 4 && strcmp(argv[3], "aspect-identity") == 0;
         combat = argc > 4 && strcmp(argv[3], "combat") == 0;
         combat_origin_tamper = argc > 4 && strcmp(argv[3], "combat-origin-tamper") == 0;
         combat_revive = argc > 4 && strcmp(argv[3], "combat-revive") == 0;
@@ -8344,7 +8382,7 @@ int main(int argc, char **argv) {
             argc > 4 && strcmp(argv[3], "world-prediction-anonymous") == 0;
         world_client_view = argc > 4 && strcmp(argv[3], "world-client-view") == 0;
     } else if (argc != 3 && !enroll && !issued_auth && !late_auth && !voice && !voice_relay &&
-               !voice_mute && !voice_flood && !single && !aspect && !combat && !combat_origin_tamper && !combat_revive && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_spread_tamper && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
+               !voice_mute && !voice_flood && !single && !aspect && !aspect_identity && !combat && !combat_origin_tamper && !combat_revive && !combat_projectile && !combat_projectile_origin_tamper && !combat_projectile_drop && !combat_spread && !combat_projectile_spread && !combat_projectile_spread_tamper && !combat_projectile_lifecycle && !combat_projectile_fire_only && !combat_projectile_fire_only_reload && !combat_projectile_fire_only_inflight && !combat_projectile_fire_only_lethal && !world && !prediction &&
                !world_reliable && !world_identity && !world_reliable_identity && !world_prediction &&
                !world_reliable_prediction &&
                !world_prediction_interest && !world_prediction_identity_self_only &&
@@ -8352,7 +8390,7 @@ int main(int argc, char **argv) {
                !world_level_users && !prediction_context && !character_prediction &&
                !world_prediction_anonymous && !world_client_view && !world_slot) {
         fprintf(stderr, "usage: test_core_app_net_client PORT_FILE REPORT_FILE"
-                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|combat-origin-tamper|combat-revive|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-identity|world-reliable-identity|world-prediction|world-reliable-prediction|world-prediction-interest|world-prediction-identity-self-only|world-reliable-prediction-identity-self-only|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|world-client-view|prediction-context|character-prediction]"
+                        " [enroll|issued-auth|late-auth|voice|voice-relay|voice-mute|voice-flood|single|aspect|aspect-identity|combat-origin-tamper|combat-revive|combat-projectile|combat-projectile-origin-tamper|combat-projectile-drop|combat-spread|combat-projectile-spread|combat-projectile-spread-tamper|combat-projectile-lifecycle|world|prediction|world-reliable|world-identity|world-reliable-identity|world-prediction|world-reliable-prediction|world-prediction-interest|world-prediction-identity-self-only|world-reliable-prediction-identity-self-only|world-reliable-prediction-interest|world-level-users|world-prediction-anonymous|world-client-view|prediction-context|character-prediction]"
                         " [--trace PATH]\n"
                         "       test_core_app_net_client PORT_FILE REPORT_FILE world-slot"
                         " EXPECTED_SLOT HOLD_FILE\n"
@@ -8411,6 +8449,8 @@ int main(int argc, char **argv) {
         scenario_single();
     } else if (g_failures == 0 && aspect) {
         scenario_aspect();
+    } else if (g_failures == 0 && aspect_identity) {
+        scenario_aspect_identity();
     } else if (g_failures == 0 && combat) {
         scenario_combat();
     } else if (g_failures == 0 && combat_origin_tamper) {
