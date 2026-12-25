@@ -665,3 +665,14 @@ sequenceDiagram
 ```
 
 TDD 用真实 TCP 让客户端持续发送 **65,536 个合法 PING 帧（1,441,792 字节）**，再读取服务端最后一个 22 字节 PING；必须完整解码后收到干净 `recv == 0`，并实际取得 CLOSE 事件。新 API 未实现时先链接 RED；临时恢复提前 `SetClose` 后，测试以 `client.sent != client.upload_size` 判红，恢复后通过。饱和队列最初漏掉 CLOSE 事件，现已由该用例覆盖并修复；另一用例证明先 close 后 drain 不会被重新转换为对端等待。真实 TLS 延迟握手用例还要求适配器 outbound 未排空时不得提前 `SHUT_WR`，最终响应必须先于关闭到达。原始 `voice_world` 与 `voice_world_threaded` 合同继续要求两个 World 包和语音续传，不延长 scenario、不放宽断言；修复后整项连续 **20/20 PASS**。完整 Snowflake 与全量结果以 `Implementation_Status.md` 的最终记录为准。
+
+
+## 补充（2026-12-25）：World Session 的发布身份历史与 core_app 接线
+
+发布端新增借用配置 `identity_publisher`，与接收侧 `identity_map` 完全分离。每个 attempt/history/confirmed 各自拥有 World 与映射快照：新 attempt clone 权威源并按 target 实体集合过滤，delta 的 World base 和身份 base 必须来自同一 history 项。ACK 把对应两项一起推进为 confirmed；full、close、rebaseline 和 destroy 同步释放两项。NULL publisher 的 v1 字节和错误语义不变。
+
+full 使用 BRWD/v2 的 72 字节头和完整 BIND 集；delta 按 id 排序合并基线 B 与目标 T，输出精确 UNBIND/BIND 和最终 hash，无身份变化时输出 NULL 记录数组。clone/编码/容量失败在首片前返回 OVERLOAD 且不留下 attempt，delta 编码失败与分片失败不得回退为 full；发送背压只续发冻结字节，后续权威映射变化或不同过滤参数不会重建该 attempt。可靠日志只有 result==OK 或 OVERLOAD 且 attempt 确实存在时才消费 epoch，三类 no-attempt 故障不推进 reader 或 out_epoch。
+
+core_app 的 `--world-identity` 默认关闭并要求 World replication。固定对象 id 1/2、预测槽 id 3–10 与 `client_view_ids` 分开，Session 先于权威 map 销毁。生产 `--connect` 以同开关启用接收 map；CLI 合同只证明配置和解析，不冒充该客户端的专用双连接验收。
+
+真实生产双连接验证固定对象与可见预测槽的正反映射、B 断开 UNBIND/重连 BIND、仅 A 的 hash 失败、last-good、A full 恢复和 B 正常 delta。publication 检查精确迁移；reliable 的 32 项日志可逐出慢读者，因此允许 full 重同步，不把合法逐出误写成每迁移必有 delta。普通关联 **7/7 PASS**，ASan+UBSan+LSan 的 recovery、loopback、map 和两条生产场景 **5/5 PASS**。独立 scoped review（含最终测试环境修正复核）为 **Ready: Yes**，无未关闭发现；完整 CTest、fuzz 和远端结果见 `Implementation_Status.md` 的实际记录；aspect、跨代迁移、共享 live World 与完整 parity 继续开放。

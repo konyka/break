@@ -121,6 +121,7 @@ DELIVERED = (
     ('c181bc60', '生产客户端采集处理并上行语音'),
     ('bdd6607e', '按连接仅公开自己的预测槽身份'),
     ('8ca03865', 'BRWD/v2 每连接持久身份接收'),
+    ('7333dc3e', 'core_app 权威映射的 BRWD/v2 生产发布'),
 )
 OPEN = (
     'editor 的 aspect 接线',
@@ -135,7 +136,7 @@ OPEN = (
     '梯子、抓重物与趴下圆柱限制',
     'break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）',
     'wire schema negotiation',
-    '持久身份 id 未接入 aspect 线上格式及 core_app BRWD 生产发布',
+    '持久身份 id 未接入 aspect 线上格式；core_app BRWD 跨代迁移与共享 live World 仍开放',
     '通用 epoch reclamation 与 worker cancellation',
 )
 KEPT = (

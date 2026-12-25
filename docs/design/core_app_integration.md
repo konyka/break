@@ -3607,3 +3607,14 @@ TDD 的 transport RED 先因配置成员不存在而编译失败，CLI RED 为�
 - **实现**：`net_drain` 现在在同一 1000 ms 期限内以最多 10 ms 的 `break_net_reactor_drain` 时间片与既有 `net_pump` 交替执行。适配器拒绝新发送、排空已有输出、执行写方向半关闭并继续读取上行帧，直到对端收到最终数据和 EOF 后关闭；随后仍执行既有 `net_close_slot` 与最多 8 轮 `net_pump`。若对端等待服务端先退出，普通 close 会清除半关闭等待标志并完成剩余连接；最终仍由 `net_destroy` 的强制 stop 兜底。
 - **启动器竞态**：`test_core_app_remote_launch.cmake` 不再向多进程管道输出成功消息。失败时仍返回真实客户端 rc 和输出；没有任何产品断言依赖该消息。此前可出现远端 core_app 已返回 0，而包装 CMake 在下游先退出后写成功消息、以 SIGPIPE 结束的假产品失败。
 - **验证**：适配器真实 TCP 用例覆盖持续上行、最终 PING 完整到达和干净 EOF，提前 `SetClose` 的变异实际判红。生产语音 `run(...,1)` → `run(...,2)` 仍要求两个 World 包、手动/threaded capture 均继续发送且 gaps/send_failures=0，最终连续 **20/20 PASS**。完整时序图见 `runtime_network.md`；全量、sanitizer 与远端结果不在本段预写。
+
+
+## 补充（2026-12-25）：`--world-identity` 的独立权威映射与生产验收
+
+`CoreAppNetTransportConfig.world_identity` 默认 false，启用要求 `world_replication`。`net_world_identity_create` 在两个固定 World 对象和全部预测槽创建后，另建 `BreakNetEntityMap`：固定对象 id 1/2，预测槽 id 3–10，world_key=1。它不复用也不迁移 `client_view_ids` 的 1–8；publisher 在 `net_world_destroy` 中后于 World Session 销毁。`CoreAppRemoteConfig.world_identity` 以同一 CLI 开关启用每连接接收 map，默认不分配。
+
+Session 发布端把该 map 当作借用权威源，每个 attempt clone 并按本连接 target 视图过滤，World 与身份共用同一历史基线。隐藏 id 不进入目标 hash；隐藏为 UNBIND、恢复为 BIND。clone/编码/容量失败不产生 attempt，OVERLOAD resume 保留原 World/map/payload，ACK 和 full/rebaseline/close 同时推进或释放对应快照。未启用时仍走 v1，既有 CLI、快照和生产场景保持原行为。
+
+TDD 先得到配置/测试视图及四个 CLI 场景的 RED，再取得 transport **187/187**、CLI 合同和默认 World/remote-world/reliable **3/3 PASS**。Session 历史、过滤、空身份变化、pending 后源映射改变、clone/delta/分片失败、位置交换与空 full 分别覆盖；普通 loopback 最终 **18/18**，recovery **52/52**，ASan+UBSan+LSan 的 recovery/loopback/map/生产场景合计 **5/5 PASS**。
+
+两个生产 CTest 使用不同设备身份和真实 TLS/AUTH-v2：固定对象与可见槽位正反映射、B 断开 UNBIND、重连 BIND、仅 A 的 hash 失败与 full 恢复，B 不共享 A 的 rejected/NEED_FULL。publication 精确检查迁移，reliable 允许逐出后的 full 重同步。普通关联 **7/7 PASS**，两项生产场景与 loopback 的 sanitizer **3/3 PASS**。不同实体改绑仅由 Session 层覆盖；aspect、跨代迁移、共享 live World、跨机和完整 parity 继续开放。独立 scoped review（含最终测试环境修正复核）为 **Ready: Yes**，无未关闭发现；完整门禁与远端结果以 `Implementation_Status.md` 为准。

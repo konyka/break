@@ -73,6 +73,7 @@
 | 生产客户端采集处理并上行语音 | `c181bc60` | `engine/apps/core_app/main.c` | `config->voice_capture = capture` | `test_core_app_network_remote_voice_uplink` |
 | 按连接仅公开自己的预测槽身份 | `bdd6607e` | `engine/apps/core_app/core_app_net_transport.c` | `net_world_prediction_keep_component` | `test_core_app_network_world_prediction_identity_self_only` |
 | BRWD/v2 每连接持久身份接收 | `8ca03865` | `engine/src/ecs/world_session.h` | `break_world_session_identity_entity` | `test_world_session_loopback` |
+| core_app 权威映射的 BRWD/v2 生产发布 | `7333dc3e` | `engine/apps/core_app/core_app_net_transport.c` | `config.identity_publisher = t->world_identity_publisher;` | `test_core_app_network_world_identity` |
 
 ## 仍开放
 
@@ -90,7 +91,7 @@
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
 | break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app） | `docs/cross_engine/missing_capabilities.md:82` |
 | wire schema negotiation | `docs/design/runtime_network.md:96`、`:307`、`docs/design/runtime_message_model.md:249`、`:306` |
-| 持久身份 id 未接入 aspect 线上格式及 core_app BRWD 生产发布 | `docs/cross_engine/missing_capabilities.md:81` |
+| 持久身份 id 未接入 aspect 线上格式；core_app BRWD 跨代迁移与共享 live World 仍开放 | `docs/cross_engine/missing_capabilities.md:81` |
 | 通用 epoch reclamation 与 worker cancellation | `docs/design/runtime_network.md:312`、`docs/design/runtime_message_model.md:305` |
 
 ## 保持原文的过时语句

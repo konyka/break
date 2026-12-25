@@ -78,8 +78,8 @@
   - `break_kernel`：实体类注册表（64 类、4096 个 Actor）、关卡、ActionMap、Area、物品/背包/武器，经 `core_app_runtime` 进入 `core_app`（`:1943-1944`）。
   - 测试 `test_ecs_replication`、`test_world_merge`、`test_world_session`、`test_break_kernel_*`、`test_break_kernel_target_contract`。
 - **仍缺：**
-  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，BRCE 的 source/target 与 BRPJ 的 owner 线上字段已用该 id（格式 `fa492ae9`、`b6ad7651`，从映射表取值 `3f7c10a1`、`4eed466b`）。BRWD/v2 的身份记录编解码与 World Session 每连接接收映射已由 `5d4c5523`、`8ca03865` 交付，真实双 socket 回路由 `cef5b2ba` 验证；aspect 线上格式及 core_app 权威映射的 BRWD 生产自动发布仍开放（`docs/Implementation_Status.md` 约 14157 行；`docs/design/runtime_network.md:473`）。
-  - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；core_app prediction slot 的映射与生产 scope 校验已由 `f2ba9066`、`81234a93` 交付。仍开放 `break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装（有意不接 core_app）、aspect 持久身份编码、core_app 权威映射的 BRWD 生产自动发布，以及跨 World 换级身份迁移（`docs/design/runtime_world_aoi_integration.md` 2026-12-23 补充）。
+  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，BRCE 的 source/target 与 BRPJ 的 owner 线上字段已用该 id（格式 `fa492ae9`、`b6ad7651`，从映射表取值 `3f7c10a1`、`4eed466b`）。BRWD/v2 的身份记录编解码与 World Session 每连接接收映射已由 `5d4c5523`、`8ca03865` 交付，真实双 socket 回路由 `cef5b2ba` 验证；core_app 权威映射的 BRWD 生产自动发布已由 `ec6b0189`、`7333dc3e` 和 `132211c4` 交付，aspect 线上格式、跨 World 换级身份迁移与共享 live World 仍开放（`docs/design/runtime_network.md` 2026-12-25 补充）。
+  - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；core_app prediction slot 的映射与生产 scope 校验已由 `f2ba9066`、`81234a93` 交付。`--world-identity` 另建固定对象 id 1/2 和预测槽 id 3–10 的权威映射，attempt clone 后按 target 过滤，默认关闭且不影响 `client_view_ids`。仍开放 `break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装（有意不接 core_app）、aspect 持久身份编码以及跨 World 换级身份迁移（`docs/design/core_app_integration.md` 2026-12-25 补充）。
   - 关卡中每连接一个由其输入驱动的用户实体、物理角色与槽实体身份已由 `--level-users`（`8223d3ab`）和组件 10（`0f50fb87`）交付，见 `docs/design/core_app_integration.md` 2026-11-30 各补充。
   - 用组件代替 Cry 的代理/扩展体系，这是设计取舍，不计为缺口。
 

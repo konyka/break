@@ -1035,3 +1035,16 @@ TDD 先得到 peer 收不到 `0x4006`、capture/sent=0；随后得到生产 serv
 上述启动屏障不是永久无间歇失败证明。复审又观察到首发被地形阻挡、第二代被 `DynamicWall` 遮挡，以及 accepted fd `close(rc=0)` 后接收端仍 `ESTABLISHED` 的情况。RELOAD 改用已有的近距 `core_app_remote_fire_view_server.scenario` 生成独立输入，在 tick 500 插入一次 `level`，并在 501–530 连续前进以处理换级后的位置和速度重置；原 lifecycle 场景及 INFLIGHT/LETHAL 不变。两发前保留 25 个实际 fixture frames，并等待 User 进入 `z=2.4..2.6` 且目标 `z>2`，避免把地形或墙遮挡误判为生产命中错误。两代 shot/damage/retire、统计和协议断言均未放宽。
 
 关闭路径同时补齐写方向 EOF：adapter 先完成当前输出，在写缓冲为空时执行 `shutdown`，然后设置 close；reactor stop 在 driver 退出后、后端连接句柄销毁前对有效连接兜底关闭写方向，避免与关闭回调或 fd 复用并发。Snowflake 源码和 pin 未修改，普通 close-after-flush 不变。清除所有临时诊断后，RELOAD 连续 **100/100 PASS**；独立 scoped 复审未发现锁顺序或夹具语义问题。这些证据仍不覆盖所有负载、跨机或原生 Windows。
+
+
+## 2026-12-25：BRWD/v2 权威身份的生产双连接验收
+
+实现提交 `ec6b0189`、`7b15a7a3`、`7333dc3e` 和 `132211c4` 将既有 BRWD/v2 接收事务扩展到发布与 core_app。`identity_publisher` 是调用方借出的权威源，不是共享可变接收 map；attempt clone 后按 target 实体集合过滤，history/confirmed 同时保存 World/map。S1 已确认、S2 未确认时 S3 仍以 S2 为共同基线，ACK/full/close/rebaseline 同步推进或释放两项。默认 NULL publisher 继续 v1。
+
+full 携带完整 BIND 和目标 hash，delta 精确表达 UNBIND/BIND；空身份变化不分配记录数组。clone/编码/容量失败不创建 attempt，delta 编码失败与分片失败不得回退为 full，OVERLOAD 后重试冻结字节。可靠日志仅在 OK 或 OVERLOAD 且 attempt 确实存在时消费 epoch；clone、delta 和分片三类 no-attempt 故障均保留原 epoch。`--world-identity` 默认关闭且要求 World replication，固定 id 1/2、预测槽 3–10 与 `client_view_ids` 独立，生产 `--connect` 以同开关启用接收映射。生产 `--connect` 的专用身份回路与独立测试客户端证据不混称。
+
+`test_core_app_network_world_identity` 和 `test_core_app_network_world_identity_reliable` 使用两个不同设备身份、真实 TLS/AUTH-v2、core_app 服务端和独立 World Session。A/B 的固定对象与可见预测槽均可正反映射；B 断开令 A 的 id 4 消失，重连后恢复。仅 A 的 BRFG 分片被重组为合法帧但篡改 identity hash，A 的 World/map/baseline 保持 last-good 并请求 full，B 正常应用 delta。A full 恢复后继续 delta。
+
+publication 必须捕获实际 UNBIND 和 BIND；reliable 在慢读者逐出后允许 full 重同步到相同状态，并在 NEED_FULL 前已排队的过期 delta 上继续拒绝到 full，不把合法逐出当成每迁移必有 delta。普通关联选择（两项新场景、CI 语义、world、world_reliable、prediction_interest、loopback）**7/7 PASS（113.85 秒）**。Clang ASan+UBSan+LSan 下 recovery、loopback、map 和两项生产场景 **5/5 PASS（45.97 秒）**，无地址、泄漏或 UB 诊断。
+
+不同实体的历史重绑由 Session 真实 socket 覆盖，生产固定对象和预测槽不为此新增虚假改绑入口。aspect、跨 World 换级身份迁移、共享 live World、跨机、原生平台与完整 CryENGINE parity 未因此关闭。独立 scoped review（含最终测试环境修正复核）为 **Ready: Yes**，无未关闭发现；完整 CTest、fuzz 和远端工作流结果以 `Implementation_Status.md` 的实际记录为准。

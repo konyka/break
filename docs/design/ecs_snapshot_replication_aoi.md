@@ -817,3 +817,16 @@ BRWD 初交付基线验证：`test_net_entity_map` 15 例、`test_world_delta_wi
 本轮 `test_world_delta_wire` 为 **45/45**，map/wire/Session/loopback **4/4 PASS**。独立 AppleClang ASan+UBSan 的 map/wire **2/2 PASS**，无地址或未定义行为报告；此平台不支持 `detect_leaks=1`，以 `detect_leaks=0` 运行支持项，不构成 LSan 证据。上述初交付基线的 sanitizer 范围不冒充本次新增用例的 LSan 验证。
 
 本项不接 core_app、Runtime adapter 或 aspect，不自动生成权威映射发布，不承诺跨 World 换级迁移、跨机、TLS 或完整资产链。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-25）：core_app 的 BRWD/v2 权威身份生产发布
+
+`ec6b0189` 给 `BreakWorldSessionConfig` 增加可选的借用 `identity_publisher`：NULL 继续发布 v1；非 NULL 时每个 attempt 都 clone 权威映射，并与 World target 一起进入 history/confirmed。S1 已 ACK、S2 未 ACK 时，S3 的 World 和身份都以 S2 为基线，不能用最后 ACK 的 S1 或当前映射代替历史。full 按 id 输出完整 BIND，delta 输出精确 UNBIND/BIND 和目标 hash，空身份变化保持 `count=0 && records=NULL`。
+
+`7b15a7a3` 在 attempt 编码前按 target snapshot 的实际实体集合过滤 clone。隐藏 id 不上线，在 delta 中表现为 UNBIND，恢复可见时为 BIND；OVERLOAD resume 只读冻结的 World/map/payload/cursor。clone、身份编码或容量失败在首片前返回 `BREAK_NET_SEND_OVERLOAD`，不创建 attempt、不推进序号；delta 编码失败与分片失败不得回退为 full。可靠日志仅在 result==OK 或 OVERLOAD 且 attempt 确实存在时消费 epoch，三类 no-attempt 故障均保留 backlog。close、full、rebaseline 和 destroy 同步释放 World/map。测试还覆盖零身份变化、位置交换、空 full、源映射在 pending 后改变以及恢复预算后的原 delta id 重试。
+
+`7333dc3e` 增加默认关闭的 `--world-identity`，要求 `--world-replication`。服务端固定对象使用 id 1/2，预测槽使用 3–10，独立于既有 `client_view_ids` 的 1–8；映射在 World/预测槽创建后绑定，在 Session 后销毁。生产 `--connect` 以同一开关启用每连接接收 map，CLI 合同覆盖非法组合、服务端/远端接受和 help，但未把独立测试客户端误记为该生产客户端的专用验收。
+
+`132211c4` 增加 `test_core_app_network_world_identity` 与 `..._reliable`。两个不同设备经真实 TLS/AUTH-v2 和独立 World Session 收包：固定 id 正反映射正确，B 断开产生 UNBIND、重连产生 BIND；仅 A 的线上 identity hash 被篡改时，A 保留 last-good 并 NEED_FULL、B 继续 delta，A full 恢复后继续。publication 精确检查 UNBIND/BIND；reliable 允许慢读者逐出后以 full 重同步到同一状态，仍拒绝引用被拒绝基线的过期 delta。普通关联选择 **7/7 PASS**，Clang ASan+UBSan+LSan 的 recovery、loopback、map 和两个生产场景合计 **5/5 PASS**，无诊断；完整门禁与远端结果以 `Implementation_Status.md` 的最终记录为准。
+
+边界：不同实体的历史重绑由 Session 真实 socket 用例覆盖，生产固定对象/预测槽不为此虚构运行时改绑 API。aspect、跨 World 换级身份迁移、共享 live World、跨机和完整 CryENGINE parity 仍开放。独立 scoped review（含最终测试环境修正复核）为 **Ready: Yes**，无未关闭发现；完整门禁与远端结果以 `Implementation_Status.md` 的最终记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
