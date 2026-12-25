@@ -83,6 +83,12 @@ bool break_net_reactor_set_rate_limits(BreakNetReactor *r, const BreakNetRateLim
 uint64_t break_net_reactor_admission_denied(const BreakNetReactor *r);   /* observable counter */
 
 bool break_net_reactor_step(BreakNetReactor *reactor, int timeout_ms);
+/* STEP mode only: flush queued output, shut down each connection's write side,
+ * then pump input until no live identities remain or the deadline expires.
+ * True means no live identities remain; inspect events for close reasons.
+ * False leaves the reactor available for a subsequent forced stop; close and
+ * stop keep their existing semantics. */
+bool break_net_reactor_drain(BreakNetReactor *reactor, uint32_t timeout_ms);
 /* Stop is not a graceful output drain: live connections receive a write-side
  * shutdown before the backend connection handles are destroyed. */
 bool break_net_reactor_stop(BreakNetReactor *reactor, uint32_t timeout_ms);
@@ -255,6 +261,8 @@ BreakNetPollResult break_net_reactor_poll_outbound_for_test(
 /* Test-only injection helpers; they exercise the same owned event queue. */
 bool break_net_reactor_enqueue_opened_for_test(BreakNetReactor *reactor,
                                                uint64_t connection_key);
+bool break_net_reactor_enqueue_close_for_test(BreakNetReactor *reactor,
+                                              uint64_t connection_key);
 bool break_net_reactor_enqueue_message_for_test(BreakNetReactor *reactor,
                                                 uint64_t connection_key,
                                                 uint16_t message_id,

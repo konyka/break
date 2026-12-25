@@ -29,6 +29,8 @@
 #include <snow/openssl.h>
 #include <arpa/inet.h>
 #include <poll.h>
+#include <pthread.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -335,6 +337,22 @@ static bool tls_test_wait_opened(BreakNetReactor *reactor, uint64_t deadline_us,
             if (opened) return true;
         } else {
             usleep(1000u);
+        }
+    }
+    return false;
+}
+
+static bool tls_test_step_wait_opened(BreakNetReactor *reactor, uint64_t deadline_us,
+                                      uint64_t *connection_key)
+{
+    while (tls_test_monotonic_us() < deadline_us) {
+        BreakNetEvent event = {0};
+        (void)break_net_reactor_step(reactor, 5);
+        while (break_net_reactor_poll_event(reactor, &event) == BREAK_NET_EVENT_OK) {
+            bool opened = event.type == BREAK_NET_EVENT_CONNECTION_OPENED;
+            if (opened) *connection_key = event.connection_key;
+            break_net_event_release(&event);
+            if (opened) return true;
         }
     }
     return false;
@@ -742,12 +760,14 @@ typedef struct TlsTestServer {
     SnowAcceptor *acceptor;
 } TlsTestServer;
 
-static bool tls_test_server_start(TlsTestServer *server, uint32_t empty_timeout_ms)
+static bool tls_test_server_start_mode(TlsTestServer *server, uint32_t empty_timeout_ms,
+                                       BreakNetDriveMode mode)
 {
     char cert[512];
     char key[512];
     BreakNetReactorConfig config = tls_test_config();
     BreakNetTlsConfig cfg = {0};
+    config.drive_mode = mode;
     config.empty_connection_timeout_ms = (int)empty_timeout_ms;
     tls_test_fixture_path(cert, sizeof(cert), "snow_test_cert.pem");
     tls_test_fixture_path(key, sizeof(key), "snow_test_key.pem");
@@ -759,6 +779,11 @@ static bool tls_test_server_start(TlsTestServer *server, uint32_t empty_timeout_
     return break_net_reactor_set_tls(server->reactor, &cfg) &&
            break_net_reactor_set_acceptor(server->reactor, server->acceptor) &&
            break_net_reactor_start(server->reactor);
+}
+
+static bool tls_test_server_start(TlsTestServer *server, uint32_t empty_timeout_ms)
+{
+    return tls_test_server_start_mode(server, empty_timeout_ms, BREAK_NET_DRIVE_THREAD);
 }
 
 static void tls_test_server_stop(TlsTestServer *server)
@@ -1010,6 +1035,85 @@ TEST(break_net_tls_blocked_head_middle_removal_keeps_order)
     tls_test_server_stop(&server);
 }
 
+typedef struct TlsTestDrainArgs {
+    BreakNetReactor *reactor;
+    bool result;
+} TlsTestDrainArgs;
+
+static void *tls_test_drain_main(void *user)
+{
+    TlsTestDrainArgs *args = (TlsTestDrainArgs *)user;
+    args->result = break_net_reactor_drain(args->reactor, 5000u);
+    return NULL;
+}
+
+TEST(break_net_tls_drain_waits_for_blocked_outbound)
+{
+    TlsTestServer server;
+    TlsTestClient client;
+    TlsTestDrainArgs args;
+    pthread_t thread;
+    unsigned char payload[4] = {0xcau, 0xfeu, 0xbau, 0xbeu};
+    unsigned char frame[22];
+    SnowNetworkBuffer *plain = NULL;
+    uint64_t deadline;
+    uint64_t key = 0u;
+    bool started = false;
+    bool handshake_ok = false;
+    bool response_ok = false;
+    bool peer_closed = false;
+
+#ifdef SIGPIPE
+    (void)signal(SIGPIPE, SIG_IGN);
+#endif
+    ASSERT_TRUE(tls_test_server_start_mode(&server, 10000u, BREAK_NET_DRIVE_STEP));
+    ASSERT_TRUE(tls_test_client_open(&client, server.acceptor, false));
+    deadline = tls_test_monotonic_us() + TLS_TEST_DEADLINE_US;
+    ASSERT_TRUE(tls_test_step_wait_opened(server.reactor, deadline, &key));
+    ASSERT_EQ(break_net_reactor_send(server.reactor, key, BREAK_NET_MESSAGE_ID_PING,
+                                     BREAK_NET_PROTOCOL_VERSION, payload,
+                                     sizeof(payload)), BREAK_NET_SEND_OK);
+    ASSERT_EQ(break_net_reactor_outbound_count(server.reactor), 1u);
+    args.reactor = server.reactor;
+    args.result = false;
+    ASSERT_EQ(pthread_create(&thread, NULL, tls_test_drain_main, &args), 0);
+    while (tls_test_monotonic_us() < deadline && !started) {
+        started = break_net_reactor_close_requested_for_test(server.reactor, key);
+        if (!started) usleep(1000u);
+    }
+    if (started) handshake_ok = tls_test_client_handshake(&client, deadline);
+    if (handshake_ok && SnowNetworkBufferCreate(&plain) == SNOW_OK) {
+        while (SnowNetworkBufferLength(plain) < sizeof(frame)) {
+            if (tls_test_client_pump(&client, plain, deadline) <= 0) break;
+        }
+        if (SnowNetworkBufferLength(plain) >= sizeof(frame)) {
+            BreakNetEnvelope response = {0};
+            size_t copied = 0u;
+            if (SnowNetworkBufferCopyTo(plain, frame, sizeof(frame), &copied) == SNOW_OK &&
+                break_net_envelope_decode(frame, copied, &response) == BREAK_NET_ENVELOPE_OK &&
+                response.message_id == BREAK_NET_MESSAGE_ID_PING &&
+                response.payload_size == sizeof(payload) &&
+                memcmp(response.payload, payload, sizeof(payload)) == 0) {
+                response_ok = true;
+            }
+        }
+        if (response_ok && tls_test_wait_readable(client.fd, deadline) == 1) {
+            unsigned char byte;
+            peer_closed = recv(client.fd, &byte, 1u, 0) == 0;
+        }
+    }
+    SnowNetworkBufferDestroy(plain);
+    tls_test_client_close(&client);
+    ASSERT_EQ(pthread_join(thread, NULL), 0);
+    ASSERT_TRUE(started);
+    ASSERT_TRUE(handshake_ok);
+    ASSERT_TRUE(response_ok);
+    ASSERT_TRUE(peer_closed);
+    ASSERT_TRUE(args.result);
+    ASSERT_EQ(break_net_reactor_outbound_count(server.reactor), 0u);
+    tls_test_server_stop(&server);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(break_net_tls_config_validation);
     RUN_TEST(break_net_tls_handshake_auth_ping_roundtrip);
@@ -1021,4 +1125,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_tls_pipelined_frames_all_delivered);
     RUN_TEST(break_net_tls_blocked_handshake_does_not_freeze_peer);
     RUN_TEST(break_net_tls_blocked_head_middle_removal_keeps_order);
+    RUN_TEST(break_net_tls_drain_waits_for_blocked_outbound);
 TEST_MAIN_END()

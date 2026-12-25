@@ -741,7 +741,7 @@ core_app --network --bind HOST:PORT --tls-cert PATH --tls-key PATH
 
 发送前的防护：只有 reactor 事件队列为空时才发送，并且目标槽必须满足：未在关闭中、会话状态为 `AUTHENTICATED`、会话层报告的 session id 等于该槽认证时记录的 id。connection key 随传输槽复用，队列里还没处理的 close 事件对应的 key 可能已经分配给一个未认证的新连接；这两条检查防止新连接收到旧会话的 snapshot。这一竞态没有进程级复现，只靠代码审查和上述条件保证。收到的 snapshot 只进入 `core_app_snapshot_admit` 并改变计数，decode 失败或带尾部字节计为 `decode_failed`；网络输入从不写回仿真。
 
-停止顺序：stop admission → stop producers → drain → destroy（drain 每轮等待 1 ms，最多 8 轮）。`app_rollback` 在 audio 之前调用这四个钩子。`net_destroy` 幂等：只有已经进入监听状态时才写一行 `event=network_stats`；只要 reactor 存在就调用 stop，不管启动失败停在哪个阶段（已启动的 reactor 上 `break_net_reactor_destroy` 不做任何事，acceptor 也不能在 reactor 仍持有它时销毁）。stop 成功后依次销毁 session manager、reactor、acceptor。stop 超时时写 `event=network result=stop_timeout`，有意保留 reactor 和 acceptor（泄漏），置 `leaked` 并返回 `TIMEOUT`；之后再调用 destroy 直接返回 `TIMEOUT`，不再触碰仍被泄漏 reactor 持有的 acceptor。`core_app_net_transport_free` 在 destroy 返回非 `OK` 时不释放内存（运行中的 reactor 或全局 auth 回调仍指向它）。随后清除 auth 回调；清除失败时保留 PSK（全局回调仍指向它）并返回 `FAILED`，成功时清零 PSK。最后删除 port file。
+停止顺序：stop admission → stop producers → drain → destroy。drain 先在同一 1000 ms 单调时钟期限内以最多 10 ms 的 `break_net_reactor_drain` 时间片和既有 `net_pump` 交替执行有界半关闭，再执行核心槽位关闭和原有每轮 1 ms、最多 8 轮的事件泵；期限未完成时由 destroy 的原强制 stop 兜底。`app_rollback` 在 audio 之前调用这四个钩子。`net_destroy` 幂等：只有已经进入监听状态时才写一行 `event=network_stats`；只要 reactor 存在就调用 stop，不管启动失败停在哪个阶段（已启动的 reactor 上 `break_net_reactor_destroy` 不做任何事，acceptor 也不能在 reactor 仍持有它时销毁）。stop 成功后依次销毁 session manager、reactor、acceptor。stop 超时时写 `event=network result=stop_timeout`，有意保留 reactor 和 acceptor（泄漏），置 `leaked` 并返回 `TIMEOUT`；之后再调用 destroy 直接返回 `TIMEOUT`，不再触碰仍被泄漏 reactor 持有的 acceptor。`core_app_net_transport_free` 在 destroy 返回非 `OK` 时不释放内存（运行中的 reactor 或全局 auth 回调仍指向它）。随后清除 auth 回调；清除失败时保留 PSK（全局回调仍指向它）并返回 `FAILED`，成功时清零 PSK。最后删除 port file。
 
 启动阶段依次为 `psk`（`--keyring-file` 时为 `keyring`）、`reactor`、`bind`、`tls`、`acceptor`、`auth`、`listen`、`port_file`。任一阶段失败写 `event=network result=rejected stage=<阶段>`，走同一清理路径，进程退出 2。
 
@@ -3600,3 +3600,10 @@ TDD 的 transport RED 先因配置成员不存在而编译失败，CLI RED 为�
 
 - **夹具几何**：RELOAD 不再直接复用持续前进的 lifecycle scenario，而是在已有近距 `core_app_remote_fire_view_server.scenario` 上插入 tick-500 换级，并在换级后前 30 tick 重复首代的连续前进。两发前另等待 User 位于 `z=2.4..2.6`、目标位于 `z>2`，防止地形与 `DynamicWall` 遮挡。原 lifecycle、INFLIGHT、LETHAL 场景不变；命中、退休、伤害、换代和关闭断言不放宽。
 - **停止路径**：reactor close 先完成当前输出，在写缓冲为空时关闭写方向，再执行 close；stop 在 driver 退出后、后端连接句柄销毁前对有效连接兜底关闭写方向，让生产接收端获得确定的 TCP EOF，同时避免与关闭回调或 fd 复用并发。Snowflake 源码和 pin 未改。临时诊断和依赖侧试验均已清理，主仓库实现的 RELOAD 连续 **100/100 PASS**，不把结果外推为所有环境下的永久稳定性。
+
+## 补充（2026-12-25）：分段语音停机时的 TCP 复位修复
+
+- **根因**：`net_drain` 在 `net_destroy` 之前执行，旧实现先逐槽调用立即 close。持续上行语音使服务端 socket 仍带未读输入，销毁时产生 `ECONNRESET`；客户端可在第二 World 包前失败。后补于 `net_destroy` 的排空太晚，不能替代这一阶段的正确行为。
+- **实现**：`net_drain` 现在在同一 1000 ms 期限内以最多 10 ms 的 `break_net_reactor_drain` 时间片与既有 `net_pump` 交替执行。适配器拒绝新发送、排空已有输出、执行写方向半关闭并继续读取上行帧，直到对端收到最终数据和 EOF 后关闭；随后仍执行既有 `net_close_slot` 与最多 8 轮 `net_pump`。若对端等待服务端先退出，普通 close 会清除半关闭等待标志并完成剩余连接；最终仍由 `net_destroy` 的强制 stop 兜底。
+- **启动器竞态**：`test_core_app_remote_launch.cmake` 不再向多进程管道输出成功消息。失败时仍返回真实客户端 rc 和输出；没有任何产品断言依赖该消息。此前可出现远端 core_app 已返回 0，而包装 CMake 在下游先退出后写成功消息、以 SIGPIPE 结束的假产品失败。
+- **验证**：适配器真实 TCP 用例覆盖持续上行、最终 PING 完整到达和干净 EOF，提前 `SetClose` 的变异实际判红。生产语音 `run(...,1)` → `run(...,2)` 仍要求两个 World 包、手动/threaded capture 均继续发送且 gaps/send_failures=0，最终连续 **20/20 PASS**。完整时序图见 `runtime_network.md`；全量、sanitizer 与远端结果不在本段预写。

@@ -94,6 +94,7 @@ typedef struct BreakNetConnectionIdentity {
     bool close_requested;
     bool close_armed;
     bool close_started;
+    bool drain_peer_close;
     /* A stale `closing` identity whose snow slot (hence key) was reused by a
      * new connection: its key is cleared at once so it can never shadow the
      * new connection, and it is freed after the current driver step, once
@@ -1134,11 +1135,16 @@ static void break_net_reactor_publish_ready(BreakNetReactor *reactor)
  * dropped, since the connection is going away. The close itself is
  * snow's close-after-flush: whatever the transport already accepted is
  * written first, then the socket closes and the normal on_closed path runs
- * (CONNECTION_CLOSED event, identity release on the next post-step pass, reap). */
+ * (CONNECTION_CLOSED event, identity release on the next post-step pass, reap).
+ * A drain_peer_close identity instead keeps reading after SHUT_WR until its
+ * peer observes the final bytes and closes; forced stop remains the timeout
+ * fallback. */
 static void break_net_process_server_closes(BreakNetReactor *reactor,
                                             SnowNetThread *SnowThread)
 {
     uint32_t uids[BREAK_NET_CONNECTION_IDENTITY_CAPACITY];
+    bool wait_peer[BREAK_NET_CONNECTION_IDENTITY_CAPACITY];
+    bool adapter_pending[BREAK_NET_CONNECTION_IDENTITY_CAPACITY];
     size_t count = 0u;
     size_t i;
     SnowConnectionList *list;
@@ -1150,6 +1156,21 @@ static void break_net_process_server_closes(BreakNetReactor *reactor,
         size_t index;
         if (identity->valid && identity->closing) {
             break_net_identity_abort(identity);
+            continue;
+        }
+        if (identity->valid && identity->drain_peer_close) {
+            adapter_pending[count] = false;
+            index = reactor->outbound_head;
+            while (scanned < reactor->outbound_count) {
+                if (reactor->outbound[index].connection_key == identity->key) {
+                    adapter_pending[count] = true;
+                    break;
+                }
+                scanned++;
+                index = (index + 1u) % BREAK_NET_OUTBOUND_QUEUE_CAPACITY;
+            }
+            wait_peer[count] = true;
+            uids[count++] = identity->uid;
             continue;
         }
         if (!identity->valid || !identity->close_armed || identity->close_started) {
@@ -1167,6 +1188,8 @@ static void break_net_process_server_closes(BreakNetReactor *reactor,
             index = (index + 1u) % BREAK_NET_OUTBOUND_QUEUE_CAPACITY;
         }
         if (!identity->closing) {
+            adapter_pending[count] = false;
+            wait_peer[count] = false;
             uids[count++] = identity->uid;
         }
     }
@@ -1187,7 +1210,9 @@ static void break_net_process_server_closes(BreakNetReactor *reactor,
         (void)SnowConnectionHandleOutput(connection);
         SnowNetworkBuffer *pending = SnowTransceiverSendBuffer(
             SnowConnectionTransceiver(connection));
-        if (pending == NULL || SnowNetworkBufferEmpty(pending)) {
+        if (!adapter_pending[i] &&
+            (pending == NULL || SnowNetworkBufferEmpty(pending)) &&
+            (!wait_peer[i] || SnowConnectionSendQueueSize(connection) == 0u)) {
             int fd = SnowConnectionFd(connection);
             if (fd >= 0) {
 #ifdef _WIN32
@@ -1197,7 +1222,7 @@ static void break_net_process_server_closes(BreakNetReactor *reactor,
 #endif
             }
         }
-        SnowConnectionSetClose(connection);
+        if (!wait_peer[i]) SnowConnectionSetClose(connection);
         (void)SnowConnectionHandleOutput(connection);
     }
 }
@@ -1804,6 +1829,52 @@ bool break_net_reactor_step(BreakNetReactor *reactor, int timeout_ms)
     return true;
 }
 
+bool break_net_reactor_drain(BreakNetReactor *reactor, uint32_t timeout_ms)
+{
+    uint64_t now;
+    uint64_t deadline;
+    if (reactor == NULL || reactor->config.drive_mode != BREAK_NET_DRIVE_STEP) return false;
+    platform_mutex_lock(&reactor->lifecycle_mutex);
+    if (reactor->state != BREAK_NET_STATE_STARTED || reactor->SnowThread == NULL) {
+        platform_mutex_unlock(&reactor->lifecycle_mutex);
+        return false;
+    }
+    platform_mutex_unlock(&reactor->lifecycle_mutex);
+    now = SnowNowMonotonicNs() / UINT64_C(1000000);
+    deadline = now + (uint64_t)timeout_ms;
+    for (;;) {
+        bool live = false;
+        size_t i;
+        platform_mutex_lock(&reactor->queue_mutex);
+        for (i = 0u; i < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++i) {
+            BreakNetConnectionIdentity *identity = &reactor->identities[i];
+            if (identity->valid && !identity->retired && !identity->closing &&
+                !identity->close_requested) {
+                identity->drain_peer_close = true;
+                identity->close_requested = true;
+            }
+        }
+        platform_mutex_unlock(&reactor->queue_mutex);
+        now = SnowNowMonotonicNs() / UINT64_C(1000000);
+        if (!break_net_reactor_step(
+                reactor, now >= deadline ? 0 : (deadline - now > 10u ? 10 : (int)(deadline - now)))) {
+            return false;
+        }
+        platform_mutex_lock(&reactor->queue_mutex);
+        for (i = 0u; i < BREAK_NET_CONNECTION_IDENTITY_CAPACITY; ++i) {
+            const BreakNetConnectionIdentity *identity = &reactor->identities[i];
+            if (identity->valid && !identity->retired) {
+                live = true;
+                break;
+            }
+        }
+        platform_mutex_unlock(&reactor->queue_mutex);
+        if (!live) return true;
+        now = SnowNowMonotonicNs() / UINT64_C(1000000);
+        if (now >= deadline) return false;
+    }
+}
+
 bool break_net_reactor_stop(BreakNetReactor *reactor, uint32_t timeout_ms)
 {
     bool join_thread = false;
@@ -1916,6 +1987,27 @@ bool break_net_reactor_set_event_hook(BreakNetReactor *reactor,
     return true;
 }
 
+static bool break_net_event_is_control(BreakNetEventType type)
+{
+    return type == BREAK_NET_EVENT_CONNECTION_OPENED ||
+           type == BREAK_NET_EVENT_CONNECTION_CLOSED ||
+           type == BREAK_NET_EVENT_TRANSPORT_ERROR;
+}
+
+static void break_net_event_discard_at(BreakNetReactor *reactor, size_t index)
+{
+    size_t last = (reactor->event_head + reactor->event_count - 1u) %
+                  BREAK_NET_EVENT_QUEUE_CAPACITY;
+    break_net_event_release(&reactor->events[index]);
+    while (index != last) {
+        size_t next = (index + 1u) % BREAK_NET_EVENT_QUEUE_CAPACITY;
+        reactor->events[index] = reactor->events[next];
+        index = next;
+    }
+    memset(&reactor->events[last], 0, sizeof(reactor->events[last]));
+    reactor->event_count--;
+}
+
 static bool break_net_event_push(BreakNetReactor *reactor, BreakNetEvent *event)
 {
     size_t index;
@@ -1934,6 +2026,16 @@ static bool break_net_event_push(BreakNetReactor *reactor, BreakNetEvent *event)
         info.payload_size = event->message.size;
     }
     platform_mutex_lock(&reactor->queue_mutex);
+    if (reactor->event_count == BREAK_NET_EVENT_QUEUE_CAPACITY &&
+        break_net_event_is_control(event->type)) {
+        for (size_t scanned = 0u; scanned < reactor->event_count; ++scanned) {
+            index = (reactor->event_head + scanned) % BREAK_NET_EVENT_QUEUE_CAPACITY;
+            if (!break_net_event_is_control(reactor->events[index].type)) {
+                break_net_event_discard_at(reactor, index);
+                break;
+            }
+        }
+    }
     if (reactor->event_count < BREAK_NET_EVENT_QUEUE_CAPACITY) {
         index = (reactor->event_head + reactor->event_count) % BREAK_NET_EVENT_QUEUE_CAPACITY;
         reactor->events[index] = *event;
@@ -1987,6 +2089,15 @@ bool break_net_reactor_enqueue_opened_for_test(BreakNetReactor *reactor,
     event.connection_key = connection_key;
     if (!break_net_event_push(reactor, &event)) return false;
     return true;
+}
+
+bool break_net_reactor_enqueue_close_for_test(BreakNetReactor *reactor,
+                                              uint64_t connection_key)
+{
+    BreakNetEvent event = {0};
+    event.type = BREAK_NET_EVENT_CONNECTION_CLOSED;
+    event.connection_key = connection_key;
+    return break_net_event_push(reactor, &event);
 }
 #endif
 
@@ -2557,6 +2668,7 @@ bool break_net_reactor_close(BreakNetReactor *reactor, uint64_t connection_key)
     platform_mutex_lock(&reactor->queue_mutex);
     identity = break_net_identity_find(reactor, connection_key);
     if (identity != NULL && !identity->closing) {
+        identity->drain_peer_close = false;
         identity->close_requested = true; /* idempotent */
         accepted = true;
     }
@@ -2579,6 +2691,7 @@ bool break_net_reactor_close_if_epoch(BreakNetReactor *reactor,
     platform_mutex_lock(&reactor->queue_mutex);
     identity = break_net_identity_find(reactor, connection_key);
     if (identity != NULL && !identity->closing && identity->connection_epoch == epoch) {
+        identity->drain_peer_close = false;
         identity->close_requested = true;
         accepted = true;
     }
