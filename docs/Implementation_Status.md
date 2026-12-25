@@ -17985,3 +17985,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **完整复跑与 fuzz**：按原 `-j3` 命令完整复跑为 **728 registered = 724 PASS + 4 个既有条件 SKIP + 0 FAIL + 0 Not Run（463.92 秒）**；独立 fuzz-label **37/37 PASS（6.80 秒）**。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计 PASS。复跑通过不改写首跑 Not Run 历史。
 - **七项合同与台账**：brief 精确选择实际选中 **7/7 PASS（180.06 秒）**，包括 CI semantics/image/fix2/Windows launch、core_app target/compat/ctest-config。`test_status_ledger` 独立 **1/1 PASS（0.08 秒）**，Git 台账 **67 rows，0 findings**，`git diff --check` 通过。compat/config 的最终文档 HEAD `git archive HEAD` 复验由 controller 执行，本条不预写其结果。
 - **未运行与 deferred**：独立 scoped reviewer、最终 HEAD compat/config、远端推送及 CI/Windows/Proton/QUIC/Snowflake 由 controller 处理，本子任务未运行。Task 1 的 enabled-but-unbound 直接 BRA1 golden，以及 Task 3 的 drained/multi-fragment/wrapped-queue bridge 直测仍是 deferred minors，本任务未自行修复。core_app aspect 生产启用、跨 World/跨 handle 迁移、共享 live World、QNX、`#326` 和完整 CryENGINE parity 保持开放。
+
+### 最终独立审查与 HEAD archive
+
+- **全分支审查**：Tasks 1–4 均有独立 Spec/Quality 审查；最终 `9b7592de..c4fefe83` whole-branch review 为 **Ready to merge: Yes（scoped）**，无 Critical/Important。enabled-but-unbound BRA1 golden 与 bridge drained/multi-fragment/wrapped-queue 直测两个 deferred Minor 均被最终 reviewer 逐项判定可安全延期，不是隐藏发现。
+- **最终 HEAD archive**：`c4fefe83` 上 compat **49.20 秒**、ctest-config **178.37 秒**，合计 **2/2 PASS（178.38 秒）**，0 FAIL。纯收据提交自身的 archive 和远端工作流另行核对，不预写结果。
+- **仍开放**：core_app aspect 生产启用、跨 World/跨 handle 迁移、共享 live World、QNX、`#326`、QUIC/Snowflake 远端实际验收和完整 CryENGINE parity；本切片完成不关闭长期目标。
