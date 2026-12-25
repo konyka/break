@@ -127,3 +127,13 @@ D3D12 通用显式视口按当前绑定目标选择方向：交换链保持正�
 `rhi_texture_array_create` 将设备内存分配和 `vkBindImageMemory` 失败分开清理。分配成功、绑定失败时同时释放 `VkDeviceMemory` 并销毁 image，避免资源句柄尚未登记就返回导致设备销毁也无法回收。分配失败仍只需销毁 image，后续 image view 和上传失败路径不变。
 
 `test_rhi_vk_alloc_fault` 新增仅测试变体使用的 bind 故障注入，在真实 MoltenVK 设备上检查失败后内存计数回到基线、关闭注入后创建恢复，以及设备销毁后的 buffer/memory 计数为零。发布后端不包含该测试符号。此结果不代表原生 Windows Vulkan 或其他驱动已运行。
+
+## 补充（2026-12-26）：纹理 descriptor pool 的完整集合预算
+
+`333b1dd2` 修正 per-frame Vulkan descriptor pool 的 combined-image-sampler 容量。`rhi_cmd_bind_texture` 每次绑定都会从当前 frame pool 分配一个使用 `desc_layout` 的 set；该布局有 16 个基础纹理描述符，partially-bound 模式下 binding 5 和 10 各由 1 扩为 4，因此每 set 最多 22 个。旧配置同时允许 `maxSets=4096`，却只提供 1024 个 combined-image descriptors，类型容量不能覆盖池声明的集合数。
+
+新预算直接使用同一 `feat_partially_bound` 状态计算：普通模式为 `4096*16=65536`，partially-bound 模式为 `4096*22=90112`；`maxSets`、pool flags、其它描述符类型、布局和 frame reset 均不变。这不是 descriptor set 缓存或绘制合并，也不改变每帧分配模型。
+
+在当前 `e4d372c5` 基线的 Intel TGL GT1 真实 Vulkan 上，1000-draw 阶段可重复产生 **56,000** 条 `VK_ERROR_OUT_OF_POOL_MEMORY`，功能绘制仍报告通过，但最终 validation hard gate 为 **0/1 FAIL（6.51 秒）**。仅改容量后同一用例为 **1/1 PASS（6.70 秒）**，1000-draw 功能断言保持通过，`VALIDATION GATE: 0`；连同 `test_rhi_vk_alloc_fault`、`test_rhi_vk_probe` 的 focused 为 **3/3 PASS（6.80 秒）**。没有修改测试阈值或隐藏 validation 消息。
+
+完整 auto/Vulkan+fuzz 为 **742 = 738 PASS + 4 个既有条件 SKIP + 0 FAIL（543.18 秒）**，fresh OpenGL+fuzz 为 **730 = 726 PASS + 4 SKIP + 0 FAIL（476.56 秒）**；两套 fuzz label 均为 **37/37**。Clang ASan+UBSan 首次启用 LSan 时，两个 GPU 进程功能断言通过但报告相同的 19,527 字节外部模块分配；保留 ICD 映射并关闭 fast unwind 后，栈全部归属 `libnvidia-glcore.so`/`libnvidia-glsi.so` 的 loader 枚举缓存，没有项目帧。复用仓库已有且仅含 NVIDIA 模块的 `core_app_gpu_lsan.supp` 后，真实 Vulkan focused **3/3 PASS（24.95 秒）**；没有关闭 LSan 或扩大 suppression。上述本机证据不替代其它原生驱动、Windows/macOS 或完整 CryENGINE parity 验收。

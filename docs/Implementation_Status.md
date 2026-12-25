@@ -18037,3 +18037,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **普通集成与推送**：远端基线未前进，`8fec90d2..463476a7` 普通 fast-forward 到 `master` 并推送，`git ls-remote` 与本地均为 `463476a7f07e616606953e20d6b7915fd9d1de27`，未强推、未创建 PR。
 - **主 CI**：run `51834599585` 整体 `completed/failure`，逐项为 **24 success + 3 skipped + 1 cancelled，0 个产品失败 job**。唯一取消项是 macOS Snowflake `160251029189`，零步骤，远端 Snowflake 79 项选择虽配置完成但实际网络验收 **NOT RUN**；不能把整体 failure 写成产品测试失败，也不能把取消写成通过。
 - **其它工作流与开放边界**：Windows D3D12 `51834599530`、Proton `51836868645`、QUIC Weak Network `51834599535` 均 `completed/success`。自动 Vulkan 的既有本地 validation 失败仍独立开放；动态 Aspect 身份、跨 World/跨 handle 迁移、共享 live World、专用生产双端 Aspect 回路、跨机、QNX、`#326` 和完整 CryENGINE parity 未因此关闭。本纯收据提交自身的远端工作流不预写、不循环追加。
+
+
+## Vulkan 纹理 descriptor pool 容量修正（2026-12-26）
+
+- **根因与最小修复**：`333b1dd2` 只修改 `engine/src/rhi/rhi_vk.c` 的 combined-image-sampler pool 预算。`rhi_cmd_bind_texture` 每次分配一个 `desc_layout` set；布局普通模式为 16 个描述符，partially-bound 模式 binding 5/10 各由 1 扩为 4，即每 set 22 个。旧 `maxSets=4096` 配 1024 个类型描述符不足；新预算为 `4096*16=65536` 或 `4096*22=90112`，由已确定的同一 feature 状态计算。布局、pool flags、其它类型、frame reset、绘制和 validation 阈值均未改变。
+- **真实 RED/GREEN**：当前 `e4d372c5` 的 Intel TGL GT1 fresh auto/Vulkan 构建在 1000-draw 阶段精确产生 **56,000** 条 `VK_ERROR_OUT_OF_POOL_MEMORY`，最终 **0/1 FAIL（6.51 秒）**；功能 1000-draw 自身仍 PASS，说明最终 validation hard gate 不可省略。修复后同一用例 **1/1 PASS（6.70 秒）**，`VALIDATION GATE: 0`；与 alloc-fault/probe 合计 **3/3 PASS（6.80 秒）**。没有修改或屏蔽测试。
+- **独立审查**：scoped reviewer 验证 16/22 的算术、feature 设置先于布局/池创建、maxSets 语义、其它描述符类型和测试未削弱，结论 **Ready to merge: Yes**，无 Critical/Important/Minor。
+- **完整普通矩阵**：auto/Vulkan+fuzz 默认全部目标及 30 个显式 fuzz target 构建成功，未过滤 CTest **742 = 738 PASS + 4 个既有条件 SKIP + 0 FAIL（543.18 秒）**，其中 `test_vulkan` 为 **6.91 秒 PASS**。fresh OpenGL+fuzz 为 **730 = 726 PASS + 4 SKIP + 0 FAIL（476.56 秒）**。两套 fuzz label 均 **37/37**，SKIP 仍为 D3D12 dependency gate 和三个 core_app NM 能力合同。
+- **Sanitizer 归因**：Clang 23.1.6 ASan+UBSan 下功能与 validation 断言通过；首次 `detect_leaks=1` 在两个 GPU 进程退出时分别报告相同的 **19,527 字节/405 allocations** 未知外部模块泄漏。`detect_leaks=0` 的对照 **3/3 PASS（8.56 秒）** 只证明无 ASan/UBSan 错误，不被记为 LSan 通过。随后用 `VK_LOADER_DISABLE_DYNAMIC_LIBRARY_UNLOADING=1` 和 `fast_unwind_on_malloc=0` 取得完整栈，全部归属 loader 枚举产生的 `libnvidia-glcore.so`/`libnvidia-glsi.so` 缓存，无项目帧；实际 GPU 仍为 Intel。复用既有 NVIDIA-only `core_app_gpu_lsan.supp` 后 ASan+UBSan+LSan **3/3 PASS（24.95 秒）**，未关闭 LSan、未 suppress 项目分配。
+- **边界**：本项关闭此前记录的本地 auto-Vulkan pool validation concern，不是 descriptor set 缓存、绘制合并或性能架构改造，也不构成所有驱动的原生验收。其它原生 Windows/macOS GPU、完整 CryENGINE parity、QNX、`#326` 和长期网络迁移/共享 World 项保持开放；最终合同与远端结果按实际执行追加。
