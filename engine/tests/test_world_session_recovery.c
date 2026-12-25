@@ -105,10 +105,11 @@ static bool set_value(World *world, u32 value)
     return true;
 }
 
-static bool fixture_init_scaled(Fixture *fixture, usize history_entries,
-                                usize history_bytes, usize packet_bytes,
-                                usize fragment_bytes, usize completion_capacity,
-                                usize fragment_count)
+static bool fixture_init_scaled_with_identity(Fixture *fixture, usize history_entries,
+                                              usize history_bytes, usize packet_bytes,
+                                              usize fragment_bytes, usize completion_capacity,
+                                              usize fragment_count,
+                                              const BreakNetEntityMap *identity_publisher)
 {
     BreakComponentSchema schema;
     BreakWorldSessionConfig config;
@@ -151,11 +152,22 @@ static bool fixture_init_scaled(Fixture *fixture, usize history_entries,
     config.history_byte_limit = history_bytes;
     config.packet_byte_limit = packet_bytes;
     config.need_full_tick_interval = 5u;
+    config.identity_publisher = identity_publisher;
     fixture->session = break_world_session_create(&config);
     if (!fixture->session || !break_world_session_open(fixture->session, 11u)) return false;
     fixture->epoch = break_world_session_stream_epoch(
         TEST_PROTOCOL, break_schema_hash(fixture->schemas), TEST_LEVEL);
     return true;
+}
+
+static bool fixture_init_scaled(Fixture *fixture, usize history_entries,
+                                usize history_bytes, usize packet_bytes,
+                                usize fragment_bytes, usize completion_capacity,
+                                usize fragment_count)
+{
+    return fixture_init_scaled_with_identity(fixture, history_entries, history_bytes, packet_bytes,
+                                             fragment_bytes, completion_capacity, fragment_count,
+                                             NULL);
 }
 
 static bool fixture_init(Fixture *fixture)
@@ -2748,6 +2760,99 @@ TEST(world_session_publish_from_log_resumes_a_foreign_attempt_as_epoch_zero)
     fixture_dispose(&fixture);
 }
 
+static bool log_no_attempt_overload_keeps_epoch(u32 kind)
+{
+    Fixture fixture;
+    BreakNetEntityMapConfig map_config = {8u, 1u};
+    BreakNetEntityMap *publisher = NULL;
+    BreakWorldSnapshotLog *log = NULL;
+    BreakWorldSnapshotReaderId reader = 0u;
+    BreakWorldSessionSenderState sender;
+    AttemptWire attempt;
+    BreakWorldSessionLogResult result;
+    u64 epoch = 55u;
+    u64 expected_epoch = kind == 1u ? 2u : 1u;
+    bool ok = false;
+    memset(&fixture, 0, sizeof(fixture));
+    memset(&attempt, 0, sizeof(attempt));
+    if (!break_net_entity_map_create(&map_config, &publisher)) goto cleanup;
+    if (!fixture_init_scaled_with_identity(&fixture, 4u, 16384u, 4096u, 64u, 8u, 2u,
+                                           publisher)) {
+        goto cleanup;
+    }
+    log = make_log(&fixture, 4u, false);
+    if (!log || !break_world_snapshot_log_add_reader(log, &reader) ||
+        !log_publish_value(&fixture, log, 1u, 10u) ||
+        break_net_entity_map_adopt(publisher, 100u, 1u, (Entity){1u, 1u}) !=
+            BREAK_NET_ENTITY_OK) {
+        goto cleanup;
+    }
+    if (kind == 1u) {
+        epoch = 0u;
+        result = break_world_session_publish_from_log(fixture.session, 11u, log, reader,
+                                                      TEST_LEVEL, &epoch);
+        if (result != BREAK_WORLD_SESSION_LOG_SENT || epoch != 1u ||
+            !collect_attempt_for_connection(&fixture, 11u, &attempt) ||
+            !ack_attempt(&fixture, &attempt)) {
+            goto cleanup;
+        }
+        clear_attempt(&attempt);
+        if (!log_publish_value(&fixture, log, 2u, 20u)) goto cleanup;
+        break_world_session_test_fail_identity_delta_once();
+    } else if (kind == 2u) {
+        break_world_session_test_fail_fragment_once();
+    } else {
+        break_net_entity_map_test_set_alloc_budget(0u);
+    }
+
+    epoch = 55u;
+    result = break_world_session_publish_from_log(fixture.session, 11u, log, reader,
+                                                  TEST_LEVEL, &epoch);
+    break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
+    if (result != BREAK_WORLD_SESSION_LOG_OVERLOAD || epoch != 55u ||
+        break_world_snapshot_log_backlog(log, reader) != 1u ||
+        break_net_reactor_outbound_count(fixture.reactor) != 0u ||
+        !break_world_session_sender_state(fixture.session, 11u, &sender) ||
+        sender.attempt_pending) {
+        goto cleanup;
+    }
+    epoch = 55u;
+    result = break_world_session_publish_from_log(fixture.session, 11u, log, reader,
+                                                  TEST_LEVEL, &epoch);
+    if (result != BREAK_WORLD_SESSION_LOG_SENT || epoch != expected_epoch ||
+        !collect_attempt_for_connection(&fixture, 11u, &attempt) ||
+        attempt.kind != (kind == 1u ? BREAK_WORLD_DELTA_WIRE_DELTA
+                                    : BREAK_WORLD_DELTA_WIRE_FULL) ||
+        break_world_snapshot_log_backlog(log, reader) != 0u) {
+        goto cleanup;
+    }
+    clear_attempt(&attempt);
+    ok = true;
+
+cleanup:
+    break_net_entity_map_test_set_alloc_budget(BREAK_NET_ENTITY_MAP_TEST_ALLOC_DISABLED);
+    clear_attempt(&attempt);
+    break_world_snapshot_log_destroy(log);
+    fixture_dispose(&fixture);
+    break_net_entity_map_destroy(publisher);
+    return ok;
+}
+
+TEST(world_session_log_clone_failure_keeps_epoch)
+{
+    ASSERT_TRUE(log_no_attempt_overload_keeps_epoch(0u));
+}
+
+TEST(world_session_log_delta_encode_failure_keeps_epoch)
+{
+    ASSERT_TRUE(log_no_attempt_overload_keeps_epoch(1u));
+}
+
+TEST(world_session_log_fragment_failure_keeps_epoch)
+{
+    ASSERT_TRUE(log_no_attempt_overload_keeps_epoch(2u));
+}
+
 TEST(world_session_publish_from_log_validates_arguments)
 {
     Fixture fixture;
@@ -3748,6 +3853,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(world_session_publish_from_log_keeps_an_epoch_that_failed_to_build);
     RUN_TEST(world_session_publish_from_log_resume_reports_epoch_invalid_and_closed);
     RUN_TEST(world_session_publish_from_log_resumes_a_foreign_attempt_as_epoch_zero);
+    RUN_TEST(world_session_log_clone_failure_keeps_epoch);
+    RUN_TEST(world_session_log_delta_encode_failure_keeps_epoch);
+    RUN_TEST(world_session_log_fragment_failure_keeps_epoch);
     RUN_TEST(world_session_publish_from_log_validates_arguments);
     RUN_TEST(world_session_publish_from_log_filtered_sends_each_connection_its_view);
     RUN_TEST(world_session_publish_from_log_filtered_entity_reenters_view_as_delta);

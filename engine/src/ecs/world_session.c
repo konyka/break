@@ -16,9 +16,14 @@
 
 #ifdef BREAK_WORLD_DELTA_TESTING
 static bool world_session_test_fail_identity_delta = false;
+static bool world_session_test_fail_fragment = false;
 void break_world_session_test_fail_identity_delta_once(void)
 {
     world_session_test_fail_identity_delta = true;
+}
+void break_world_session_test_fail_fragment_once(void)
+{
+    world_session_test_fail_fragment = true;
 }
 #endif
 
@@ -1081,6 +1086,12 @@ static BreakNetSendResult world_session_build_attempt_from_snapshot(
     target = NULL;
     identity = NULL;
     wire = NULL;
+#ifdef BREAK_WORLD_DELTA_TESTING
+    if (world_session_test_fail_fragment) {
+        world_session_test_fail_fragment = false;
+        fragment_result = BREAK_REPLICATION_FRAGMENT_OVER_LIMIT;
+    } else {
+#endif
     fragment_result = break_replication_fragment_payload(
         attempt->delta_id,
         break_world_session_stream_epoch(session->protocol_version,
@@ -1088,6 +1099,9 @@ static BreakNetSendResult world_session_build_attempt_from_snapshot(
                                          session->level_generation),
         attempt->payload, attempt->packet_bytes, session->fragment_byte_limit,
         &attempt->fragments, &attempt->fragment_count);
+#ifdef BREAK_WORLD_DELTA_TESTING
+    }
+#endif
     if (fragment_result != BREAK_REPLICATION_FRAGMENT_OK ||
         attempt->fragment_count == 0u ||
         attempt->fragment_count > session->fragment_count_limit) {
@@ -1349,11 +1363,12 @@ BreakWorldSessionLogResult break_world_session_publish_from_log_view(
         session, connection, lease.snapshot, level_generation, filter, NULL, NULL);
     /* consumed only once an attempt exists (sent, or pending after OVERLOAD);
      * a failed build leaves the epoch to be offered again */
-    if (result == BREAK_NET_SEND_OK || result == BREAK_NET_SEND_OVERLOAD)
+    if (result == BREAK_NET_SEND_OK ||
+        (result == BREAK_NET_SEND_OVERLOAD && state->attempt.active)) {
         (void)break_world_snapshot_log_advance(log, reader, lease.epoch);
+        if (out_epoch) *out_epoch = lease.epoch;
+    }
     if (state->attempt.active) state->attempt.log_epoch = lease.epoch;
-    if (out_epoch && (result == BREAK_NET_SEND_OK || result == BREAK_NET_SEND_OVERLOAD))
-        *out_epoch = lease.epoch;
     break_world_snapshot_log_lease_release(&lease);
     return world_session_log_result(result);
 }

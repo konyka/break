@@ -5864,6 +5864,9 @@ static void scenario_world_identity_impl(bool reliable) {
     WORLD_IDENTITY_CHECK(world_identity_receive_delta_ack(&a, &a_peer));
     WORLD_IDENTITY_CHECK(world_identity_receive_delta_ack(&b, &b_peer));
 
+    if (reliable) {
+        WORLD_IDENTITY_CHECK(a_peer.full_attempts >= 2u && a_peer.delta_attempts >= 1u);
+    }
     WORLD_IDENTITY_CHECK(world_read_attempt(&a, &a_peer, &attempt));
     WORLD_IDENTITY_CHECK(attempt.kind == BREAK_WORLD_DELTA_WIRE_DELTA);
     WORLD_IDENTITY_CHECK(world_reject_identity_attempt(&a, &a_peer, &attempt));

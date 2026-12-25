@@ -233,6 +233,7 @@ void break_world_session_stats(const BreakWorldSession *session,
 
 #ifdef BREAK_WORLD_DELTA_TESTING
 void break_world_session_test_fail_identity_delta_once(void);
+void break_world_session_test_fail_fragment_once(void);
 #endif
 
 #ifdef __cplusplus
