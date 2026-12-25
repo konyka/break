@@ -3185,10 +3185,14 @@ static bool vk_init(RHIDevice *dev, void *window_native, void *display_native, u
     }
 
     {
+        const u32 max_sets = 4096u;
+        /* Bindings 5 and 10 each grow from one to four when partially bound. */
+        const u32 texture_descriptors_per_set =
+            RHI_MAX_TEXTURE_UNITS + (vk->feat_partially_bound ? 6u : 0u);
         VkDescriptorPoolSize pool_sizes[6] = {0};
         u32 pool_size_count = 5u;
         pool_sizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        pool_sizes[0].descriptorCount = 1024;
+        pool_sizes[0].descriptorCount = max_sets * texture_descriptors_per_set;
         pool_sizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
         pool_sizes[1].descriptorCount = 1024;
         pool_sizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -3211,7 +3215,7 @@ static bool vk_init(RHIDevice *dev, void *window_native, void *display_native, u
          * flag; harmless for the legacy path. */
         if (vk->feat_uab_sampled_image && vk->feat_partially_bound)
             dpi.flags |= VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
-        dpi.maxSets = 4096;
+        dpi.maxSets = max_sets;
         dpi.poolSizeCount = pool_size_count;
         dpi.pPoolSizes = pool_sizes;
         for (u32 i = 0; i < VK_MAX_FRAMES; i++) {
