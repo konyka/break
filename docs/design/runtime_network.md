@@ -689,3 +689,14 @@ drain 内的 BRA2 apply 先按线传 handle 找到 pre-adopt live 对象，再�
 真实 socket 验收穿过 AUTH、AOI scheduler、BRFG bridge/reassembler 和 owner drain，验证 drain 前无身份/值、drain 后可按 id 查询、身份篡改保留 baseline last-good、close/reopen 后 delta 1 仍按既有 bridge epoch 接受。首个合法单片 BRA2 的相同 BRFG bytes 重传在 completion 尚未 drain 时只产生一个 completion；这项 bridge 快速路径不声称覆盖多片或已 drain 后的所有完成后重传。
 
 core_app 的所有 Aspect Store 仍显式 `persistent_identity=false`，本项没有生产身份开关或自动权威身份生成。跨 World/跨 handle 隐式迁移、共享 live World、Runtime Core 新消息映射和完整 CryENGINE parity 均未交付。Task 4 的 sanitizer、完整门禁和远端结果以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：core_app Aspect 身份配置与 remote 学习
+
+`CoreAppNetTransportConfig.aspect_identity` 和 `CoreAppRemoteConfig.aspect_identity` 都是零值关闭的独立配置，不由 `world_identity` 派生。服务端 `--aspect-identity` 要求 Aspect replication，在两个 Store 中为固定 handle `{1,1}`/`{2,1}` 绑定 id **1/2**；默认路径仍输出/接收 **BRA1**。remote 配置只允许 Store 接受并学习 BRA2，不在接收端预绑权威 id。
+
+remote 仍只有 owner `break_aspect_session_drain` 一个 apply 入口。它 pre-adopt source/target 两个 handle，从 canonical peer 的实际 BRA2 学习 source **1234605616436508552**、target **2464388554683811993**；state/stats 每次都从 Store 查询身份，因此 health invalidation 不清除身份，NULL receiver 则显式把两个 stats 字段写 0。BRCE 与 Aspect 收敛继续使用原 target **4294967298**，persistent id 不参与 BRCE source/target 迁移。
+
+证据分属两个拓扑：生产服务端/独立客户端的 id 1/2 回路（Task 2 新旧 **2/2 PASS，48.47 秒**），以及 canonical peer/生产 remote 或公共组件 driver 的自定义 id 回路（Task 3 direct **10/10**、最终 focused **10/10 PASS，32.08 秒**）。Task 1 transport **190/190**、focused **2/2 PASS（10.84 秒）**。disabled 生产 remote 的提前 BRA2 负例为 `errors=1`、全部业务状态和身份为 0；直接首包 disabled-open 返回 INVALID 且 receiver=NULL。默认 BRA1 回归继续通过。
+
+本地 CI 选择为 **79**，两个新增 CTest 注册与 **1/1** 语义合同已验证，远端工作流 **NOT RUN**。Task 4 的 sanitizer、全量、fuzz、七项合同和 HEAD archive 只按实际结果记录于 `docs/Implementation_Status.md`；全进程 Snowflake/core_app TSan **NOT RUN**。动态分配、跨 World/跨 handle 迁移、共享 live World、Runtime Core 新消息映射与权威合并仍开放；生产服务端/生产客户端专用 Aspect 回路、跨机、实体平台、QNX、`#326` 和完整 CryENGINE parity 均未由本项交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -843,3 +843,14 @@ live 对象不能改绑，同 id 重绑幂等，其它 live 对象不能占用�
 既有 AOI enter/stay/leave 无需第二套 scheduler：baseline、dirty 和 DORMANT 都经同一编码器产生相应 BRA1/BRA2，dirty/epoch/budget 重试规则不变。实际用例固定 id `0x1020304050607080`，在 AOI enter/stay/leave 后均按 id 找到原 handle，DORMANT 后 active mask 为 0 而身份保留；Tasks 1–3 的 direct/replication/session 最终 focused CTest 为 `5/5 PASS`。
 
 本切片只关闭 Aspect 线上身份表达与关联缺口。core_app aspect 持久身份生产启用、跨 World/跨 handle 自动迁移、共享 live World、权威 simulation 合并和完整 CryENGINE parity 仍开放；BRA2 的 gen2 复用不是跨 World 迁移。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：core_app 固定 Aspect 身份的生产使用边界
+
+core_app 现在以独立、默认关闭的 `--aspect-identity` 使用既有 BRA2，而不是改变 ECS/BRWD 身份事务。服务端开关要求 `--aspect-replication`，只把两个既有 POD 对象的 `{1,1}`/`{2,1}` 绑定到持久 id **1/2**；默认配置和未绑定对象继续 **BRA1**。该开关与 `--world-identity` 独立，启动绑定失败走既有回收路径。
+
+两种真实验收拓扑分别是：生产服务端与独立 `test_core_app_net_client aspect-identity` 学习 id 1/2；canonical `test_core_app_remote_peer` 与生产 `core_app --connect --aspect-identity`（另跑公共组件 driver）学习自定义 source/target id `1234605616436508552`/`2464388554683811993`（hex `0x1122334455667788`/`0x2233445566778899`）。remote 只 pre-adopt 原 handle，不预绑这两个 id；身份仍须与值、active mask 和 epoch/hash 在完整 BRA2 校验后原子提交。BRCE 的 target 保持 **4294967298**，不改用 persistent target id。
+
+实测为 Task 1 transport **190/190**、focused **2/2（10.84 秒）**，Task 2 默认 BRA1/新 BRA2 回路 **2/2（48.47 秒）**，Task 3 direct **10/10**、最终 focused **10/10（32.08 秒）**。未启用生产 remote 的提前 BRA2 负例只有 `errors=1`，业务统计和身份均为 0。CI 精确选择本地注册 **79**，两个新增名字注册 **2** 项，语义 **1/1 PASS**；远端执行 **NOT RUN**。
+
+本项不交付动态 id 分配、跨 World/跨 handle 自动迁移或共享 live World；gen2 复用仍不是跨 World 迁移。两种验收不冒充生产服务端/生产客户端专用 Aspect 回路，该组合 **NOT RUN**。跨机、实体平台、QNX、`#326`、全进程 core_app TSan 与完整 CryENGINE parity 也未关闭。Task 4 的本地最终门禁按实际输出记入 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

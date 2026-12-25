@@ -17997,3 +17997,26 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **集成本地复验**：远端基线新增 `2a483c5a`（仅 Win32 style layout），普通合并为 `8421bc58` 后完整构建成功，合并结果 CTest **728 = 724 PASS + 4 SKIP + 0 FAIL（462.93 秒）**。最终收据 HEAD `6294647f` 的 compat/config archive **2/2 PASS（179.22 秒）**。`master` 已普通 fast-forward 到 `8421bc583576a1c800335f339de730dd0ae1f8fe`，`ls-remote` 一致，未强推。
 - **主 CI**：run `51806325490` 整体 completed/failure，实际 **22 success + 3 skipped + 3 cancelled，0 个产品失败 job**。Cocoa+MoltenVK 成功；Redis `160160867491`、native Metal `160160867569`、iOS `160160867573` 均 cancelled 且零步骤，相关平台验收 NOT RUN。macOS Snowflake `160160867631` 虽整体 success，但依赖不可用，checkout/build/test 全 skipped，远端 Snowflake 网络验收仍 NOT RUN。
 - **Windows/Proton/QUIC**：Windows `51806325397` 与 Proton `51808733176` 均 completed/success；该 SHA 没有 QUIC run，QUIC NOT RUN。纯收据提交自身的远端工作流按实际结果核对，不再循环追加收据。
+
+
+## core_app Aspect 持久身份生产接线（2026-12-26）
+
+- **范围与提交**：`962d3576` 交付独立默认关闭的 `--aspect-identity`、服务端配置校验、两个 Store 的固定 handle/id 1/2 绑定及启动失败回收；`fcce8ad5` 交付生产服务端/独立客户端真实 BRA2 回路；`39dfa21a` 交付生产 remote 配置转发、只 pre-adopt 后的实际身份学习、state/stats 和 canonical peer 正负例。Snowflake 固定 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，其源码、BRFG/BRCE/BRWD/BRPJ、消息 ID 和 AOI/epoch 规则未改。
+- **默认与 BRCE 兼容**：开关不从 `world_identity` 派生；服务端要求 `--aspect-replication`，默认和未绑定对象仍为 BRA1，身份统计为 0。自定义 Aspect id 不替换 BRCE id，canonical 正例的 Aspect/combat target 仍为 **4294967298**，以 persistent target id 查询两种状态均失败。NULL remote receiver 的两个新 stats 字段显式为 0，health invalidation 不清 Store 中的身份。
+- **两种拓扑与自定义 id**：生产服务端 + `test_core_app_net_client aspect-identity` 学习 id **1/2**；canonical `test_core_app_remote_peer` + 生产 `core_app --connect --aspect-identity` 或公共组件 driver 学习 source `0x1122334455667788` = **1234605616436508552**、target `0x2233445566778899` = **2464388554683811993**。remote 不预绑这些期望值。后者正例为 applied/drained=3/3、rejected=0、duplicates=1、epoch=2、health=92、flags=0、convergences=1。
+- **Tasks 1–3 实测**：Task 1 transport **190/190**，最终 focused **2/2 PASS（10.84 秒）**；Task 2 默认 BRA1 与新 BRA2 真实回路 **2/2 PASS（48.47 秒）**，受控删除生产绑定后新回路 RED，随后精确恢复；Task 3 direct **10/10**，最终 focused **10/10 PASS（32.08 秒）**，受控禁用 remote 配置转发后正例 RED，随后精确恢复。disabled 生产 remote 的提前 BRA2 负例实际为 `errors=1`，World/combat/Aspect 业务计数和身份全 0。
+- **CI RED/GREEN**：先只提高 `test_ci_execution_semantics.cmake` 的两个名字和 79 计数期望，`test_ci_execution_semantics` 实际因两个名字缺失及两个计数不符而 **RED（0/1）**。补齐 workflow 同一正则及注册/执行 77→79 后，新两项 `ctest -N` 为 **Total Tests: 2**，语义 **1/1 PASS（0.03 秒）**，从 workflow 提取的完整 Snowflake 正则本地 `ctest -N` 为 **Total Tests: 79**。这些不是远端 CI 执行结果。
+- **台账 RED**：先只修改 `test_status_ledger.py` 期望，树合同实际得到 **3 findings**：缺 `39dfa21a` 交付行、缺收窄后的开放行、旧组合开放行仍存在；当时输出为 **67 delivered + 14 open + 32 kept，9 documents**。Git 半边在同一时点为 **67 rows，0 findings**，只覆盖尚未同步的旧文档行，不能单独证明新交付锚点。
+- **本节时尚未运行的门禁**：Tasks 1–3 未运行本切片完整 sanitizer、完整构建/CTest/fuzz、七项合同或最终 HEAD archive；Task 4 只在实际执行后追加重跑结果。本切片远端推送、CI/Windows/Proton/QUIC/Snowflake **NOT RUN**，全进程 Snowflake/core_app TSan **NOT RUN**。
+- **边界**：这里只关闭固定 core_app Aspect 身份生产接线。动态身份分配、跨 World/跨 handle 迁移、共享 live World 和权威 simulation 合并仍开放；两种既有拓扑不组成生产服务端/生产客户端专用 Aspect 回路，该回路 **NOT RUN**。跨机、公网、实体平台、QNX、`#326` 与完整 CryENGINE parity 继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+### Task 4 本地门禁实测
+
+- **台账 GREEN**：同步文档后 `test_status_ledger` **1/1 PASS（0.09 秒）**，直接树检查为 **68 delivered + 14 open + 32 kept，9 documents，0 findings**；`verify_status_ledger.py` 为 **68 rows，0 findings**，包含 `39dfa21a` 新锚点。
+- **Clang ASan+UBSan/LSan**：按 brief 原命令以 Clang 23.1.6、固定 Snowflake 和 `ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1` 配置/构建，focused **7/7 PASS（34.79 秒）**，无 address、leak 或 UB 诊断。
+- **GCC TSan**：按 brief 原命令以 GNU 16.2.1 只构建并运行 direct/replication 纯库，**2/2 PASS（0.03 秒）**，无 race 诊断；这不扩展为 Snowflake/core_app 全进程 TSan。
+- **完整构建与首跑归因**：继承缓存中的默认全部目标及 brief 的 **30 个显式 fuzz target**（含 `fuzz_editor_remote`）均构建成功，组合墙钟 **63.21 秒**；只有既有 Lua `tmpnam` 链接警告。首次未过滤 CTest 在该缓存（`ENGINE_RHI_BACKEND=auto`，effective Vulkan；`ENGINE_BUILD_FUZZ_SMOKE=OFF`）实际为 **706 = 701 PASS + 4 个既有条件 SKIP + 1 FAIL（503.14 秒）**，fuzz label 仅 1 项。唯一失败 `test_vulkan` 在 Intel TGL GT1 的 1000-draw 阶段记录 56,000 条 `VK_ERROR_OUT_OF_POOL_MEMORY`，validation hard gate 判红；孤立复现同样 **0/1（6.51 秒）**，本任务对 `test_vulkan.c`/`rhi_vk.c` 无 diff，未修改或屏蔽该断言。
+- **注册配置修正**：configure-only 探针证明 auto/Vulkan 开启 fuzz smoke 为 **742**，同缓存改 OpenGL 因残留 `Vulkan_*` 和 `test_rhi_device_type` 为 **731**，fresh OpenGL+fuzz smoke 为 brief 预期的 **730**。随后主构建用固定 Snowflake、`ENGINE_BUILD_FUZZ_SMOKE=ON`、`ENGINE_RHI_BACKEND=opengl` 和 `-U 'Vulkan_*'` 对齐，注册实测 **730**，fuzz 注册 **37**；未改源码、CMake 注册或测试选择。对齐后的默认全部目标与 30 个显式 fuzz target 再次构建成功（组合墙钟 **22.95 秒**）。自动 Vulkan 配置的上述可复现 validation 失败保留为独立 concern，不由 OpenGL 门禁结果取代。
+- **对齐后的完整 CTest/fuzz**：同一未过滤 `-j3` 命令最终为 **730 registered = 726 executed PASS + 4 个既有条件 SKIP + 0 FAIL（480.87 秒）**，无意外 Not Run；SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行通过。独立 fuzz-label 命令 **37/37 PASS（7.19 秒）**，包含实际执行的 `fuzz_editor_remote_smoke`。
+- **七项合同**：brief 精确选择 **7/7 PASS（180.90 秒）**：CI semantics/image/fix2/Windows launch 与 core_app target/compat/ctest-config 全部通过。最终提交后的 HEAD archive compat/config 单独执行，不在本提交中预写结果。

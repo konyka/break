@@ -75,6 +75,7 @@
 | BRWD/v2 每连接持久身份接收 | `8ca03865` | `engine/src/ecs/world_session.h` | `break_world_session_identity_entity` | `test_world_session_loopback` |
 | core_app 权威映射的 BRWD/v2 生产发布 | `7333dc3e` | `engine/apps/core_app/core_app_net_transport.c` | `config.identity_publisher = t->world_identity_publisher;` | `test_core_app_network_world_identity` |
 | Aspect 持久身份绑定与 BRA2 线上编码 | `af63fbea` | `engine/src/network/break_online_aspect.h` | `break_aspect_object_bind_identity` | `test_break_online_aspect` |
+| core_app Aspect 持久身份生产启用 | `39dfa21a` | `engine/apps/core_app/core_app_remote_aspect.c` | `out->source_identity = break_aspect_object_identity(receiver->store,` | `test_core_app_network_remote_combat_aspect_identity` |
 
 ## 仍开放
 
@@ -92,7 +93,7 @@
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
 | break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app） | `docs/cross_engine/missing_capabilities.md:82` |
 | wire schema negotiation | `docs/design/runtime_network.md:96`、`:307`、`docs/design/runtime_message_model.md:249`、`:306` |
-| core_app aspect 持久身份生产启用、跨 World/跨 handle 迁移与共享 live World 仍开放 | `docs/cross_engine/missing_capabilities.md:81` |
+| Aspect 跨 World/跨 handle 迁移与共享 live World 仍开放 | `docs/cross_engine/missing_capabilities.md:81` |
 | 通用 epoch reclamation 与 worker cancellation | `docs/design/runtime_network.md:312`、`docs/design/runtime_message_model.md:305` |
 
 ## 保持原文的过时语句

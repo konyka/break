@@ -1073,3 +1073,19 @@ BRA1 的 `record_epoch` 仍从 offset 20 开始，没有为身份预留字节。
 AOI enter/stay/leave 继续走同一 encode/fragment/publish 路径和显式 epoch owner，同步路径不分配内存。Tasks 1–3 的实际验收为 direct `22/22`、AOI replication `11/11`、真实 socket Session `13/13`，最终 focused CTest `5/5 PASS`；真实主路径为 socket AUTH → Session handler → BRFG bridge/reassembly → owner `break_aspect_session_drain` → `break_aspect_apply`，没有直接注入 completion。bridge 的新增去重仅覆盖仍在 completion 队列中的合法单片完整重传，其它完成后重传边界不由本切片扩张。
 
 本项不交付 core_app aspect 持久身份生产启用或自动权威身份生成，不交付跨 World/跨 handle 迁移、共享 live World、权威 simulation 合并或完整 CryENGINE parity。Task 4 的最终门禁与远端结果以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：core_app Aspect 持久身份生产接线
+
+`962d3576`、`fcce8ad5`、`39dfa21a` 将既有 BRA2 能力接入 core_app 生产配置和接收路径。`--aspect-identity` 默认关闭，独立于 `--world-identity`；服务端显式开启时要求 `--aspect-replication`，在 authoritative/inbound 两个 Store 中把固定 handle `{1,1}`、`{2,1}` 分别绑定持久 id **1/2**，绑定失败沿用启动失败回收。未开启时对象身份为 0，原 `test_core_app_network_aspect` 仍逐字要求 **BRA1**。
+
+实际验收分为两种拓扑，不能混称：
+
+1. **生产服务端 → 独立测试客户端**：真实 `core_app --network --aspect-replication --aspect-identity` 与 `test_core_app_net_client aspect-identity` 经 TLS/AUTH-v2、BRFG 重组和真实 apply 学习 id 1/2，并验证反查仍指向原 handle。默认 `aspect` 与 identity 两项新旧回路 **2/2 PASS（48.47 秒）**；Task 1 transport 为 **190/190**，最终配置/CLI focused **2/2 PASS（10.84 秒）**。
+2. **canonical 测试 peer → 生产 remote**：`test_core_app_remote_peer` 只在其权威源绑定自定义 source id `0x1122334455667788`（**1234605616436508552**）和 target id `0x2233445566778899`（**2464388554683811993**）。生产 `core_app --connect --aspect-identity` 及公共组件 driver 只 pre-adopt 两个固定 handle，不预绑期望 id；合法 BRA2 经 owner drain 后才学习上述自定义 id。正例最终 applied/drained=3/3、rejected=0、duplicates=1、target epoch=2、health=92、flags=0、convergences=1。Task 3 direct **10/10**，最终联合 focused **10/10 PASS（32.08 秒）**。
+
+自定义 Aspect id 不替换 BRCE 身份：正例的 Aspect/combat target 仍为既有 handle-derived id **4294967298**，以自定义 persistent target id 查询 Aspect 或 combat 状态均失败，BRCE 线格式和事件顺序未改。未带 `--aspect-identity` 的生产 remote 收到 snapshot 前的 BRA2 负例以预期错误结束，`errors=1`，World/combat/Aspect 业务计数与两个身份字段均为 0；直接 disabled-open 也返回 INVALID 且 receiver=NULL。
+
+macOS Snowflake 精确选择的本地注册由 77 增至 **79**，两个新 CTest 注册 **2** 项，执行语义合同 **1/1 PASS**；这是本地选择/合同证据，不是远端 CI 通过。Tasks 1–3 未运行完整仓库 sanitizer、完整 CTest/fuzz、七项合同或最终 HEAD archive，Task 4 的实际结果见 `docs/Implementation_Status.md` 本切片记录。本切片远端 CI/Windows/Proton/QUIC/Snowflake **NOT RUN**；全进程 Snowflake/core_app TSan **NOT RUN**。
+
+这里只关闭固定 core_app Aspect 身份的生产接线。动态身份分配、跨 World/跨 handle 迁移、共享 live World、权威 simulation 合并仍未交付；persistent id 不会自动创建对象或改选 handle。两种既有回路不组成**生产服务端/生产客户端专用 Aspect 回路**，该拓扑仍 **NOT RUN**。跨机、公网、原生实体平台、QNX、`#326` 和完整 CryENGINE parity 也保持开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
