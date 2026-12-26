@@ -18240,3 +18240,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 ## 最终 clean 收据（2026-12-26）
 
 - `8a6cdc2a2afc9e207745bb0d6d313ad4a3469f6d` 的无 `.git` archive 导出树 configure/build `core_app` 成功；该树不注册 compat/config，未将其写成 PASS。随后独立本地 clone、detached 到同一 SHA，构建目录位于 checkout 内，`core_app` 构建成功，原生 compat/config **2/2 PASS（186.23 秒）**，其中 compat **48.12 秒**、config **186.22 秒**。仅出现既有 Lua `tmpnam` 链接警告；生产代码、Snowflake 和合同检查均未因此修改。
+
+
+## 推送与远端验收收据（2026-12-26）
+
+- **最终本地合同与普通推送**：`d71212fbb57b109992142db9a7723db47141e1cb` 推送前七项合同复跑 **7/7 PASS（173.21 秒）**；`61dc2084..d71212fb` 普通推送成功，本地 HEAD 与 `git ls-remote origin refs/heads/master` 完整 SHA 一致，未强推。推送前相对远端的功能 diff 仅包含本切片的 Aspect 实现、测试、设计/计划和状态文档。
+- **主 CI 实际终态**：run `51927577531` 为 `completed/failure`，28 个 job 精确为 **23 success + 3 skipped + 2 cancelled + 0 failure job**。取消项为 iOS native Metal Simulator compile-only `160549005373` 和 macOS native Metal `160549005415`，均 **0 steps**，相关验收 **NOT RUN**，取消原因未归因；没有把它们写成产品测试失败或通过。三个条件 skipped lane 为 Windows D3D12 GPU-runtime、Proton reference 和 Steam Deck real-GPU benchmark，也不计 PASS。`gh run watch --exit-status` 随该 run 的 failure 结论非零，最终计数由 `gh run view` 实际读取，未重跑工作流。
+- **其它远端工作流与 Snowflake/QUIC 边界**：Windows D3D12 run `51927577484` 的 WARP/debug-layer job `160549004481` 为 `completed/success`；随后触发的 Proton run `51929395421` 的 `proton-compat` job `160554728041` 为 `completed/success`。macOS Snowflake job `160549005395` 虽 success，但依赖访问检查后 Snowflake checkout、依赖安装、configure/build、复制/socket、identity-directory 和 fuzz steps **全 skipped**，远端 Snowflake 验收仍 **NOT RUN**。该 SHA 未触发 QUIC Weak Network，QUIC **NOT RUN**，不借用其它 SHA 的成功结果。
+- **持续开放**：本切片只交付显式跨 Store active 状态接续，不是自动/跨 World 持久化或共享 live World。自动/跨 World 持久化、多连接协调、core_app 自动换 World、真实 macOS Snowflake/QUIC 验收、上述取消平台、QNX、QNX present 日志 Minor、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。本纯远端收据提交自身的工作流不循环追加。
