@@ -865,3 +865,14 @@ core_app 现在以独立、默认关闭的 `--aspect-identity` 使用既有 BRA2
 Task 1 先以缺少两个公开 API 的编译 RED 开始，再实现到 direct **17/17** 和 focused **5/5**。Task 2 的新行为在既有生产实现上直接 GREEN，随后分别对“只扫描首连接、disconnect 不扫描、超预算误记 sent、DESTROY 清 BRA2 身份”做临时变异，均取得预期 RED，按原 SHA-256 恢复后回到 **21/21**。Task 3 的真实双 socket 用例对“只扫描首连接”变异取得 A 完成后过早本地退休的 RED，精确恢复后回到 **16/16**。这些变异均未提交。
 
 本切片不改变 BRA1/BRA2 字节、BRFG、schema hash、record epoch 或远端 apply。本地 Store generation 的最终退休与远端身份生命周期必须分开理解：远端 DESTROY 清 active mask 而保留 BRA2 identity，本地 gen2 复用不等于远端自动 adopt，更不提供跨 World/跨 handle 迁移。core_app 没有自动调用退休 API；共享 live World、权威 simulation 合并、完整资产链和完整 CryENGINE parity 继续开放。Task 4 本地门禁和最终 HEAD archive 只按实际结果记录于 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：Aspect 退休后的显式跨 handle 身份切换
+
+`2591fbec` 的 `break_aspect_object_migrate_identity` 把同一 Store 内的非零 persistent id 从旧 handle 显式切换到新 handle。API 在 owner 线程执行，完整预校验全部成功后才进入无分配、无 I/O、无回调的原子提交；任何错误都在首次写入前返回，source/target 的身份、值、active mask、revision、record epoch/hash 与 schema hash 保持原样。错误矩阵覆盖非 owner/disabled、零 id、非法或相同 handle、source 过期/未绑定/id 不符、防御性 id 冲突、used target（含空 placeholder）、target 旧 generation、同槽非下一代和 generation 溢出。
+
+同槽只接受严格下一代；不同槽只接受未使用且 generation 不低于该槽退休代的 target。不同槽提交会退休 source，同槽提交会重建原槽；二者都只保留 target 的 live id。target 的值存储、active mask、value revision、record epoch/hash 和自动编码器历史均清零，schema lock/hash 保留。**旧值和 epoch 不转移**，后续唯一合法起点是 fresh BRA2 **epoch 1 baseline**。
+
+与 AOI 退休组合时，同槽 gen2 和不同槽 replacement 都必须遵守：authority 旧 Real retire → 每连接 DESTROY 完成 → 注册替代 Real 并绑定同 id → remote 显式 cutover → 新 AOI enter/sync 发 baseline。cutover 必须先于 replacement baseline 的计算和发送；未迁移的独立 fixture 中 gen2 baseline 返回 `STALE`，成功 fixture 不复用该拒绝状态。旧 gen1 BASELINE、DIRTY、DESTROY 的真实保存字节在新 baseline 后重放均为 `STALE`，并且新值、epoch 1 和 id→target 映射不变。
+
+直接 Store **27/27** 覆盖空 placeholder/id 冲突和完整失败矩阵，replication **23/23** 覆盖同槽与异槽的 fresh baseline、旧包和精确 BRA2 magic；临时保留 target 旧 record epoch 的变异使 fresh-epoch 断言 RED，恢复后回到 **23/23**。这只是单连接应用显式编排能力，不自动逐连接迁移，不搬 ghost/dirty/encoder/epoch 状态，也不提供多连接协调、跨 World、core_app 自动替换或共享 live World。Task 4 本地最终门禁按实际结果记入 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

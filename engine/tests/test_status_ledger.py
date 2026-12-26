@@ -125,6 +125,7 @@ DELIVERED = (
     ('af63fbea', 'Aspect 持久身份绑定与 BRA2 线上编码'),
     ('39dfa21a', 'core_app Aspect 持久身份生产启用'),
     ('1a75065f', 'Aspect AOI Real 两阶段退休'),
+    ('2591fbec', 'Aspect 显式跨 handle 身份切换'),
 )
 OPEN = (
     'editor 的 aspect 接线',
@@ -139,7 +140,7 @@ OPEN = (
     '梯子、抓重物与趴下圆柱限制',
     'break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）',
     'wire schema negotiation',
-    'Aspect 跨 World/跨 handle 迁移与共享 live World 仍开放',
+    'Aspect 自动/跨 World 迁移与共享 live World 仍开放',
     '通用 epoch reclamation 与 worker cancellation',
 )
 KEPT = (

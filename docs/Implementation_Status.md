@@ -18101,3 +18101,26 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **最终本地核对与推送**：控制器在 `ab34ee7f` 再跑 direct/replication/session/link/public-api **5/5 PASS（0.05 秒）**，树/Git 台账均 0 findings。`33c30045..ab34ee7f` 普通 fast-forward 推送，本地与 `git ls-remote` 均为 `ab34ee7f641b2265514ba3fffe07c93d424bae31`，未强推。
 - **主 CI**：run `51870741670` 整体 `completed/failure`，逐项 **23 success + 3 skipped + 2 cancelled，0 个产品失败 job**。取消项为 macOS native Metal `160367094328` 和 Cocoa + MoltenVK `160367094516`，均零步骤。macOS Snowflake `160367094277` 虽 job success，但依赖 token 不可用，checkout/build/test 全 skipped，远端 Snowflake 实际验收仍 **NOT RUN**。
 - **其它工作流与边界**：Windows D3D12 `51870741663` 与 Proton `51873005517` 均 `completed/success`；该 SHA 未触发 QUIC，QUIC **NOT RUN**。跨 handle/World 迁移、共享 live World、core_app 自动退休、QNX、`#326` 和完整 CryENGINE parity 继续开放。本纯收据提交自身的工作流不循环追加。
+
+
+## Aspect 显式跨 handle 身份切换（2026-12-26）
+
+- **范围与提交**：`2591fbec` 交付同 Store、owner 显式调用的 `break_aspect_object_migrate_identity`；`127081e2` 增加同槽/异槽 AOI 退休与 cutover 组合，`cfa3929e` 补强异槽旧包重放后的 identity 和 BRA2 magic 断言，`cb1277cd` 增加真实 AUTH/AOI/BRFG/TCP Session 同槽 gen2 验收。生产变化只在 `2591fbec` 的 Store API 及其公开声明；固定 Snowflake、BRA1/BRA2/BRFG、消息 ID 和 schema hash 未修改。
+- **预校验与失败原子性**：NULL/非 owner/disabled、零 id、非法/相同 handle、source 未知/过期/未绑定/id 不符、防御性 live-id 冲突、异槽 used target（含空 placeholder）、target 旧代、同槽非严格下一代及 `UINT32_MAX` 溢出都在首次写入前返回。失败保持 source/target 身份、值、active mask、revision、record epoch/hash 和 schema 状态不变；成功提交没有分配、I/O、回调或其它失败点。
+- **generation 与 fresh 状态**：同槽只接受 `retire_generation(source.generation)`，异槽只接受 unused 且 generation 不低于该槽退休代的 target。异槽成功会退休 source，同槽成功重建该槽；同一 id 只反查到 target。target 不继承旧值、active/revision、自动编码器历史或 record epoch/hash，而是值不可读、相关状态全零并保留 schema lock/hash，随后由 fresh BRA2 **epoch 1 baseline** 建立新值。旧 source handle 和旧包始终 `STALE`。
+- **显式顺序**：AOI/Session 顺序为旧 baseline → retire/DESTROY → 注册替代 Real → remote owner 在新 baseline 计算/发送前显式 cutover → fresh baseline → owner drain。未 migrate 的独立负例拒绝 gen2 baseline，成功主路径不先发送会被拒绝的包，也不承诺自动重发。真实 socket 用例分别检查 arrival/drain 前后状态、精确 BASELINE/DESTROY/BASELINE 发送序列、旧包经新 delta id 重放后的拒绝以及后续无重复。
+- **实际 TDD、变异与评审**：Task 1 在公开 API 和实现前取得缺符号编译 RED，最终 direct **27/27**、focused **5/5**。Task 2 新组合在既有实现上直接通过，保留 target 旧 epoch 的敏感性变异实际得到 **22 PASS + 1 FAIL / 23**，恢复 SHA-256 后 **23/23**；评审发现异槽重放后 identity 与 BRA2 magic 覆盖不足，`cfa3929e` 关闭两项并复跑 **23/23**。Task 3 在既有实现上直接通过，把 stale 误记 applied 的变异使正负两例得到 **16 PASS + 2 FAIL / 18**，恢复后 Session **18/18**、focused **5/5**。Tasks 1–3 的 controller scoped review 已记录完成；Task 4 的 whole-branch/final triage 由 controller 处理，本子任务未派发 reviewer agent。
+- **台账 RED**：先只修改 `engine/tests/test_status_ledger.py` 的期望，`python3 engine/tests/test_status_ledger.py .` 实际 exit 1，墙钟 **0.07 秒**：**69 delivered + 14 open + 32 kept，9 documents，3 findings**，分别为缺 `2591fbec` 交付行、缺收窄后的开放行、旧组合开放行仍存在。文档同步后的 GREEN 与 Git 半边只按实际输出追加。
+- **Deferred Minor 终审输入**：Task 1 的 direct **nonzero automatic-encoder history preservation/reset probes** 尚未补充；实现已经按 target 整体清零、失败先于写入的顺序 inspection 审查为正确。本切片没有这些 direct probes，不能把现有 epoch/value 检查扩展声明为该覆盖。该项保留给最终 triage，不静默关闭。
+- **门禁与边界**：Clang ASan+UBSan+LSan focused、纯库 GCC TSan、默认全部目标与 30 个显式 fuzz target、未过滤 OpenGL/fuzz CTest、独立 fuzz label、七项合同及最终 HEAD archive 均只在实际执行后记录；报告不预写 archive 或远端结果。按任务约束不 fetch/push，远端 SHA 与 CI/Windows/Proton/QUIC/远端 Snowflake 为 **NOT RUN**，全进程 Snowflake/core_app TSan 也 **NOT RUN**。本项只交付单连接显式编排所需原语；自动/跨 World 迁移、多连接协调、共享 live World、core_app 自动替换、QNX、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+### Task 4 本地最终门禁实测
+
+- **台账 GREEN**：同步文档后的树检查实际为 **70 delivered + 14 open + 32 kept，9 documents，0 findings（0.08 秒）**；Git 半边 **70 rows，0 findings（2.74 秒）**。新行锚定 `2591fbec` / `break_aspect_object_migrate_identity` / `test_break_online_aspect`，开放行收窄为 `Aspect 自动/跨 World 迁移与共享 live World 仍开放`，开放行数保持 **14**。
+- **Clang ASan+UBSan+LSan**：Clang **23.1.6**、固定 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`、OpenGL、`ASAN_OPTIONS=detect_leaks=1` 和 UBSan halt。配置 **4.72 秒**、五目标构建 **13.61 秒**；direct/replication/session/link/public-api **5/5 PASS（CTest/墙钟均 0.08 秒）**，无 address/leak/UB 诊断。
+- **GCC TSan**：GNU **16.2.1**，显式关闭 Snowflake/core_app network，只构建 direct/replication 纯库；配置 **3.24 秒**、构建 **1.71 秒**，**2/2 PASS（CTest/墙钟均 0.03 秒）**，无 race 诊断。全进程 socket/Snowflake/core_app TSan **NOT RUN**。
+- **完整构建**：默认全部目标 **60.85 秒**、30 个显式 fuzz target **8.92 秒**，均 exit 0；fuzz 构建日志恰好 **30** 条 `Built target fuzz_`，包含 `fuzz_editor_remote`。只有既有 Lua `tmpnam` 链接警告。
+- **未过滤 OpenGL/fuzz CTest**：实际 **731 registered = 727 executed PASS + 4 个既有条件 SKIP + 0 FAIL（CTest/墙钟均 480.33 秒）**，无意外 Not Run；注册数与基线相同，本切片新增 CTest 为 **0**。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行 PASS；全量内 fuzz 为 **37** 项。
+- **独立 fuzz label**：**37/37 PASS（CTest/墙钟均 7.43 秒）**，包括实际执行的 `fuzz_editor_remote_smoke`，0 FAIL、0 Not Run。
+- **最终收据边界**：七项合同、两个台账半边的最终复跑、diff check 和提交后 HEAD archive compat/config 的实际命令与结果写入 `task-4-report.md`；本段不预写 archive 或远端结果。按任务约束未 fetch/push，远端 SHA、CI/Windows/Proton/QUIC/远端 Snowflake 均 **NOT RUN**。自动/跨 World 迁移、多连接协调、共享 live World、QNX、`#326` 和完整 CryENGINE parity 保持开放，长期 goal 不 complete。

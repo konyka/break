@@ -1111,3 +1111,14 @@ TDD 中，launcher 未接线时新项功能完成但身份 0/0，按预期 RED�
 直接验收最终为 replication **21/21**，覆盖无连接立即完成、空间移除失败、可见/不可见连接、DORMANT 升级、每连接独立失败与重试、disconnect、多 Real 预算恢复、旧 gen1 包和 gen2 显式 adopt 边界。真实 Session 验收最终为 **16/16**，其中 BRA1/BRA2 单连接用例穿过真实 AUTH、AOI scheduler、BRFG/TCP socket、bridge completion 和 owner drain：网络到达但尚未 drain 时远端值/active mask/identity 不变，drain 后 active mask 清零；双真实 socket 用例证明 A 完成后 B 未 sync 时本地仍 pending，B close 后再显式 replication disconnect 才完成。Task 1 的新 API 编译 RED、Task 2 的四项生产变异 RED/恢复 GREEN、Task 3 的双连接真实 socket 变异 RED/hash 恢复 GREEN 均留有实际记录。
 
 这里退休的是**权威本地 generation**，不是远端 generation 或持久身份迁移。远端 DESTROY 仍只清 active mask，BRA2 identity/find_identity 保留原 handle；本地最终完成后的 gen2 槽位复用不会让远端自动 adopt gen2，旧 gen1 包仍为 `STALE`。跨 World/跨 handle 迁移、共享 live World、core_app 自动退休、权威 simulation 合并和完整 CryENGINE parity 仍开放。本切片的本地最终门禁按实际结果记入 `docs/Implementation_Status.md`，远端推送和工作流结果不预写。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：Aspect 显式跨 handle 身份切换
+
+`2591fbec` 在 `BreakAspectStore` 交付 `break_aspect_object_migrate_identity(store, source, target, identity)`。这是 owner 线程在同一个 Store 上的显式本地操作：不发送数据、不调用 AOI、不分配内存，也不由网络包自动触发。全部校验在首次写入前完成：NULL/非 owner 或未启用 persistent identity、零 id、非法/相同 handle、未知或过期 source、source 未绑定或 id 不符、防御性 live-id 冲突、不同槽 used target（包括空 placeholder）、过期 target generation、同槽非严格下一代及 `UINT32_MAX` 换代溢出均按既有错误分类返回。任一失败都保持 source/target 的身份、值、active mask、revision、record epoch/hash 和 schema 状态不变；通过全部预校验后的提交路径没有分配、I/O、回调或其它失败点。
+
+同槽切换要求 `target.generation == retire_generation(source.generation)`，成功后以 target generation 重建该槽。不同槽切换要求 target 未使用且 generation 不低于该槽已退休 generation，成功后先按现有 destroy 规则退休 source，再初始化 target。两条路径都写入同一个非零 id，保留 schema lock/hash，并把 target 清为 fresh 状态：值不可读，active mask、value revision、record epoch/hash 全为 0。**不搬移旧值、active/revision、自动编码器历史或 record epoch/hash**；target 随后由新的 BRA2 **epoch 1 baseline** 建立新生命周期，旧 source handle 和旧包保持 `STALE`。
+
+AOI/Session 的调用顺序是旧 Real 退休并完成 DESTROY，authority 注册替代 Real 并绑定同 id，remote owner 在计算或发送 replacement baseline 之前显式调用迁移 API，然后才发送 fresh baseline。未 cutover 的独立负例必须拒绝 gen2 baseline；成功用例不在主路径先发送会被拒绝的包，也不提供拒绝后的自动重发。真实 socket 验收还分别检查网络到达但 drain 前 target 不变、drain 后新值和 epoch 1 生效，以及旧 gen1 BASELINE/DESTROY 经新 BRFG delta id 重放仍被拒绝且不改写新状态。
+
+实际证据为 Task 1 缺 API 编译 RED 后 direct **27/27**；Task 2 同槽/异槽 AOI 组合 **23/23**，fresh-epoch 变异取得 **22 PASS + 1 FAIL** 并按 SHA-256 恢复；Task 3 真实 Session **18/18**，stale 误记 applied 的变异取得 **16 PASS + 2 FAIL** 并恢复。Task 2 审查补强的异槽重放后 identity 与 BRA2 magic 断言位于 `cfa3929e`。本项只提供**单连接显式编排**所需的 Store 原语；多连接须由各 Store owner 分别调用，不提供自动、多连接或跨 World 编排，也不交付 core_app 自动替换、共享 live World、权威 simulation 合并或完整 CryENGINE parity。Task 4 的本地最终门禁以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

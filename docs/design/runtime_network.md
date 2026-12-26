@@ -709,3 +709,14 @@ remote 仍只有 owner `break_aspect_session_drain` 一个 apply 入口。它 pr
 真实 Session 验收使用现有 Snow acceptor/reactor、AUTH、AOI scheduler、BRFG 编码和 TCP socket。BRA1/BRA2 用例分别验证 baseline drain 后的值与身份、retire 后的 pending、DESTROY 实际到达但 drain 前的远端不变，以及 drain 后 active mask 清零而 BRA2 identity/find_identity 保留。双连接用例使用两个不同真实客户端 fd 和认证 connection key：A 的 DESTROY 发送、到达和 drain 不解除 B 的阻塞；B 的真实 socket close、aspect bridge close 和 replication disconnect 分别观察，只有最后一步清掉最终 Ghost blocker 并完成本地 Real。直接 replication **21/21**、真实 Session **16/16** 和既有 focused **5/5** 是各自层级的证据。
 
 这里完成的是本地 generation 的可重试退休，不是远端身份迁移或 World 所有权转移。远端 identity 不会自动改选 handle/adopt gen2，core_app 也没有自动退休调度；跨 World/跨 handle 迁移、共享 live World、Runtime Core 新消息映射、权威 simulation 合并和完整 CryENGINE parity 仍开放。全进程 Snowflake/core_app TSan 不在本切片声明范围内；本地 sanitizer、完整构建/CTest/fuzz 和合同结果以 `docs/Implementation_Status.md` 的实际记录为准，远端工作流不预写。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：Aspect 显式身份切换的 Session 顺序
+
+`2591fbec` 交付 owner 显式调用的 `break_aspect_object_migrate_identity`。它在同一 `BreakAspectStore` 内先完成全部参数、source、target generation、used 状态和 live-id 唯一性校验，再执行不会失败的提交；所有失败保持身份、值、active mask、revision、record epoch/hash 和 schema 状态原子不变。同槽 target 必须严格是 source 的下一代，异槽 target 必须 unused 且不属于已退休旧代；空 placeholder 同样拒绝。
+
+成功不搬旧值、active/revision、自动编码器历史或 record epoch/hash。target 从无值、全零 fresh 状态开始，保留 schema lock/hash，身份立即反查到完整 target handle，随后按本切片的显式编排由 BRA2 **epoch 1 baseline** 建立新生命周期。同槽 source 因 generation 改变而失效，异槽 source 按既有 destroy 规则退休；旧包始终 `STALE`。
+
+真实 Session 主路径固定为旧 baseline → retire/DESTROY → authority replacement → **remote owner 显式 cutover** → replacement AOI/BRA2 baseline → owner drain。cutover 在新 baseline 计算和发送之前完成；独立 no-migrate fixture 的 gen2 baseline 在 drain 时被拒绝，成功 fixture 不先制造拒绝再恢复。真实 AUTH/BRFG/TCP 验收检查到达但未 drain 时 target 仍无值且 epoch 0，drain 后新值可读且 epoch 1；保存的旧 gen1 BASELINE/DESTROY 用新的 BRFG delta id 经真实 socket 重放后仍被拒绝，不改新值、epoch 或 id 映射，后续 STAY sync 不产生重复发送。
+
+Task 3 最终 direct Session **18/18**，发送序列精确为 BASELINE/DESTROY/BASELINE；临时把 stale 误计为 applied 的变异使正负两例同时 RED，精确恢复后回到 **18/18**。本项只是单连接显式编排的本地 Store 原语，不增加自动恢复、ACK、重试、多连接或跨 World 协调，也不交付 core_app 自动替换、共享 live World 或完整 parity。全进程 Snowflake/core_app TSan 不属于本项声明；Task 4 的 sanitizer 与完整门禁以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

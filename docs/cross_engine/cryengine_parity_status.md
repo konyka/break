@@ -77,6 +77,7 @@
 | Aspect 持久身份绑定与 BRA2 线上编码 | `af63fbea` | `engine/src/network/break_online_aspect.h` | `break_aspect_object_bind_identity` | `test_break_online_aspect` |
 | core_app Aspect 持久身份生产启用 | `39dfa21a` | `engine/apps/core_app/core_app_remote_aspect.c` | `out->source_identity = break_aspect_object_identity(receiver->store,` | `test_core_app_network_remote_combat_aspect_identity` |
 | Aspect AOI Real 两阶段退休 | `1a75065f` | `engine/src/network/break_online_aspect_replication.h` | `break_aspect_object_retire` | `test_break_online_aspect_replication` |
+| Aspect 显式跨 handle 身份切换 | `2591fbec` | `engine/src/network/break_online_aspect.h` | `break_aspect_object_migrate_identity` | `test_break_online_aspect` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -96,7 +97,7 @@
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
 | break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app） | `docs/cross_engine/missing_capabilities.md:82` |
 | wire schema negotiation | `docs/design/runtime_network.md:96`、`:307`、`docs/design/runtime_message_model.md:249`、`:306` |
-| Aspect 跨 World/跨 handle 迁移与共享 live World 仍开放 | `docs/cross_engine/missing_capabilities.md:81` |
+| Aspect 自动/跨 World 迁移与共享 live World 仍开放 | `docs/cross_engine/missing_capabilities.md:81` |
 | 通用 epoch reclamation 与 worker cancellation | `docs/design/runtime_network.md:312`、`docs/design/runtime_message_model.md:305` |
 
 ## 保持原文的过时语句

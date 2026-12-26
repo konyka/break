@@ -78,7 +78,7 @@
   - `break_kernel`：实体类注册表（64 类、4096 个 Actor）、关卡、ActionMap、Area、物品/背包/武器，经 `core_app_runtime` 进入 `core_app`（`:1943-1944`）。
   - 测试 `test_ecs_replication`、`test_world_merge`、`test_world_session`、`test_break_kernel_*`、`test_break_kernel_target_contract`。
 - **仍缺：**
-  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，BRCE 的 source/target 与 BRPJ 的 owner 线上字段已用该 id（格式 `fa492ae9`、`b6ad7651`，从映射表取值 `3f7c10a1`、`4eed466b`）。BRWD/v2 的身份记录编解码与 World Session 每连接接收映射已由 `5d4c5523`、`8ca03865` 交付，真实双 socket 回路由 `cef5b2ba` 验证；core_app 权威映射的 BRWD 生产自动发布已由 `ec6b0189`、`7333dc3e` 和 `132211c4` 交付。Aspect 的可选持久身份绑定、BRA2 线上编码、原子 apply、AOI 与真实 Session 回路已由 `af63fbea`、`313e3213`、`4d68398c` 交付；core_app 固定对象绑定、独立客户端回路和生产 remote 学习已由 `962d3576`、`fcce8ad5`、`39dfa21a` 交付，现仅 Aspect 跨 World/跨 handle 迁移与共享 live World 仍开放（`docs/design/runtime_network.md` 2026-12-26 补充）。
+  - 权威 simulation 合并、inbound 应用到权威 World、共享 live World；跨 World 持久身份已由 `a6b3523f` 交付为库，BRCE 的 source/target 与 BRPJ 的 owner 线上字段已用该 id（格式 `fa492ae9`、`b6ad7651`，从映射表取值 `3f7c10a1`、`4eed466b`）。BRWD/v2 的身份记录编解码与 World Session 每连接接收映射已由 `5d4c5523`、`8ca03865` 交付，真实双 socket 回路由 `cef5b2ba` 验证；core_app 权威映射的 BRWD 生产自动发布已由 `ec6b0189`、`7333dc3e` 和 `132211c4` 交付。Aspect 的可选持久身份绑定、BRA2 线上编码、原子 apply、AOI 与真实 Session 回路已由 `af63fbea`、`313e3213`、`4d68398c` 交付；core_app 固定对象绑定、独立客户端回路和生产 remote 学习已由 `962d3576`、`fcce8ad5`、`39dfa21a` 交付，同 Store 的 owner 显式跨 handle 身份切换已由 `2591fbec` 交付；现仅 Aspect 自动/跨 World 迁移与共享 live World 仍开放（`docs/design/runtime_network.md` 2026-12-26 补充）。
   - `BreakNetEntityId` 与 World Entity 的绑定仍由调用方维护；core_app prediction slot 的映射与生产 scope 校验已由 `f2ba9066`、`81234a93` 交付。`--world-identity` 另建固定对象 id 1/2 和预测槽 id 3–10 的权威映射，attempt clone 后按 target 过滤，默认关闭且不影响 `client_view_ids`。仍开放 `break_aoi_compute` 输出到 `BreakNetEntityScope` 的组装（有意不接 core_app）以及跨 World 换级身份迁移；Aspect BRA2 只关联调用方提供的 u64 与既有 pre-adopt handle。服务端 `--aspect-identity` 默认关闭，显式开启后固定对象绑定 id 1/2；生产 remote 同开关只 pre-adopt 固定 handle 后从合法 BRA2 学习自定义 id，不自动产生或迁移身份（`docs/design/online_session_network.md` 2026-12-26 补充）。
   - 关卡中每连接一个由其输入驱动的用户实体、物理角色与槽实体身份已由 `--level-users`（`8223d3ab`）和组件 10（`0f50fb87`）交付，见 `docs/design/core_app_integration.md` 2026-11-30 各补充。
   - 用组件代替 Cry 的代理/扩展体系，这是设计取舍，不计为缺口。
@@ -2020,3 +2020,14 @@ focused 普通与 Clang ASan+UBSan+LSan 均 **6/6 PASS**；直接 fuzz 2000 次�
 因此，本线不再缺少上述**本地 AOI Real generation 的显式退休生命周期**。远端 DESTROY 仍只清 active mask，BRA2 identity/find_identity 保留原 handle；gen2 槽位复用要求远端显式 adopt，不是远端 generation 或身份迁移。直接 **21/21** 与真实 Session **16/16** 的详细 RED/GREEN、变异和门禁证据见 `docs/Implementation_Status.md` 及对应设计文档。
 
 仍开放：**Aspect 跨 World/跨 handle 迁移与共享 live World**。本项也不提供 core_app 自动退休、动态身份分配、权威 simulation 合并、跨机/公网/实体平台验收或完整 CryENGINE parity；QNX 与 `#326` 不因此关闭。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：只关闭 Aspect 显式跨 handle 身份切换
+
+`2591fbec` 交付同一 `BreakAspectStore` 内的 owner 显式身份切换，`127081e2`、`cfa3929e` 和 `cb1277cd` 分别交付同槽/异槽 AOI 组合、强化旧包/身份断言和真实 Session gen2 验收。API 完整预校验后才原子提交，任何失败不改变身份、值、active mask、revision、record epoch/hash 或 schema 状态。同槽 target 必须是严格下一代，异槽 target 必须 unused 且不属于旧退休代；used target 包括空 placeholder，防御性 live-id 冲突同样拒绝。
+
+成功只移动 live id 关联并退休旧 source，不搬值、active/revision、自动编码器历史或 record epoch/hash。target 保留 schema lock/hash，从无可读值和全零 fresh 状态开始，后续由 BRA2 **epoch 1 baseline** 重建。remote owner 必须先显式 cutover，再让 authority 计算并发送 replacement baseline；独立 no-migrate 负例保持 `STALE`，旧 gen1 包在成功后仍不能修改 replacement。
+
+实测 direct **27/27**、replication **23/23**、真实 Session **18/18**、focused **5/5**；fresh-epoch 和 stale 误记 applied 两类变异分别取得区分性 RED，并按原 SHA-256 恢复。Task 2 审查补强的异槽重放后 identity 与 BRA2 magic 断言已合入。详细 TDD、变异和最终门禁只按实际结果记录于 `docs/Implementation_Status.md`。
+
+因此关闭的只是**单连接、同 Store、owner 显式跨 handle 身份切换**。仍开放：**Aspect 自动/跨 World 迁移与共享 live World**；多连接自动协调、拒绝后的自动重发、core_app 自动对象替换、权威 simulation 合并、跨机/公网/实体平台、QNX、`#326` 和完整 CryENGINE parity 也不因此关闭。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
