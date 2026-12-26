@@ -2047,3 +2047,12 @@ focused 普通与 Clang ASan+UBSan+LSan 均 **6/6 PASS**；直接 fuzz 2000 次�
 成功只延续非零 id，source 退休，target 从无可读值和全零 fresh 状态开始，由目标 World 的 BRA2 epoch 1 baseline 重建。不同 handle 防止旧 World epoch 1 包命中 replacement。实测 direct **35/35**、replication **25/25**、Session **19/19**、focused **5/5**；真实 socket 到达/drain 分界和旧包 applied/rejected/drained 计数均有断言，临时变异均取得区分性 RED 并按原哈希恢复。
 
 因此本项关闭的只是**同进程、单 owner、应用显式的跨 Store 身份连续性原语**。仍开放：**Aspect 自动/跨 World 状态迁移与共享 live World**；值/状态/schema 转换、自动/多连接协调、跨进程事务、core_app 自动换 World、权威 simulation 合并、跨机/公网/实体平台、QNX、`#326` 和完整 CryENGINE parity 不因此关闭。
+
+
+## 补充（2026-12-26）：只关闭同进程 Aspect 跨 Store 状态接续
+
+`8ce7ef59` 交付 `break_aspect_object_migrate_state_across_stores`，`1eeda199` 交付真实双 socket 状态/身份对照。新 API 与身份 handoff 共用全部预校验，复制 active Aspect 原始值/长度、active mask 和 dormant；未激活历史不复制，目标本地 revision、record 和 automatic encoder 从 fresh 状态开始。
+
+四种类型、零长度 BYTES、dormant、不同 stride、拒绝原子性和第一次 epoch 1 baseline 均有直接覆盖。实测 direct **39/39**、Session **20/20**、focused **5/5**；漏拷值、误复制 epoch 和屏蔽 active mask 的变异均取得区分性 RED 并恢复。真实路径在 baseline 前值已可读但 record=0，drain 后 record=1，旧包不能改写 replacement。
+
+因此关闭的是**同进程、同 owner、同 schema 的显式 active 状态接续**。仍开放：**Aspect 自动/跨 World 持久化与共享 live World**；版本化 blob、跨进程/跨机、schema 转换、authority 自动同步、自动/多连接协调、core_app 自动换 World、QNX、`#326` 和完整 CryENGINE parity 不因此关闭。

@@ -736,3 +736,12 @@ direct **30/30**、focused **5/5** 在未改生产代码时通过；保留目标
 target 只继承 id，值、active/revision、record 与 automatic encoder 历史清零。应用必须先 handoff，再让目标 World 的 authority 经既有 AOI/BRFG/Session 发送 fresh BRA2 epoch 1 baseline。网络到达仍只进入 completion queue，owner drain 才 apply；旧 World 的包由不同 handle 和既有身份冲突检查隔离，不能改写 replacement。
 
 direct **35/35**、AOI **25/25**、真实双 socket Session **19/19**。真实路径最终 applied=3、rejected=2、drained=5，旧包到达但 drain 前不改变新值。该能力不修改 Snowflake，不提供自动/多连接协调、跨进程事务、状态/schema 转换、core_app 自动换 World 或共享 live World。
+
+
+## 补充（2026-12-26）：Aspect 状态 handoff 的 fresh epoch 边界
+
+`break_aspect_object_migrate_state_across_stores` 由 `8ce7ef59` 交付。它在同一 owner 线程原子退休 source、初始化 target 并复制 active 原始值/长度、active mask 和 dormant；revision/record/encoder fresh。source/target schema hash 相同但 value stride 可不同，提交不分配内存、不修改 Snowflake 或线上格式。
+
+状态 handoff 后 target 值立即可读而 record epoch=0。目标 authority 的 BRA2 epoch 1 baseline 仍经现有 completion queue，只有 owner drain 才推进 record；若 baseline 值不同，正常 apply 会覆盖接续值。该 API 不做 authority 合并或自动重试。
+
+真实双 socket 参数化测试同时证明身份路径 baseline 前无值、状态路径值已接续；两者 drain 后都 record=1/revision=0，旧 World 包仍被拒绝。direct **39/39**、Session **20/20**。同进程状态接续不冒充跨进程持久化、schema 转换或共享 live World。

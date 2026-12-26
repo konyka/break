@@ -894,3 +894,12 @@ Task 1 先以缺少两个公开 API 的编译 RED 开始，再实现到 direct *
 两组 AOI 直接验收由 `d0fa9310` 交付，replication **25/25**。no-handoff fixture 独立拒绝 gen2 baseline；成功 fixture 先 handoff 再 sync，旧 BASELINE/DIRTY/DESTROY 在 A/B 两端都 STALE。初次“不退休 source”变异因旧 handle generation 已推进而未被旧 handle getter 捕获，补上 source Store `find_identity=STALE` 后精确得到 **24 PASS + 1 FAIL / 25**；恢复后 **25/25**。
 
 真实双 Session/socket 验收为 **19/19**，到达/drain、旧包拒绝和计数见 `online_session_network.md` 及状态文档。本项不是共享 live World、自动迁移或跨 World 状态持久化，多连接仍须应用分别显式编排。
+
+
+## 补充（2026-12-26）：跨 Store active 状态接续
+
+`8ce7ef59` 把既有跨 Store 提交提取为 `copy_state` 私有 helper，身份 API 走 false，状态 API 走 true。校验顺序、相同 handle 重放防御、双 Store 全槽 id 冲突和 generation 规则不变。状态路径只复制 source active mask 中的值/长度，并接续 active mask/dormant；未激活历史保持 target 初始化零值。
+
+本地 value revision 与 record/encoder 不复制。target revision=0、record epoch/hash=0、encoder epoch/hash=0；第一次自动 baseline 为 epoch 1，第一个实际 setter 变化将 revision 推到 1。不同 Store value stride 按各自 `value_at` 布局逐 Aspect 复制，零长度 BYTES 和 dormant 均有直接测试。
+
+direct **39/39**，包含四种类型、不同 stride 和失败原子性；真实 Session **20/20**，保留身份对照。状态值在 baseline 前可读不等于 record 已推进，也不等于 authority 自动同步。版本化持久化、schema 转换、自动/多连接协调和共享 live World 仍开放。

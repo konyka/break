@@ -1140,3 +1140,14 @@ AOI/Session 的调用顺序是旧 Real 退休并完成 DESTROY，authority 注�
 `d0fa9310` 用两组独立 scheduler/remote 验证 no-handoff 负例和 handoff 主路径：未切换时 gen2 baseline STALE；切换后 health=63、record epoch=1，旧 BASELINE/DIRTY/DESTROY 在两个 remote Store 都失效，后续 STAY 无重复发送。`6954240f` 使用两个独立真实 AUTH/BRFG/TCP Session/socket：replacement 到达未 drain 时值/epoch 不变，drain 后 health=63、signed=-63、epoch=1；第一条连接保存的旧 BASELINE/DESTROY 经第二条真实 socket 重放均被拒绝，最终 applied=3、rejected=2、drained=5。
 
 direct **35/35**、replication **25/25**、Session **19/19**、focused **5/5**。相同-handle 变异为 **34 PASS + 1 FAIL / 35**，Session 误计 applied 变异为 **16 PASS + 3 FAIL / 19**，均按原 SHA-256 恢复。本项只交付单 owner 应用显式编排的身份 handoff，不交付值/状态/schema 转换、自动/多连接协调、跨进程事务、core_app 自动换 World、共享 live World 或完整 CryENGINE parity。最终门禁和远端结果以状态文档实际收据为准。
+
+
+## 补充（2026-12-26）：Aspect 显式跨 Store 状态接续
+
+`8ce7ef59` 新增 `break_aspect_object_migrate_state_across_stores`，与身份 handoff 共用完整双 Store 预校验和无失败提交。两个 Store 仍须同 owner、同 schema hash、启用 persistent identity 且 source/target 完整 handle 不同。成功退休 source，并给 target 同一 id、active Aspect 原始值/长度、active mask 和 dormant；未激活历史字节不复制。目标 value revision、record epoch/hash、automatic encoder epoch/hash 全为 0，第一次自动 baseline 仍为 BRA2 epoch 1。
+
+状态路径复制最多 64 个 active Aspect，无分配、I/O、回调或晚期失败。U32/I32/F32/BYTES 均按 schema 编码复制，active 零长度 BYTES 保持读取 OK/size 0；source/target value stride 可以不同。dormant 也接续，后续 baseline 的 dormant 处理保持现有 apply 规则。
+
+handoff 后 active 值在 target 立即可读，但 record epoch 为 0。目标 authority 仍可发送不同 baseline 值，现有 apply 会提交 baseline；API 不同步 authority、不保证双方自动一致。`1eeda199` 将真实双 socket 测试参数化：原身份路径 baseline 前无值，状态路径 health=63、signed=-63、active mask 已接续而 record/revision 为 0；到达未 drain 时 record 不变，drain 后 record=1、revision=0。旧包 applied/rejected/drained 计数和后续 STAY 完全共用。
+
+direct **39/39**、Session **20/20**、focused **5/5**。漏拷值变异为 **36 PASS + 3 FAIL / 39**，误复制 record/encoder 为 **37 PASS + 2 FAIL / 39**，屏蔽 active mask 的真实 Session 变异为 **19 PASS + 1 FAIL / 20**；均精确恢复。该能力不是版本化 blob、跨进程持久化、schema 转换、自动/多连接协调或共享 live World。最终门禁以状态文档收据为准。
