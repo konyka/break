@@ -18307,3 +18307,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **主 CI**：run `51957840453` 为 `completed/success`，28 个 job 精确为 **25 success + 3 个条件 skipped + 0 cancelled + 0 failure**。skipped 仅为 Windows D3D12 GPU-runtime `160644142125`、Proton reference `160644142463`、Steam Deck real-GPU benchmark `160644142878`，不计 PASS；macOS Metal、iOS Simulator compile-only 等本轮均实际完成，不沿用此前取消记录。
 - **Windows、Proton 与 Snowflake/QUIC**：Windows D3D12 run `51957840320` 的 WARP/debug-layer job `160644140357` 为 success；Proton run `51959593779` 的 `proton-compat` job `160649582584` 为 success。macOS Snowflake job `160644141178` 虽 success，但 pinned Snowflake checkout、依赖安装、configure/build、复制/socket、identity-directory 和 fuzz steps 全 skipped，远端 Snowflake 验收 **NOT RUN**。该 SHA 未触发 QUIC Weak Network，QUIC **NOT RUN**。
 - **持续开放**：本项交付服务端武器 max_distance 的 hitscan 与瞄准重建约束，不是完整 BRCF parity 或逐武器 projectile 飞行距离。通用相机/muzzle、逐武器 projectile 距离、共享 live World、跨 World 持久化、真实远端 Snowflake/QUIC、QNX、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。本纯远端收据提交自身的工作流不循环追加。
+
+
+## Projectile 实际射程推送与远端收据（2026-12-27）
+
+- **普通集成与最终本地合同**：全分支独立终审无 Critical/Important/Minor，Ready: Yes。`c76dd4f022497a3944b60921b8c71e79fb2507f9` 的最终七项合同 **7/7 PASS（181.04 秒）**，主工作树从 `df6f1522` fast-forward 到该 SHA，`df6f1522..c76dd4f0` 普通推送成功，本地与 `git ls-remote` 完整 SHA 一致，未强推。
+- **主 CI 实际终态**：run `51970336515` 为 `completed/failure`，28 个 job 精确为 **21 success + 3 skipped + 4 cancelled + 0 failure job**。取消项为 macOS rule engine Redis `160683538013`、macOS native Metal `160683538116`、macOS Snowflake `160683538156`、macOS Cocoa + MoltenVK `160683538181`，均 **0 steps**，相关验收 **NOT RUN**，取消原因未归因。三个条件 skipped lane 为 Windows D3D12 GPU-runtime `160683539338`、Proton reference `160683539398`、Steam Deck real-GPU benchmark `160683539983`，不计 PASS。`gh run watch` 随 failure 结论非零，最终计数由 `gh run view` 读取。
+- **Windows、Proton 与 Snowflake/QUIC**：Windows D3D12 run `51970336431` 的 WARP/debug-layer job `160683537425` 为 success；Proton run `51972806197` 的 `proton-compat` job `160691339191` 为 success。macOS Snowflake 被取消且零步骤，远端 Snowflake 验收 **NOT RUN**；该 SHA 未触发 QUIC Weak Network，QUIC **NOT RUN**。
+- **持续开放**：本项只交付既有 projectile 的实际段长/累计射程，不是新弹道模型或完整 BRCF parity。共享 live World、跨 World 持久化、真实远端 Snowflake/QUIC、上述取消平台、QNX、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。本纯远端收据提交自身的工作流不循环追加。
