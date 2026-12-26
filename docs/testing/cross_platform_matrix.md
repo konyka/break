@@ -830,3 +830,4 @@ identity-directory 测试证书现在 30 天有效，每次构建都会检查一
 | Clang Debug / Vulkan | **553 项 = 546 PASS + 7 条件 SKIP + 0 FAIL（742.37 秒）** | 提交后完整构建、CTest；`test_vulkan`（含 FS6）、两个 core_app Vulkan、swapchain bench、新设备丢失故障注入和 Win32 剪贴板全部通过 |
 | MinGW GCC Debug / OpenGL | **583 项 = 577 PASS + 6 条件 SKIP + 0 FAIL（1373.38 秒）** | 串行构建、完整 CTest；包含 Win32 剪贴板、OpenGL core_app、两个 archive 契约和 32 项 fuzz smoke |
 | 根项目 / Clang Ninja | `test_framework_runtime_build_contract` **1/1 PASS（83.41 秒）** | 新建 `build-framework-contract` 配置并实际构建、运行，不以根目录未配置时的 No tests 充当通过 |
+| 合并 `9487a0da` 后的增量（merge `3f708c49`） | Clang、MSVC、MinGW 受影响交集各 **14/14 PASS**；根契约 **1/1（79.32 秒）**；原 Vulkan/Win32 场景 **7/7（21.92 秒）** | 覆盖 Aspect、网络生命周期、路径变更、原 GPU 失败与新设备丢失回归。`test_break_net_adapter` 因 `BREAK_ENABLE_SNOWFLAKE=OFF` 未注册；`test_fork_deadline`、`test_mypal_screen_ipc` 是 POSIX 专用，未把这些未执行项计为通过 |

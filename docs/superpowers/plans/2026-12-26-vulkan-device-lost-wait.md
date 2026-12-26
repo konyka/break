@@ -211,6 +211,8 @@ Expected: 全量实际通过项、条件 skip 和失败逐项记录。另跑 MSV
 
 执行注记：`test_core_app_contract_compat` 先归档 HEAD，再覆盖当前 `engine/CMakeLists.txt`。首次未提交全量运行时，归档缺少新注册的测试源，两个 archive 契约按预期拒绝该不完整快照；其余 544 项通过、7 项条件跳过。实现评审后已提交为 `d973b429`，后续全量以该提交重新执行，不修改契约绕过检查。MSVC 下两项契约均已通过：`compat` 136.02 秒、`ctest_config` 481.54 秒；外层日志等待期间，进程实际在执行嵌套多配置构建。MSVC 全量为 **578 项 = 570 PASS + 8 个条件 SKIP + 0 FAIL（1424.64 秒）**。Clang/Vulkan 全量为 **553 项 = 546 PASS + 7 个条件 SKIP + 0 FAIL（742.37 秒）**，包含原四项 Vulkan 失败、FS6、新设备丢失故障注入和 Win32 剪贴板。MinGW 全量为 **583 项 = 577 PASS + 6 个条件 SKIP + 0 FAIL（1373.38 秒）**。根项目新建 Ninja 配置后，`test_framework_runtime_build_contract` **1/1 PASS（83.41 秒）**。
 
+随后远端新增 `d3e54d4c` 与 `9487a0da`，以 merge `3f708c49` 纳入，保留实现提交 `d973b429`。Clang、MSVC、MinGW 的 Aspect/网络生命周期/路径受影响交集各 **14/14 PASS**；根契约在合并后 **1/1 PASS（79.32 秒）**；原 Vulkan/Win32 场景 **7/7 PASS（21.92 秒）**。`test_break_net_adapter` 因 `BREAK_ENABLE_SNOWFLAKE=OFF` 未注册，POSIX 专用的 `test_fork_deadline` 与 `test_mypal_screen_ipc` 不在 Windows 注册，这些未执行项没有计为通过。
+
 - [x] **Step 2: 更新文档为实测事实**
 
 `Implementation_Status.md` 与 `qnx_compat.md` 更新旧的 present 未锁存缺口记录，`rhi_runtime_backend.md` 记录 present 锁存、丢失后跳过等待/reset、资源释放和测试专用注入边界。`cross_platform_matrix.md` 将 ToDesk 的确定归因改为 `OpenClipboard` 错误、持有者和远程同步状态诊断，记录当前 ToDesk 仍在运行时连续通过。`vulkan_support_matrix.md` 记录驱动 621.01、事件 153 的历史观察及当前通过范围，硬件首次报错原因保持未确定。把本计划步骤改为实际勾选状态，只写已执行结果。
