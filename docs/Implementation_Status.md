@@ -18227,3 +18227,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **定向回归与合并复审**：容量专项 **3/3 PASS（3.70 秒）**；Aspect focused **5/5 PASS（0.09 秒）**，内部计数 direct **41/41**、replication **26/26**、Session **20/20**。第二次 merge 的独立只读复审确认双亲顺序、四项远端文件一致性、派生 `snprintf` 输入/输出上界及双方文档保留均正确，无 Critical/Important/Minor，**Ready to merge: Yes**。
 - **最终本地门禁**：默认全部目标和 **30 个显式 fuzz targets** 构建成功。未过滤 CTest **731 registered = 727 executed PASS + 4 个既有条件 SKIP + 0 FAIL（706.21 秒）**；独立 fuzz **37/37 PASS（6.92 秒）**，七项合同 **7/7 PASS（174.09 秒）**。Clang ASan+UBSan+LSan focused **5/5 PASS（0.11 秒）**，无 address/leak/UB 诊断；纯库 TSan direct/replication **2/2 PASS（0.02 秒）**，无 race 诊断。全进程 Snowflake/core_app TSan 仍 **NOT RUN**。
 - **验证边界**：新增 CTest **0**，本段只记录第二个 merge HEAD 的新实测，不沿用此前 SHA 收据。最终文档 HEAD 的 archive、clean Git checkout、推送及远端 CI 结果在实际完成后追加。自动/跨 World 持久化、多连接协调、共享 live World、core_app 自动换 World、QNX、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。
+
+
+## Vulkan device-loss 远端集成与第三次最终门禁（2026-12-26）
+
+- **第三次远端前进与普通合并**：本地收据 `0c4edb01` 完成后，远端从 `9487a0da` 前进到 `61dc2084b1e75e10f28e39564b0a8c4d71d838b8`，新增 Vulkan present device-loss 锁存、失效设备清理和相关文档。无冲突普通 merge 为 `81719ab19e4a9db01c653624440b8580a5655bc8`，未 rebase、未强推，Aspect/容量实现和双方文档均保留。此前 `0c4edb01` 的 archive/clean 通过结果已被此新 HEAD 取代，不作为最终收据。
+- **Vulkan 条件注册与定向实测**：`test_rhi_vk_device_lost` 按计划只在 `ENGINE_VULKAN` 分支注册，OpenGL 树没有该目标不是缺失或失败。独立 Clang/Vulkan 树实际运行 device-lost、alloc-fault、present-recovery 和 error-contract **4/4 PASS（0.14 秒）**，新 device-lost 用例为 PASS；OpenGL 的 Aspect 五项与容量三项 **8/8 PASS（2.76 秒）**。OpenGL CTest 注册数保持 **731**，没有把未注册的 Vulkan 用例计入该树。
+- **复审与 Minor 边界**：独立只读复审确认 present 锁存、正常 swapchain 语义、丢失后的等待/reset 短路、资源释放顺序、测试宏隔离和双方合并内容正确，无 Critical/Important，**Ready to merge: Yes**。唯一 Minor 为 QNX readback 已锁存 device-loss、实际未调用 present 时，`engine/src/rhi/rhi_vk.c:4289-4294` 仍可能记录 `vkQueuePresentKHR failed`，造成日志来源误标；返回码、锁存和清理不受影响，留待后续 QNX 切片，当前 QNX 工作仍暂停。
+- **第三次合并完整门禁**：默认全部目标及 **30 个显式 fuzz targets** 构建成功。未过滤 OpenGL/fuzz CTest **731 registered = 727 executed PASS + 4 个既有条件 SKIP + 0 FAIL（713.20 秒）**；独立 fuzz **37/37 PASS（6.78 秒）**，七项合同 **7/7 PASS（187.26 秒）**。Clang ASan+UBSan+LSan focused **5/5 PASS（0.10 秒）**，无 address/leak/UB 诊断；纯库 TSan **2/2 PASS（0.02 秒）**，无 race 诊断。台账 **72 delivered + 14 open + 32 kept，9 documents，0 findings**；新增 OpenGL CTest **0**。最终文档 HEAD 的 clean、推送和远端结果按实际追加，长期 goal 不 complete。
