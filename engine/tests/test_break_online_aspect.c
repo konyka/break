@@ -1190,6 +1190,166 @@ static void assert_migration_new_baseline(AspectMigrationFixture *fixture,
     ASSERT_TRUE(found.index == target.index && found.generation == target.generation);
 }
 
+static void seed_migration_automatic_history(
+    AspectMigrationFixture *fixture, const AspectMigrationRecord *record,
+    u8 *epoch_two, usize *epoch_two_size)
+{
+    u8 baseline[256];
+    usize baseline_size = 0u;
+    *epoch_two_size = 0u;
+    ASSERT_EQ(break_aspect_set_u32(fixture->remote, record->handle, 2u, 300u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode(fixture->remote, record->handle,
+                                  UINT64_C(1) << 1u, BREAK_ASPECT_BASELINE,
+                                  baseline, sizeof(baseline), &baseline_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(baseline_size, record->replay_size);
+    ASSERT_TRUE(memcmp(baseline, record->replay, baseline_size) == 0);
+    ASSERT_TRUE(memcmp(baseline, "BRA2", 4u) == 0);
+    ASSERT_EQ(baseline[28], 1u);
+    ASSERT_EQ(break_aspect_encode(fixture->remote, record->handle, 0u,
+                                  BREAK_ASPECT_DORMANT, epoch_two, 256u,
+                                  epoch_two_size), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(epoch_two, "BRA2", 4u) == 0);
+    ASSERT_EQ(epoch_two[28], 2u);
+}
+
+static void assert_migration_automatic_fresh(
+    AspectMigrationFixture *fixture, BreakOnlineHandle target)
+{
+    u8 automatic[256], control[256];
+    usize automatic_size = 0u, control_size = 0u;
+    u32 health = 0u;
+    ASSERT_EQ(break_aspect_set_u32(fixture->remote, target, 2u, 7u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode(fixture->remote, target, UINT64_C(1) << 1u,
+                                  BREAK_ASPECT_BASELINE, automatic,
+                                  sizeof(automatic), &automatic_size), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(automatic, "BRA2", 4u) == 0);
+    ASSERT_EQ(automatic[28], 1u);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  fixture->remote, target, UINT64_C(1) << 1u,
+                  BREAK_ASPECT_BASELINE, 1u, control, sizeof(control), &control_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(automatic_size, control_size);
+    ASSERT_TRUE(memcmp(automatic, control, control_size) == 0);
+    ASSERT_EQ(break_aspect_apply(fixture->remote, automatic, automatic_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, target), 1u);
+    ASSERT_EQ(break_aspect_get_u32(fixture->remote, target, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 7u);
+}
+
+static void assert_migration_automatic_preserved(
+    AspectMigrationFixture *fixture, const AspectMigrationRecord *record,
+    const u8 *previous, usize previous_size, u64 previous_epoch,
+    u8 *next, usize *next_size)
+{
+    u8 replay[256], control[256];
+    usize replay_size = 0u, control_size = 0u;
+    u32 health = 0u;
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  fixture->remote, record->handle, 0u, BREAK_ASPECT_DORMANT,
+                  previous_epoch, replay, sizeof(replay), &replay_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(replay_size, previous_size);
+    ASSERT_TRUE(memcmp(replay, previous, previous_size) == 0);
+    ASSERT_EQ(break_aspect_encode(fixture->remote, record->handle, 0u,
+                                  BREAK_ASPECT_DORMANT, next, 256u, next_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(next, "BRA2", 4u) == 0);
+    ASSERT_EQ(next[28], (u8)(previous_epoch + 1u));
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  fixture->remote, record->handle, 0u, BREAK_ASPECT_DORMANT,
+                  previous_epoch + 1u, control, sizeof(control), &control_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(*next_size, control_size);
+    ASSERT_TRUE(memcmp(next, control, control_size) == 0);
+    ASSERT_EQ(break_aspect_object_identity(fixture->remote, record->handle), record->identity);
+    ASSERT_EQ(break_aspect_get_u32(fixture->remote, record->handle, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    ASSERT_EQ(break_aspect_active_mask(fixture->remote, record->handle), UINT64_C(1) << 1u);
+    ASSERT_EQ(break_aspect_object_revision(fixture->remote, record->handle), 2u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, record->handle), 1u);
+    ASSERT_EQ(break_aspect_schema_hash(fixture->remote), fixture->schema_hash);
+}
+
+TEST(aspect_identity_migration_resets_nonzero_automatic_encoder_history)
+{
+    u32 same_slot;
+    for (same_slot = 0u; same_slot < 2u; ++same_slot) {
+        AspectMigrationFixture fixture;
+        AspectMigrationRecord old_target;
+        BreakOnlineHandle source, target;
+        u8 history[256];
+        usize history_size = 0u;
+        ASSERT_TRUE(make_migration_fixture(&fixture, 0u, 1u));
+        source = fixture.source.handle;
+        seed_migration_automatic_history(&fixture, &fixture.source,
+                                         history, &history_size);
+        target = source;
+        target.generation = 2u;
+        if (!same_slot) {
+            target.index = 1u;
+            target.generation = 1u;
+            ASSERT_TRUE(prepare_migration_record(fixture.authoritative, fixture.remote,
+                                                 target, UINT64_C(48), &old_target));
+            seed_migration_automatic_history(&fixture, &old_target,
+                                             history, &history_size);
+            ASSERT_EQ(break_aspect_object_destroy(fixture.remote, target), BREAK_RUNTIME_OK);
+            target.generation = 3u;
+        }
+        ASSERT_EQ(break_aspect_object_migrate_identity(
+                      fixture.remote, source, target, fixture.source.identity),
+                  BREAK_RUNTIME_OK);
+        assert_migration_fresh_target(&fixture, target);
+        assert_migration_automatic_fresh(&fixture, target);
+        ASSERT_EQ(break_aspect_apply(fixture.remote, fixture.source.replay,
+                                     fixture.source.replay_size), BREAK_RUNTIME_STALE);
+        destroy_migration_fixture(&fixture);
+    }
+}
+
+TEST(aspect_identity_migration_rejection_preserves_automatic_encoder_history)
+{
+    AspectMigrationFixture fixture;
+    AspectMigrationRecord used_target;
+    BreakOnlineHandle source, target;
+    u8 epoch_two[256], epoch_three[256], epoch_four[256], target_next[256];
+    usize epoch_two_size = 0u, epoch_three_size = 0u;
+    usize epoch_four_size = 0u, target_next_size = 0u;
+    ASSERT_TRUE(make_migration_fixture(&fixture, 0u, 1u));
+    source = fixture.source.handle;
+    target = source;
+    target.generation = 3u;
+    seed_migration_automatic_history(&fixture, &fixture.source,
+                                     epoch_two, &epoch_two_size);
+    ASSERT_EQ(break_aspect_object_migrate_identity(
+                  fixture.remote, source, target, fixture.source.identity),
+              BREAK_RUNTIME_STALE);
+    assert_migration_automatic_preserved(&fixture, &fixture.source,
+                                         epoch_two, epoch_two_size, 2u,
+                                         epoch_three, &epoch_three_size);
+
+    target.index = 1u;
+    target.generation = 1u;
+    ASSERT_TRUE(prepare_migration_record(fixture.authoritative, fixture.remote,
+                                         target, UINT64_C(48), &used_target));
+    seed_migration_automatic_history(&fixture, &used_target,
+                                     epoch_two, &epoch_two_size);
+    ASSERT_EQ(break_aspect_object_migrate_identity(
+                  fixture.remote, source, target, fixture.source.identity),
+              BREAK_RUNTIME_REJECTED);
+    assert_migration_automatic_preserved(&fixture, &fixture.source,
+                                         epoch_three, epoch_three_size, 3u,
+                                         epoch_four, &epoch_four_size);
+    assert_migration_automatic_preserved(&fixture, &used_target,
+                                         epoch_two, epoch_two_size, 2u,
+                                         target_next, &target_next_size);
+    destroy_migration_fixture(&fixture);
+}
+
 TEST(aspect_identity_migration_same_slot_is_atomic_and_fresh)
 {
     AspectMigrationFixture fixture;
@@ -1606,6 +1766,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_bra2_gen2_rebinds_identity_and_rejects_gen1_packet);
     RUN_TEST(aspect_identity_migration_same_slot_is_atomic_and_fresh);
     RUN_TEST(aspect_identity_migration_different_slot_retires_source_and_clears_target_history);
+    RUN_TEST(aspect_identity_migration_resets_nonzero_automatic_encoder_history);
+    RUN_TEST(aspect_identity_migration_rejection_preserves_automatic_encoder_history);
     RUN_TEST(aspect_identity_migration_source_errors_are_atomic);
     RUN_TEST(aspect_identity_migration_unbound_and_disabled_stores_are_atomic);
     RUN_TEST(aspect_identity_migration_target_errors_and_id_conflict_are_atomic);
