@@ -1733,6 +1733,237 @@ TEST(aspect_replication_fragment_size_is_brfg_v1_bounded)
     fixture_dispose(&fixture);
 }
 
+typedef struct AspectCrossStoreReplProbe {
+    ReplFixture a;
+    ReplFixture b;
+    BreakOnlineHandle source;
+    BreakOnlineHandle replacement;
+    BreakAoIResult a_aoi;
+    BreakAoIResult b_aoi;
+    u64 identity;
+    u8 old_baseline[256];
+    u8 old_dirty[256];
+    u8 old_destroy[256];
+    usize old_baseline_size;
+    usize old_dirty_size;
+    usize old_destroy_size;
+} AspectCrossStoreReplProbe;
+
+static void prepare_cross_store_repl(AspectCrossStoreReplProbe *probe)
+{
+    BreakWitness witness;
+    BreakAoIResult dirty = {0};
+    BreakAoIResult empty = {0};
+    BreakAoIEntityId id;
+    BreakOnlineHandle temporary;
+    usize offset;
+    u8 kind = 0u;
+    u32 health = 0u;
+    memset(probe, 0, sizeof(*probe));
+    probe->identity = UINT64_C(0x4152434f53535452);
+    ASSERT_TRUE(fixture_init_mode(&probe->a, true));
+    ASSERT_TRUE(fixture_init_mode(&probe->b, true));
+
+    probe->source = register_object(&probe->a, 5u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_NEQ(probe->source.index, UINT32_MAX);
+    ASSERT_EQ(probe->source.generation, 1u);
+    ASSERT_EQ(break_aspect_object_bind_identity(probe->a.store, probe->source, probe->identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(adopt_remote(probe->a.remote_a, probe->source));
+    ASSERT_EQ(break_aspect_replication_set_u32(probe->a.replication, probe->source, 2u, 61u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(probe->a.replication, 1u, 1024u, 512u),
+              BREAK_RUNTIME_OK);
+    memset(&witness, 0, sizeof(witness));
+    witness.connection_id = 1u;
+    witness.radius = 10.0f;
+    ASSERT_TRUE(break_aoi_compute(probe->a.index, &witness, 1u, NULL, &probe->a_aoi));
+    ASSERT_EQ(probe->a_aoi.enter_count, 1u);
+    ASSERT_EQ(break_aspect_replication_sync(probe->a.replication, 1u, &probe->a_aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(probe->a.sink.count, 1u);
+    probe->old_baseline_size = probe->a.sink.records[0].meta.size;
+    ASSERT_TRUE(probe->old_baseline_size <= sizeof(probe->old_baseline));
+    memcpy(probe->old_baseline, probe->a.sink.records[0].bytes, probe->old_baseline_size);
+    ASSERT_TRUE(memcmp(probe->old_baseline, "BRA2", 4u) == 0);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&probe->a.sink, 1u, &offset, probe->a.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe->a.remote_a, probe->source), 1u);
+    break_aoi_result_clear(&probe->a_aoi);
+
+    id = break_aspect_aoi_id(probe->source);
+    dirty.stay = &id;
+    dirty.stay_count = 1u;
+    ASSERT_EQ(break_aspect_replication_set_u32(probe->a.replication, probe->source, 2u, 62u),
+              BREAK_RUNTIME_OK);
+    sink_reset(&probe->a.sink);
+    ASSERT_EQ(break_aspect_replication_sync(probe->a.replication, 1u, &dirty, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(probe->a.sink.count, 1u);
+    probe->old_dirty_size = probe->a.sink.records[0].meta.size;
+    ASSERT_TRUE(probe->old_dirty_size <= sizeof(probe->old_dirty));
+    memcpy(probe->old_dirty, probe->a.sink.records[0].bytes, probe->old_dirty_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&probe->a.sink, 1u, &offset, probe->a.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_DIRTY);
+    ASSERT_EQ(break_aspect_get_u32(probe->a.remote_a, probe->source, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 62u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe->a.remote_a, probe->source), 2u);
+
+    sink_reset(&probe->a.sink);
+    ASSERT_EQ(break_aspect_object_retire(probe->a.replication, probe->source), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(probe->a.replication, probe->source));
+    ASSERT_EQ(break_aspect_replication_sync(probe->a.replication, 1u, &empty, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(probe->a.sink.count, 1u);
+    ASSERT_FALSE(break_aspect_object_retirement_pending(probe->a.replication, probe->source));
+    probe->old_destroy_size = probe->a.sink.records[0].meta.size;
+    ASSERT_TRUE(probe->old_destroy_size <= sizeof(probe->old_destroy));
+    memcpy(probe->old_destroy, probe->a.sink.records[0].bytes, probe->old_destroy_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&probe->a.sink, 1u, &offset, probe->a.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_DESTROY);
+    ASSERT_EQ(break_aspect_active_mask(probe->a.remote_a, probe->source), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe->a.remote_a, probe->source), 3u);
+
+    temporary = register_object(&probe->b, 5u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_NEQ(temporary.index, UINT32_MAX);
+    ASSERT_EQ(temporary.generation, 1u);
+    ASSERT_TRUE(adopt_remote(probe->b.remote_a, temporary));
+    ASSERT_EQ(break_aspect_object_destroy(probe->b.remote_a, temporary), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_retire(probe->b.replication, temporary), BREAK_RUNTIME_OK);
+    ASSERT_FALSE(break_aspect_object_retirement_pending(probe->b.replication, temporary));
+    probe->replacement = register_object(&probe->b, 6u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_EQ(probe->replacement.index, temporary.index);
+    ASSERT_EQ(probe->replacement.generation, 2u);
+    ASSERT_EQ(break_aspect_object_bind_identity(probe->b.store, probe->replacement,
+                                                probe->identity), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_set_u32(probe->b.replication, probe->replacement,
+                                               2u, 63u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(probe->b.replication, 1u, 1024u, 512u),
+              BREAK_RUNTIME_OK);
+    memset(&witness, 0, sizeof(witness));
+    witness.connection_id = 1u;
+    witness.radius = 10.0f;
+    ASSERT_TRUE(break_aoi_compute(probe->b.index, &witness, 1u, NULL, &probe->b_aoi));
+    ASSERT_EQ(probe->b_aoi.enter_count, 1u);
+    ASSERT_EQ(probe->b_aoi.enter[0], break_aspect_aoi_id(probe->replacement));
+}
+
+static void destroy_cross_store_repl(AspectCrossStoreReplProbe *probe)
+{
+    break_aoi_result_clear(&probe->a_aoi);
+    break_aoi_result_clear(&probe->b_aoi);
+    fixture_dispose(&probe->a);
+    fixture_dispose(&probe->b);
+}
+
+TEST(aspect_replication_cross_store_without_handoff_is_stale)
+{
+    AspectCrossStoreReplProbe probe;
+    BreakOnlineHandle found = {0u, 0u};
+    usize offset = 0u;
+    u8 kind = 0u;
+    u32 health = 0u;
+    prepare_cross_store_repl(&probe);
+    ASSERT_EQ(break_aspect_replication_sync(probe.b.replication, 1u, &probe.b_aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(probe.b.sink.count, 1u);
+    ASSERT_TRUE(consume_one_packet_expect(&probe.b.sink, 1u, &offset, probe.b.remote_a,
+                                          &kind, BREAK_RUNTIME_STALE));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(offset, probe.b.sink.count);
+    ASSERT_EQ(break_aspect_get_u32(probe.b.remote_a, probe.replacement, 2u, &health),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_identity(probe.b.remote_a, probe.replacement), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.b.remote_a, probe.replacement), 0u);
+    ASSERT_EQ(break_aspect_object_identity(probe.a.remote_a, probe.source), probe.identity);
+    ASSERT_EQ(break_aspect_object_find_identity(probe.a.remote_a, probe.identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == probe.source.index && found.generation == probe.source.generation);
+    ASSERT_EQ(break_aspect_get_u32(probe.a.remote_a, probe.source, 2u, &health),
+              BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(break_aspect_active_mask(probe.a.remote_a, probe.source), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.a.remote_a, probe.source), 3u);
+    destroy_cross_store_repl(&probe);
+}
+
+TEST(aspect_replication_cross_store_handoff_applies_fresh_baseline)
+{
+    AspectCrossStoreReplProbe probe;
+    BreakAoIResult stay = {0};
+    BreakAoIEntityId id;
+    BreakOnlineHandle found = {0u, 0u};
+    usize offset = 0u;
+    u8 kind = 0u;
+    u32 health = 0u;
+    prepare_cross_store_repl(&probe);
+    ASSERT_EQ(break_aspect_object_migrate_identity_across_stores(
+                  probe.a.remote_a, probe.source, probe.b.remote_a, probe.replacement,
+                  probe.identity), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(probe.a.remote_a, probe.source), 0u);
+    ASSERT_EQ(break_aspect_get_u32(probe.a.remote_a, probe.source, 2u, &health),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_find_identity(probe.a.remote_a, probe.identity, &found),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_identity(probe.b.remote_a, probe.replacement), probe.identity);
+    ASSERT_EQ(break_aspect_object_find_identity(probe.b.remote_a, probe.identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == probe.replacement.index &&
+                found.generation == probe.replacement.generation);
+    ASSERT_EQ(break_aspect_get_u32(probe.b.remote_a, probe.replacement, 2u, &health),
+              BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(break_aspect_active_mask(probe.b.remote_a, probe.replacement), 0u);
+    ASSERT_EQ(break_aspect_object_revision(probe.b.remote_a, probe.replacement), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.b.remote_a, probe.replacement), 0u);
+
+    ASSERT_EQ(break_aspect_replication_sync(probe.b.replication, 1u, &probe.b_aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(probe.b.sink.count, 1u);
+    ASSERT_TRUE(probe.b.sink.records[0].meta.size >= 4u &&
+                memcmp(probe.b.sink.records[0].bytes, "BRA2", 4u) == 0);
+    ASSERT_TRUE(consume_one_packet(&probe.b.sink, 1u, &offset, probe.b.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(offset, probe.b.sink.count);
+    ASSERT_EQ(break_aspect_get_u32(probe.b.remote_a, probe.replacement, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 63u);
+    ASSERT_EQ(break_aspect_active_mask(probe.b.remote_a, probe.replacement), UINT64_C(1) << 1u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.b.remote_a, probe.replacement), 1u);
+
+    ASSERT_EQ(break_aspect_apply(probe.a.remote_a, probe.old_baseline,
+                                 probe.old_baseline_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(probe.a.remote_a, probe.old_dirty,
+                                 probe.old_dirty_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(probe.a.remote_a, probe.old_destroy,
+                                 probe.old_destroy_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(probe.b.remote_a, probe.old_baseline,
+                                 probe.old_baseline_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(probe.b.remote_a, probe.old_dirty,
+                                 probe.old_dirty_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(probe.b.remote_a, probe.old_destroy,
+                                 probe.old_destroy_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_get_u32(probe.b.remote_a, probe.replacement, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 63u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.b.remote_a, probe.replacement), 1u);
+    ASSERT_EQ(break_aspect_object_find_identity(probe.b.remote_a, probe.identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == probe.replacement.index &&
+                found.generation == probe.replacement.generation);
+
+    id = break_aspect_aoi_id(probe.replacement);
+    stay.stay = &id;
+    stay.stay_count = 1u;
+    sink_reset(&probe.b.sink);
+    ASSERT_EQ(break_aspect_replication_sync(probe.b.replication, 1u, &stay, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(probe.b.sink.count, 0u);
+    destroy_cross_store_repl(&probe);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_replication_retire_validates_and_finalizes_without_connections);
     RUN_TEST(aspect_replication_retire_remove_failure_leaves_real_active);
@@ -1746,6 +1977,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_replication_gen2_baseline_without_remote_cutover_is_stale);
     RUN_TEST(aspect_replication_same_slot_explicit_cutover_applies_fresh_gen2);
     RUN_TEST(aspect_replication_different_slot_explicit_cutover_applies_fresh_epoch);
+    RUN_TEST(aspect_replication_cross_store_without_handoff_is_stale);
+    RUN_TEST(aspect_replication_cross_store_handoff_applies_fresh_baseline);
     RUN_TEST(aspect_replication_fragment_size_is_brfg_v1_bounded);
     RUN_TEST(aspect_replication_identity_survives_baseline_dirty_and_leave);
     RUN_TEST(aspect_replication_baselines_and_per_connection_dirty_masks);
