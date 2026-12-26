@@ -165,8 +165,8 @@ git commit -m "feat: allow per-connection aspect baselines"
 - Modify: `engine/apps/core_app/core_app_net_transport.c:451-500,1162-1190,3534-3556,4350-4368`
 - Test: `engine/tests/test_core_app_net_transport.c`
 - Create: `engine/tests/test_core_app_remote_aspect_level.cmake`
+- Create: `engine/tests/data/core_app_aspect_level.scenario`
 - Modify: `engine/CMakeLists.txt`（在 remote combat Aspect 测试后注册）
-- Reuse: `engine/tests/data/core_app_combat_reload.scenario`
 - Reuse: `engine/tests/test_core_app_remote_server_launch.cmake`
 - Reuse: `engine/tests/test_core_app_remote_launch.cmake`
 
@@ -188,6 +188,17 @@ ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x7409u
 
 - [ ] **Step 2: 写真实生产服务端→正式客户端 RED**
 
+先创建真正静止的 `engine/tests/data/core_app_aspect_level.scenario`。不能复用含 `1 key a 1` 的 `core_app_combat_reload.scenario`，否则位置 dirty 会让旧实现也重新收敛：
+
+```text
+core-app-scenario 1
+seed 12648430
+fixed-dt-ns 16666667
+1 level
+500 level
+620 quit
+```
+
 新建 `test_core_app_remote_aspect_level.cmake`，首行设置 `set(REMOTE_TEST_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")`，验证 `CORE_APP ASSET_DIR WORK_DIR TLS_CERT TLS_KEY`，清理并创建 WORK_DIR，预写空操作 readiness：
 
 ```cmake
@@ -197,7 +208,7 @@ set(ENV{CORE_APP_TEST_PSK}
 execute_process(
   COMMAND "${CMAKE_COMMAND}"
     -DCORE_APP=${CORE_APP} -DASSET_DIR=${ASSET_DIR}
-    -DSCENARIO=${REMOTE_TEST_SOURCE_DIR}/data/core_app_combat_reload.scenario
+    -DSCENARIO=${REMOTE_TEST_SOURCE_DIR}/data/core_app_aspect_level.scenario
     -DTRACE_FILE=${WORK_DIR}/server.trace -DPORT_FILE=${WORK_DIR}/server.port
     -DTLS_CERT=${TLS_CERT} -DTLS_KEY=${TLS_KEY}
     -DFIRE_REPORT=${WORK_DIR}/fire.report
@@ -285,7 +296,8 @@ TMPDIR=/dev/shm ctest --test-dir build-aspect-level-baseline \
 ```bash
 git add engine/apps/core_app/core_app_net_transport.c \
   engine/tests/test_core_app_net_transport.c \
-  engine/tests/test_core_app_remote_aspect_level.cmake engine/CMakeLists.txt
+  engine/tests/test_core_app_remote_aspect_level.cmake \
+  engine/tests/data/core_app_aspect_level.scenario engine/CMakeLists.txt
 git commit -m "fix: rebaseline aspect state after level changes"
 ```
 
