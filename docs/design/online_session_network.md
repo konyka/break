@@ -1129,3 +1129,14 @@ AOI/Session 的调用顺序是旧 Real 退休并完成 DESTROY，authority 注�
 `ecc11c99` 在 `test_break_online_aspect` 增加 `aspect_identity_migration_resets_nonzero_automatic_encoder_history` 与 `aspect_identity_migration_rejection_preserves_automatic_encoder_history`。探针先通过公开 `break_aspect_encode` 建立 epoch 1 baseline 和 epoch 2 DORMANT 的真实 high-water/hash，再覆盖同槽/异槽成功后的 fresh epoch 1，以及同槽错误下一代、异槽 used-target 失败后的原包重放和严格下一 epoch。BRA2 epoch 直接按既有 golden 的字节 28 验证，完整包比较和 apply 继续检查编码一致性。
 
 正确实现首次即为 direct **30/30**、focused **5/5**，没有生产 RED 或生产代码改动。临时保留目标 `encoder_epoch/hash` 时，同槽与异槽成功探针均 RED；临时在同槽拒绝分支清 source 历史时，保留探针 RED。生产文件恢复前后 SHA-256 均为 `f53da11847e074eea792c00c6e6d4f6458f344adf755d0a4d06965fa224f687b`，恢复后 **30/30**。这关闭的是此前 deferred Minor 的直接覆盖缺口，不新增自动迁移、跨 World、多连接协调或共享 live World 能力；完整门禁以状态文档实际收据为准。
+
+
+## 补充（2026-12-26）：Aspect 显式跨 Store 身份 handoff
+
+`145858cf` 新增 `break_aspect_object_migrate_identity_across_stores(source_store, source, target_store, target, identity)`。两个 Store 必须不同、由当前线程持有、启用 persistent identity 且 schema hash 相同；source/target 完整 handle 必须不同。相同 handle 会让旧 World 的 epoch 1 BRA2 在目标 Store 看似合法，因此直接 REJECTED。source gen max 返回 OVERLOAD，used target/双 Store 任一处 live-id 冲突返回 REJECTED，旧 target generation 返回 STALE。所有校验先于任一 Store 写入，失败保持两个 Store 的身份、值、active/revision、record/encoder 历史、generation 和 schema 状态不变。
+
+成功按 destroy 规则退休 source，并整体初始化 target：只延续非零 id，不搬值、active/revision、record 或 automatic encoder 历史。target 从无可读值和全零 fresh 状态开始，随后由所属 World 的 authority 发送 BRA2 epoch 1 baseline。旧 source 包不会命中不同 target handle；主验收中为 STALE，若 source handle 在目标 Store 属于其它 live 对象，则按既有身份冲突返回 INVALID，两种情况都不得修改 replacement。
+
+`d0fa9310` 用两组独立 scheduler/remote 验证 no-handoff 负例和 handoff 主路径：未切换时 gen2 baseline STALE；切换后 health=63、record epoch=1，旧 BASELINE/DIRTY/DESTROY 在两个 remote Store 都失效，后续 STAY 无重复发送。`6954240f` 使用两个独立真实 AUTH/BRFG/TCP Session/socket：replacement 到达未 drain 时值/epoch 不变，drain 后 health=63、signed=-63、epoch=1；第一条连接保存的旧 BASELINE/DESTROY 经第二条真实 socket 重放均被拒绝，最终 applied=3、rejected=2、drained=5。
+
+direct **35/35**、replication **25/25**、Session **19/19**、focused **5/5**。相同-handle 变异为 **34 PASS + 1 FAIL / 35**，Session 误计 applied 变异为 **16 PASS + 3 FAIL / 19**，均按原 SHA-256 恢复。本项只交付单 owner 应用显式编排的身份 handoff，不交付值/状态/schema 转换、自动/多连接协调、跨进程事务、core_app 自动换 World、共享 live World 或完整 CryENGINE parity。最终门禁和远端结果以状态文档实际收据为准。

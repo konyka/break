@@ -883,3 +883,14 @@ Task 1 先以缺少两个公开 API 的编译 RED 开始，再实现到 direct *
 `ecc11c99` 将 direct Store 覆盖补至 **30/30**。新增探针不复用 AOI scheduler 的显式 epoch，而是直接调用 automatic wrapper 建立 epoch 1/2 历史：成功时证明同槽 source 和异槽旧 target 的 encoder 历史都不会污染 fresh BRA2 epoch 1；失败时证明错误 generation 和 used-target 拒绝不会清 source/target high-water/hash。公开重放、下一自动包、完整字节和 apply 是观察边界，没有增加 test-only getter。
 
 未修改生产实现，初始 direct/focused 为 **30/30、5/5**。两类区分性变异均得到预期 RED，生产源码按原 SHA-256 恢复后重回 **30/30**。本项只补终审 Minor 的证据，不改变“不搬 encoder/epoch/ghost/dirty 状态”的设计，也不关闭自动/跨 World 迁移、多连接协调或共享 live World。
+
+
+## 补充（2026-12-26）：跨独立 Store 的显式身份 handoff
+
+`145858cf` 把现有同 Store 身份切换扩展为独立双 Store 原语，但保留 fresh-lifecycle 边界。API 要求两个 Store 都由当前 owner 线程持有、schema hash 相同且 persistent identity 开启；target 必须与 source 的完整 handle 不同。两个 Store 都扫描全部 live 槽排除 id 冲突，target 必须 unused 且 generation 不属于旧退休代，source gen max 不能退休时返回 OVERLOAD。所有失败在首次写入前返回。
+
+提交只退休 source 并初始化 target，不复制值、ghost/dirty、active/revision、record 或 automatic encoder 历史。新 target 从 BRA2 epoch 1 baseline 开始；不同 handle 是旧 World epoch 1 重放隔离的必要条件。source Store 的 id 反查必须 STALE，target Store 只反查 replacement。
+
+两组 AOI 直接验收由 `d0fa9310` 交付，replication **25/25**。no-handoff fixture 独立拒绝 gen2 baseline；成功 fixture 先 handoff 再 sync，旧 BASELINE/DIRTY/DESTROY 在 A/B 两端都 STALE。初次“不退休 source”变异因旧 handle generation 已推进而未被旧 handle getter 捕获，补上 source Store `find_identity=STALE` 后精确得到 **24 PASS + 1 FAIL / 25**；恢复后 **25/25**。
+
+真实双 Session/socket 验收为 **19/19**，到达/drain、旧包拒绝和计数见 `online_session_network.md` 及状态文档。本项不是共享 live World、自动迁移或跨 World 状态持久化，多连接仍须应用分别显式编排。

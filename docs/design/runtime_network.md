@@ -727,3 +727,12 @@ Task 3 最终 direct Session **18/18**，发送序列精确为 BASELINE/DESTROY/
 `ecc11c99` 用公开 Store API 直接建立非零 automatic high-water/hash，并验证成功迁移后目标第一次自动 BRA2 baseline 的 epoch 为 1；同槽和异槽都覆盖，异槽目标在退休前也具有非零历史。失败路径分别覆盖同槽错误下一代与异槽 used target：source/target 的最近自动包仍可按同 epoch 逐字节重放，下一次自动编码继续使用原序列，身份、health、active/revision、record epoch 和 schema hash 不变。
 
 direct **30/30**、focused **5/5** 在未改生产代码时通过；保留目标历史和拒绝时清 source 历史两类临时变异分别使对应探针 RED，恢复后源码 SHA-256 与基线一致。这不是自动 epoch 所有权规则的变更，也不是自动/跨 World 迁移；AOI scheduler 的显式 per-attempt high-water 和真实 Session 顺序均不变。
+
+
+## 补充（2026-12-26）：Aspect 跨 Store handoff 的 owner/drain 边界
+
+`break_aspect_object_migrate_identity_across_stores` 由 `145858cf` 交付。它不接收网络包、不选择 Session、不切换 authority，只在同一 owner 线程上对两个独立 Store 做完整预校验后的原子身份切换。同 schema hash、不同完整 handle、双 Store 全槽 id 唯一性和 target generation 都是前置条件；source gen max、used target、schema mismatch 和任一 owner/config 错误均不产生写入。
+
+target 只继承 id，值、active/revision、record 与 automatic encoder 历史清零。应用必须先 handoff，再让目标 World 的 authority 经既有 AOI/BRFG/Session 发送 fresh BRA2 epoch 1 baseline。网络到达仍只进入 completion queue，owner drain 才 apply；旧 World 的包由不同 handle 和既有身份冲突检查隔离，不能改写 replacement。
+
+direct **35/35**、AOI **25/25**、真实双 socket Session **19/19**。真实路径最终 applied=3、rejected=2、drained=5，旧包到达但 drain 前不改变新值。该能力不修改 Snowflake，不提供自动/多连接协调、跨进程事务、状态/schema 转换、core_app 自动换 World 或共享 live World。
