@@ -2011,3 +2011,12 @@ focused 普通与 Clang ASan+UBSan+LSan 均 **6/6 PASS**；直接 fuzz 2000 次�
 验证补充（2026-12-26）：上一追加段关于“生产服务端/生产客户端专用 Aspect 回路 NOT RUN”的时点边界已收窄。既有生产 projectile 三进程测试原本就覆盖生产双端 BRA1 Aspect；新增 `test_core_app_network_remote_projectile_production_aspect_identity` 在同一拓扑上交付 BRA2 身份验收。生产 remote 从线上学习 source/target id 1/2，默认四项继续 BRA1 且身份 0/0。launcher 未接线和 remote opt-in 缺失两种 RED 均已实测，恢复后新旧 **2/2 PASS（2.69 秒）**。
 
 这只关闭固定对象的本地生产双端身份回路缺口，不关闭动态 Aspect id、跨 World/跨 handle 迁移、共享 live World、跨机、公网、实体平台、QNX、`#326` 或完整 CryENGINE parity。完整门禁与远端结果以 `docs/Implementation_Status.md` 为准。
+
+
+## 补充（2026-12-26）：只关闭 Aspect AOI Real 本地 generation 退休
+
+`1a75065f` 交付 `BreakAspectReplication` 的显式两阶段退休，`c400df77` 与 `585b59bc` 交付多连接、失败、BRA2 和真实 AUTH/BRFG/TCP Session 验收。retire 先退出空间索引并安排每连接 DESTROY，再在全部可见连接收尾后销毁本地 Store generation；pending DORMANT 会升级为 DESTROY，预算/发送失败和未完成的其他连接会保留 pending，disconnect 可解除该连接的阻塞。
+
+因此，本线不再缺少上述**本地 AOI Real generation 的显式退休生命周期**。远端 DESTROY 仍只清 active mask，BRA2 identity/find_identity 保留原 handle；gen2 槽位复用要求远端显式 adopt，不是远端 generation 或身份迁移。直接 **21/21** 与真实 Session **16/16** 的详细 RED/GREEN、变异和门禁证据见 `docs/Implementation_Status.md` 及对应设计文档。
+
+仍开放：**Aspect 跨 World/跨 handle 迁移与共享 live World**。本项也不提供 core_app 自动退休、动态身份分配、权威 simulation 合并、跨机/公网/实体平台验收或完整 CryENGINE parity；QNX 与 `#326` 不因此关闭。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

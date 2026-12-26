@@ -1098,3 +1098,16 @@ macOS Snowflake 精确选择的本地注册由 77 增至 **79**，两个新 CTes
 此前生产 projectile 场景已经覆盖同一生产双端拓扑的 BRA1 Aspect apply/drain、health 和 BRCE 收敛；本节补的是该拓扑的 BRA2 身份证据，而不是首次出现任何生产双端 Aspect 回路。原 default/reload/inflight/lethal 继续默认 BRA1，新增身份统计必须为 0/0，新项必须为 1/2，并绑定同一完整最终 stats 行检查。
 
 TDD 中，launcher 未接线时新项功能完成但身份 0/0，按预期 RED；接线后新旧 **2/2 PASS**。临时只关闭生产 remote 的身份开关，服务端 BRA2 使接收端 `runtime returned INVALID`，新项 RED；精确恢复后再次 **2/2 PASS（2.69 秒）**。CI Snowflake 选择由 79 增至 **80**。完整门禁和远端结果以 `docs/Implementation_Status.md` 实际记录为准；动态迁移、共享 live World、跨机和完整 parity 仍开放。
+
+
+## 补充（2026-12-26）：Aspect AOI Real 两阶段退休与真实 Session 验收
+
+`1a75065f` 在既有 `BreakAspectReplication` 上交付 `break_aspect_object_retire` 与 `break_aspect_object_retirement_pending`；`c400df77` 和 `585b59bc` 分别补充多连接/失败/BRA2 直接验收和真实 AUTH/BRFG/TCP Session 验收。BRA1/BRA2、BRFG、消息 ID、record epoch/hash、远端 DESTROY 语义和固定 Snowflake 均未改变。
+
+第一阶段只在 owner 线程启动退休：非法 handle 返回 `INVALID`，未知、已完成或旧 generation 返回 `STALE`，重复 retire 幂等返回 `OK`。对象先移出空间索引，移除失败则保持 active；随后 Real 标记 retiring，普通 setter/`set_flags` 返回 `STALE`，旧 AOI enter/stay 不能重新建立 baseline。每个已发送 baseline 的连接把 pending leave 武装为 DESTROY，已有 DORMANT 也升级为 DESTROY；尚未发送 baseline 的 Ghost 直接清零。
+
+第二阶段复用既有 sync、预算、分片和重试路径发送 DESTROY。预算不足或发送回调失败保留 pending；一个连接完成后不为另一个连接重复发送。只有所有仍连接 Ghost 都没有 `baseline_sent` 和 `pending_leave` 时，最终扫描才销毁本地 Store 对象并清 Real；disconnect 清 Ghost 后也执行该扫描。扫描不分配内存，sync 错误返回不执行最终扫描。发送回调次数与对端成功 apply 次数分开记账，既有部分发送/失败后重试仍不冒充 exactly-once。
+
+直接验收最终为 replication **21/21**，覆盖无连接立即完成、空间移除失败、可见/不可见连接、DORMANT 升级、每连接独立失败与重试、disconnect、多 Real 预算恢复、旧 gen1 包和 gen2 显式 adopt 边界。真实 Session 验收最终为 **16/16**，其中 BRA1/BRA2 单连接用例穿过真实 AUTH、AOI scheduler、BRFG/TCP socket、bridge completion 和 owner drain：网络到达但尚未 drain 时远端值/active mask/identity 不变，drain 后 active mask 清零；双真实 socket 用例证明 A 完成后 B 未 sync 时本地仍 pending，B close 后再显式 replication disconnect 才完成。Task 1 的新 API 编译 RED、Task 2 的四项生产变异 RED/恢复 GREEN、Task 3 的双连接真实 socket 变异 RED/hash 恢复 GREEN 均留有实际记录。
+
+这里退休的是**权威本地 generation**，不是远端 generation 或持久身份迁移。远端 DESTROY 仍只清 active mask，BRA2 identity/find_identity 保留原 handle；本地最终完成后的 gen2 槽位复用不会让远端自动 adopt gen2，旧 gen1 包仍为 `STALE`。跨 World/跨 handle 迁移、共享 live World、core_app 自动退休、权威 simulation 合并和完整 CryENGINE parity 仍开放。本切片的本地最终门禁按实际结果记入 `docs/Implementation_Status.md`，远端推送和工作流结果不预写。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

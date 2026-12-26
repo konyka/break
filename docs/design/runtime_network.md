@@ -700,3 +700,12 @@ remote 仍只有 owner `break_aspect_session_drain` 一个 apply 入口。它 pr
 证据分属两个拓扑：生产服务端/独立客户端的 id 1/2 回路（Task 2 新旧 **2/2 PASS，48.47 秒**），以及 canonical peer/生产 remote 或公共组件 driver 的自定义 id 回路（Task 3 direct **10/10**、原 focused **10/10 PASS，32.08 秒**）。Task 1 transport **190/190**、focused **2/2 PASS（10.84 秒）**。最终修正后的 `combat_aspect_identity_ready` 对启用/未启用生产 remote 使用相同 post-ready prelude 和完整 BRA2；启用方学习 target **2464388554683811993**，source 仍为 0，applied/drained=1/1、duplicates=1、epoch=1、health=93、convergences=1。未启用方 `errors=1`，保留 World applied=1、combat shots=1、damage=1、health=93，Aspect receiver 统计、投影和身份则全为 0；首个 completed packet 在任何 Aspect commit 前失败会回收半初始化 receiver。直接首包 disabled-open 返回 INVALID 且 receiver=NULL。默认 BRA1 回归继续通过。
 
 本地 CI 选择为 **79**，两个新增 CTest 注册与 **1/1** 语义合同已验证，远端工作流 **NOT RUN**。Task 4 的 sanitizer、全量、fuzz、七项合同和 HEAD archive 只按实际结果记录于 `docs/Implementation_Status.md`；全进程 Snowflake/core_app TSan **NOT RUN**。动态分配、跨 World/跨 handle 迁移、共享 live World、Runtime Core 新消息映射与权威合并仍开放；生产服务端/生产客户端专用 Aspect 回路、跨机、实体平台、QNX、`#326` 和完整 CryENGINE parity 均未由本项交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：Aspect 退休的 owner 与真实 socket 边界
+
+`break_aspect_object_retire`、pending 查询、每连接 sync 和 disconnect 都遵守 `BreakAspectReplication` 的 owner-thread 规则。退休安排与最终 Store destroy 均在 owner 路径完成，不新增线程、锁或运行期分配。网络回调仍只负责既有 BRFG 重组和 completion 排队；远端 aspect store 仍只能由 owner 调用 `break_aspect_session_drain` 修改。
+
+真实 Session 验收使用现有 Snow acceptor/reactor、AUTH、AOI scheduler、BRFG 编码和 TCP socket。BRA1/BRA2 用例分别验证 baseline drain 后的值与身份、retire 后的 pending、DESTROY 实际到达但 drain 前的远端不变，以及 drain 后 active mask 清零而 BRA2 identity/find_identity 保留。双连接用例使用两个不同真实客户端 fd 和认证 connection key：A 的 DESTROY 发送、到达和 drain 不解除 B 的阻塞；B 的真实 socket close、aspect bridge close 和 replication disconnect 分别观察，只有最后一步清掉最终 Ghost blocker 并完成本地 Real。直接 replication **21/21**、真实 Session **16/16** 和既有 focused **5/5** 是各自层级的证据。
+
+这里完成的是本地 generation 的可重试退休，不是远端身份迁移或 World 所有权转移。远端 identity 不会自动改选 handle/adopt gen2，core_app 也没有自动退休调度；跨 World/跨 handle 迁移、共享 live World、Runtime Core 新消息映射、权威 simulation 合并和完整 CryENGINE parity 仍开放。全进程 Snowflake/core_app TSan 不在本切片声明范围内；本地 sanitizer、完整构建/CTest/fuzz 和合同结果以 `docs/Implementation_Status.md` 的实际记录为准，远端工作流不预写。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

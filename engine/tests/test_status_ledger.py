@@ -124,6 +124,7 @@ DELIVERED = (
     ('7333dc3e', 'core_app 权威映射的 BRWD/v2 生产发布'),
     ('af63fbea', 'Aspect 持久身份绑定与 BRA2 线上编码'),
     ('39dfa21a', 'core_app Aspect 持久身份生产启用'),
+    ('1a75065f', 'Aspect AOI Real 两阶段退休'),
 )
 OPEN = (
     'editor 的 aspect 接线',

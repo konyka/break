@@ -854,3 +854,14 @@ core_app 现在以独立、默认关闭的 `--aspect-identity` 使用既有 BRA2
 实测为 Task 1 transport **190/190**、focused **2/2（10.84 秒）**，Task 2 默认 BRA1/新 BRA2 回路 **2/2（48.47 秒）**，Task 3 direct **10/10**、当时 focused **10/10（32.08 秒）**。最终修正的 `combat_aspect_identity_ready` 配对在 level/combat source/target 已建立后发送同一完整 BRA2：启用方学习 target id 并保持 source id=0；未启用方 `errors=1`，保留 World applied=1、SHOT/DAMAGE 和 health=93，同时 Aspect initializations/applied/rejected/drained/projection/identities 全为 0。首个 completed packet 在任何 Aspect commit 前被拒绝会回收半初始化 receiver。CI 精确选择本地注册 **79**，两个新增名字注册 **2** 项，语义 **1/1 PASS**；远端执行 **NOT RUN**。
 
 本项不交付动态 id 分配、跨 World/跨 handle 自动迁移或共享 live World；gen2 复用仍不是跨 World 迁移。两种验收不冒充生产服务端/生产客户端专用 Aspect 回路，该组合 **NOT RUN**。跨机、实体平台、QNX、`#326`、全进程 core_app TSan 与完整 CryENGINE parity 也未关闭。Task 4 的本地最终门禁按实际输出记入 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：Aspect AOI Real 的两阶段退休调度
+
+`1a75065f` 为 `BreakAspectReplication` 增加显式退休入口和 pending 查询。retire 先把 Real 移出 AOI 空间索引，再标记 retiring 并逐连接安排控制记录；AOI 查找只接受 active Real，因此旧 enter/stay 输入不会复活正在退休的对象。普通 scope leave 仍只产生既有 DORMANT/DESTROY 控制，不自行退休本地 handle；显式 retire 则会把可见 Ghost 的 pending DORMANT 升级为 DESTROY，并清除从未收到 baseline 的 Ghost。
+
+最终化是独立的第二阶段。每个连接的 DESTROY 仍经既有 encode/fragment/budget/send 路径推进，只有完整成功才清该 Ghost；预算和回调失败保留可重试状态。每次完整成功 sync 和 disconnect 后扫描所有 retiring Real，只有所有相关连接均不再阻塞时才执行 Store destroy 和 Real 清理。多连接、多 Real、callback 失败、预算恢复和 disconnect 的直接回归合计 **21/21**；真实 Session/socket 回归合计 **16/16**。
+
+Task 1 先以缺少两个公开 API 的编译 RED 开始，再实现到 direct **17/17** 和 focused **5/5**。Task 2 的新行为在既有生产实现上直接 GREEN，随后分别对“只扫描首连接、disconnect 不扫描、超预算误记 sent、DESTROY 清 BRA2 身份”做临时变异，均取得预期 RED，按原 SHA-256 恢复后回到 **21/21**。Task 3 的真实双 socket 用例对“只扫描首连接”变异取得 A 完成后过早本地退休的 RED，精确恢复后回到 **16/16**。这些变异均未提交。
+
+本切片不改变 BRA1/BRA2 字节、BRFG、schema hash、record epoch 或远端 apply。本地 Store generation 的最终退休与远端身份生命周期必须分开理解：远端 DESTROY 清 active mask 而保留 BRA2 identity，本地 gen2 复用不等于远端自动 adopt，更不提供跨 World/跨 handle 迁移。core_app 没有自动调用退休 API；共享 live World、权威 simulation 合并、完整资产链和完整 CryENGINE parity 继续开放。Task 4 本地门禁和最终 HEAD archive 只按实际结果记录于 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
