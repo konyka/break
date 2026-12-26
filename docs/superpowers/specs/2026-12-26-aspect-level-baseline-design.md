@@ -12,7 +12,7 @@ core_app 换级当前只 rebaseline World、projectile 和 combat，并使远端
 
 ## 方案比较
 
-### 采用：每连接强制 baseline + core_app pending 接线
+### 采用：每连接强制 baseline + core_app 水位接线
 
 新增窄复制 API，只修改指定连接的 ghost 发送状态。core_app 按连接保存换级请求，在下一次正常 AOI sync 消费。复用现有预算、分片、发送失败重试和 Session drain，不改变 wire。
 
@@ -40,21 +40,23 @@ BreakRuntimeError break_aspect_replication_force_baseline(
 
 ## core_app 接线
 
-`CoreAppNetTransport` 保存最高已见 Aspect level 和每连接 pending level：
+`CoreAppNetTransport` 保存最高已见 Aspect level 和每连接 `aspect_synced_level` 水位，不增加待处理队列：
 
-1. 初次见到非零 level 只初始化跟踪，不额外强制；新连接仍由既有首次 baseline 覆盖。
-2. 更高 level 到达时，为当时每个 `aspect_open` slot 记录 pending level；未打开 slot 不记录，迟到连接仍走首次 baseline。
-3. 每个 slot 正常 Aspect sync 前，若 pending 非零则调用强制 API。调用成功才清 pending；失败保留到下一 tick，避免部分连接成功后重复请求。
-4. close 清 pending。更高 level 再次到来只更新尚未消费的 pending level；旧 level 或相等 level 不触发。
+1. 初次见到非零 level 只初始化全局跟踪，不额外强制；新连接的每 slot 水位为 0，仍由既有首次 baseline 覆盖，并在正常 sync 时记录当前水位。
+2. 更高 level 到达只更新全局最高值，不逐 slot 立即编码或发送；未打开 slot 没有水位，迟到连接仍走首次 baseline。
+3. 每个 slot 正常 Aspect sync 前，若水位非零且低于全局 level，则调用强制 API。API 成功后立即把水位推进到全局 level；实际预算不足或发送失败由既有 `baseline_sent=false` 在后续 sync 重试，不重复 force。
+4. close 将水位归零。更高 level 再次到来只改变全局值；旧 level 或相等 level 不触发。
 5. 该接线由 transport tick 的 `level_generation` 驱动，同时覆盖是否启用 World replication 的 Aspect/combat 配置，不依赖 Runtime World adapter 是否已确认换代。
 
 ```mermaid
 flowchart TD
     L[Core tick 提供更高 level_generation] --> M[记录最高已见 level]
-    M --> P[为当前每个 open Aspect slot 写 pending level]
-    P --> S[下一次该连接正常 AOI sync]
-    S --> F[force_baseline: 仅清 baseline_sent]
-    F --> B[现有 publish 编码完整 active BRA2 baseline]
+    M --> S[下一次该连接正常 AOI sync]
+    S --> W{slot 水位低于全局 level?}
+    W -->|是| F[force_baseline: 仅清 baseline_sent]
+    F --> U[推进 slot 水位]
+    U --> B[现有 publish 编码完整 active BRA2 baseline]
+    W -->|否；发送失败重试| B
     B --> R{预算与发送结果}
     R -->|未发送或失败| S
     R -->|全部发送| C[既有 ghost 提交 baseline_sent/dirty]
@@ -70,8 +72,8 @@ sequenceDiagram
     participant S as Snowflake/BRFG Session
     participant V as Remote Aspect Store
 
-    C->>R: level N+1；A pending，B 不受影响（direct）
-    R->>R: force_baseline 仅重置 A ghost 发送状态
+    C->>R: level N+1；更新最高已见值
+    R->>R: A 水位较低；force_baseline 仅重置 A ghost 发送状态
     C->>R: 正常 sync(STAY, budget)
     R->>S: 完整 active baseline，新的 record epoch
     Note over V: 包到达但尚未 drain，不提前推进投影 record
