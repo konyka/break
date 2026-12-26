@@ -12,7 +12,7 @@
 
 ### 采用：武器描述符 + Session 入口收窄 + kernel hitscan 居中封顶
 
-`BreakKernelWeaponDesc` 持有权威值。Session 在分支前收窄本地 request，使 server-origin 重建、pending projectile 和事件镜像都使用同一上界；`break_kernel_combat_fire` 在调用 hit provider 前再次封顶，覆盖不经过 Session 的本地宿主。
+`BreakKernelWeaponDesc` 持有权威值。Session 在分支前收窄本地 request，使 server-origin 重建使用同一上界；`break_kernel_combat_fire` 在调用 hit provider 前再次封顶，覆盖不经过 Session 的本地宿主。
 
 ### 不采用：仅 Session range 回调
 
@@ -56,7 +56,6 @@ flowchart TD
     B -->|hitscan| O[服务端起点/方向重建]
     O --> R[kernel 在 raycast 前再次封顶]
     B -->|projectile| P[既有服务端 speed/lifetime 发射]
-    M --> E[SHOT/pending/IMPACT 镜像使用收窄后的 request]
 ```
 
 ### Hitscan
@@ -68,7 +67,7 @@ flowchart TD
 
 ### Projectile
 
-- 分支前收窄后的 request 用于 server-origin 瞄准点、pending 记录和 SHOT/IMPACT 镜像，客户端超大值不会原样进入权威事件。
+- 分支前收窄后的 request 用于 server-origin 瞄准点重建；BRPJ/BRCE 没有独立 `max_distance` 字段，不得虚构事件镜像射程断言。方向测试应直接比较 BRPJ SPAWN 的服务端 initial direction。
 - 实际飞行仍由既有 `BreakCombatProjectileConfig.speed`、`speed_scale`、`lifetime` 和服务端继承速度决定；本切片不新增第二套 projectile 距离积分或把 max_distance 换算成 lifetime。
 - 因而客户端提高 max_distance 不能延长 projectile 生存时间或命中距离。若未来需要逐武器 projectile 射程，应另设独立规格。
 
@@ -89,7 +88,7 @@ core_app 唯一武器显式设置 `max_distance=2000.0f`，与现有正式 remot
 ### Session 两条路径
 
 - hitscan 无 server-origin 与有 server-origin 各覆盖大值封顶、小值不放大；有 origin 的旧重建长度大于上界时，provider 仍只能看到上界。
-- projectile 使用超大客户端值，pending/事件镜像不大于权威值；推进超过服务端 lifetime 后仍 EXPIRE，不能靠客户端值继续命中。既有 spread、起点篡改、伤害、死亡、库存和 replay 用例保持通过。
+- projectile 使用超大客户端值和不同的客户端/服务端起点，BRPJ SPAWN initial direction 必须对应收窄后的声称点；推进超过服务端 lifetime 后仍 EXPIRE，不能靠客户端值继续命中。既有 spread、起点篡改、伤害、死亡、库存和 replay 用例保持通过。
 - core_app 检查武器描述符显式 2000，并运行现有生产 hitscan/projectile/remote fire 组合。无需为测试增加生产 CLI。
 
 ### 最终门禁与文档
