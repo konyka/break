@@ -2139,3 +2139,12 @@ if (cap < 32u) cap = 32u;
 - QUIC Weak Network run `45135178436`：completed/success（4 个独立场景）。
 - Proton run `45137309048`：success，artifact 上游 run-id=`45135178298`（即本提交的 windows-d3d12），`device_contract=77`、`pipeline_contract=77`，仅表示兼容通道，不是 GPU 或原生 D3D12 通过。同 SHA 另一 Proton run `45135718032` 的上游为更早的 `45134413135`，不作为本提交证据。
 - qemu-user 下 fork 后创建线程的挂起和无关 Windows 平台/GPU 问题仍未解决。本收据提交自身触发的工作流结果不在此预写。
+
+
+## 补充（2026-12-26）：POSIX TMPDIR 与短缓冲区测试前置条件
+
+当前 POSIX `test_tmp`/`test_tmp_root` 使用非空 `TMPDIR`，未设置或为空时才默认 `/tmp`；不会为了缩短路径改换临时根。长叶名仍在该根下使用 FNV-1a 紧凑名称，但调用方的缓冲区必须同时容纳根目录、叶名和 NUL；根本身已超出容量时按既有 `TEST PATH TRUNCATED` 失败，不能靠哈希叶名绕过。
+
+`test_fork_deadline` 的 32 字节紧凑回退用例只验证叶名去重，因此在该用例内暂设 `TMPDIR=/tmp`，保存并恢复原环境，再使用 512 字节缓冲验证原始 `TMPDIR` 仍被采用。它不是要求整个进程或 CI 全局改用短路径，也不屏蔽根目录过长时的失败。旧用例在本机 49 字节默认 `TMPDIR` 下实际中止；修正后默认环境与未设置 `TMPDIR` 两种运行均通过，未改动共享 helper 或产品代码。
+
+普通临时文件路径也不能假定 48/64 字节足以容纳任意根目录。scene、script、Lua、hotreload、IPC、net replication、asset 和 profiler 的普通路径缓冲区现与 helper 一样使用 512 字节；IPC 保存实际目录的二级缓冲同步扩大，sun_path 与 Lua 长路径边界构造不变。两套后端最初各有同 9 项因默认长 `TMPDIR` 中止，修正后默认环境的定向回归均为 **9/9 PASS**。CI 的短 `TMPDIR=/tmp` 仍用于有界 socket 路径和可复现环境，但不替代本机长根目录验证。

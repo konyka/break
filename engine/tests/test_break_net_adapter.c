@@ -495,6 +495,29 @@ TEST(break_net_adapter_event_queue_full_releases_owned_packet)
     break_net_reactor_destroy(reactor);
 }
 
+TEST(break_net_adapter_control_queue_overflow_fails_instead_of_losing_close)
+{
+    BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
+    BreakNetReactor *reactor = break_net_reactor_create(&config);
+    BreakNetEvent event = {0};
+    size_t i;
+
+    ASSERT_NOT_NULL(reactor);
+    for (i = 0u; i < BREAK_NET_EVENT_QUEUE_CAPACITY; ++i) {
+        ASSERT_TRUE(break_net_reactor_enqueue_opened_for_test(reactor, (uint64_t)i + 1u));
+    }
+    ASSERT_FALSE(break_net_reactor_enqueue_close_for_test(reactor, 42u));
+    ASSERT_EQ(break_net_reactor_state_for_test(reactor), 5);
+    for (i = 0u; i < BREAK_NET_EVENT_QUEUE_CAPACITY; ++i) {
+        ASSERT_EQ(break_net_reactor_poll_event(reactor, &event), BREAK_NET_EVENT_OK);
+        ASSERT_EQ(event.type, BREAK_NET_EVENT_CONNECTION_OPENED);
+        ASSERT_EQ(event.connection_key, (uint64_t)i + 1u);
+        break_net_event_release(&event);
+    }
+    ASSERT_EQ(break_net_reactor_poll_event(reactor, &event), BREAK_NET_EVENT_EMPTY);
+    break_net_reactor_destroy(reactor);
+}
+
 TEST(break_net_adapter_close_preserves_opened_when_queue_wraps)
 {
     BreakNetReactorConfig config = break_net_test_config(BREAK_NET_DRIVE_STEP);
@@ -2927,6 +2950,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(break_net_adapter_new_connection_failure_releases_identity_slot);
     RUN_TEST(break_net_adapter_event_queue_fifo_and_payload_ownership);
     RUN_TEST(break_net_adapter_event_queue_full_releases_owned_packet);
+    RUN_TEST(break_net_adapter_control_queue_overflow_fails_instead_of_losing_close);
     RUN_TEST(break_net_adapter_close_preserves_opened_when_queue_wraps);
     RUN_TEST(break_net_adapter_event_hook_reports_queued_and_dropped_events);
     RUN_TEST(break_net_adapter_test_events_carry_explicit_epoch);

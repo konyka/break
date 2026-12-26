@@ -186,6 +186,9 @@ bool break_net_reactor_close_if_epoch(BreakNetReactor *reactor,
  * identity, never the payload; it may poll the reactor but must not block.
  * Typical use: forward a notice to the runtime message bus so the owner
  * learns about network events from the same queue as everything else.
+ * If a lifecycle event cannot be queued without evicting another lifecycle
+ * event, the reactor enters FAILED instead of silently losing that event;
+ * already queued lifecycle events retain their order and remain drainable.
  * Set it before start or while no step is running; NULL removes it. False
  * for a NULL reactor. */
 typedef struct BreakNetEventInfo {

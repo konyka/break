@@ -2499,6 +2499,90 @@ TEST(aspect_cross_store_state_handoff_rejection_is_atomic)
     destroy_cross_store_probe(&probe);
 }
 
+static void assert_exhausted_target_migration_rejected(bool across_stores)
+{
+    AspectMigrationFixture source;
+    AspectMigrationFixture target;
+    AspectMigrationRecord same_store_target;
+    AspectAutomaticHistoryTracker source_history;
+    BreakAspectStore *target_store;
+    BreakAspectStore *target_authority;
+    BreakOnlineHandle target_handle = {1u, UINT32_MAX};
+    BreakAspectTestSlotState before;
+    BreakAspectTestSlotState after;
+    BreakRuntimeError migration_result;
+    u8 old_packet[256];
+    u8 fresh_packet[256];
+    usize old_size = 0u;
+    usize fresh_size = 0u;
+
+    ASSERT_TRUE(make_migration_fixture(&source, 0u, 1u));
+    init_cross_store_history(&source, &source.source, &source_history);
+    if (across_stores) {
+        ASSERT_TRUE(make_migration_fixture(&target, target_handle.index,
+                                           target_handle.generation));
+        target_store = target.remote;
+        target_authority = target.authoritative;
+    } else {
+        ASSERT_TRUE(prepare_migration_record(source.authoritative, source.remote,
+                                             target_handle, UINT64_C(48),
+                                             &same_store_target));
+        target_store = source.remote;
+        target_authority = source.authoritative;
+    }
+    ASSERT_EQ(break_aspect_test_force_identity(target_store, target_handle,
+                                               source.source.identity), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_test_force_identity(target_authority, target_handle,
+                                               source.source.identity), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_encode_with_epoch(target_authority, target_handle,
+                                              UINT64_C(1) << 1u,
+                                              BREAK_ASPECT_BASELINE, 7u,
+                                              old_packet, sizeof(old_packet), &old_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_destroy(target_store, target_handle), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_test_slot_state(target_store, target_handle.index, &before),
+              BREAK_RUNTIME_OK);
+
+    if (across_stores) {
+        migration_result = break_aspect_object_migrate_identity_across_stores(
+            source.remote, source.source.handle, target_store, target_handle,
+            source.source.identity);
+    } else {
+        migration_result = break_aspect_object_migrate_identity(
+            source.remote, source.source.handle, target_handle, source.source.identity);
+    }
+    if (migration_result == BREAK_RUNTIME_OK) {
+        ASSERT_EQ(break_aspect_set_u32(target_store, target_handle, 2u, 7u),
+                  BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_encode_with_epoch(target_store, target_handle,
+                                                  UINT64_C(1) << 1u,
+                                                  BREAK_ASPECT_BASELINE, 1u,
+                                                  fresh_packet, sizeof(fresh_packet),
+                                                  &fresh_size), BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_apply(target_store, fresh_packet, fresh_size),
+                  BREAK_RUNTIME_OK);
+    }
+    ASSERT_EQ(break_aspect_apply(target_store, old_packet, old_size), BREAK_RUNTIME_STALE);
+    ASSERT_EQ(migration_result, BREAK_RUNTIME_OVERLOAD);
+    ASSERT_EQ(break_aspect_test_slot_state(target_store, target_handle.index, &after),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(&before, &after, sizeof(before)) == 0);
+    ASSERT_EQ(break_aspect_object_identity(target_store, target_handle), 0u);
+    assert_cross_store_history(&source, &source_history);
+    destroy_migration_fixture(&source);
+    if (across_stores) destroy_migration_fixture(&target);
+}
+
+TEST(aspect_identity_migration_rejects_exhausted_target_generation)
+{
+    assert_exhausted_target_migration_rejected(false);
+}
+
+TEST(aspect_cross_store_handoff_rejects_exhausted_target_generation)
+{
+    assert_exhausted_target_migration_rejected(true);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_health_delta_has_hand_derived_mask_and_varint);
     RUN_TEST(aspect_malformed_delta_never_partially_mutates_remote);
@@ -2539,4 +2623,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_cross_store_state_handoff_zero_length_and_dormant);
     RUN_TEST(aspect_cross_store_state_handoff_supports_different_value_strides);
     RUN_TEST(aspect_cross_store_state_handoff_rejection_is_atomic);
+    RUN_TEST(aspect_identity_migration_rejects_exhausted_target_generation);
+    RUN_TEST(aspect_cross_store_handoff_rejects_exhausted_target_generation);
 TEST_MAIN_END()

@@ -1151,3 +1151,8 @@ direct **35/35**、replication **25/25**、Session **19/19**、focused **5/5**�
 handoff 后 active 值在 target 立即可读，但 record epoch 为 0。目标 authority 仍可发送不同 baseline 值，现有 apply 会提交 baseline；API 不同步 authority、不保证双方自动一致。`1eeda199` 将真实双 socket 测试参数化：原身份路径 baseline 前无值，状态路径 health=63、signed=-63、active mask 已接续而 record/revision 为 0；到达未 drain 时 record 不变，drain 后 record=1、revision=0。旧包 applied/rejected/drained 计数和后续 STAY 完全共用。
 
 direct **39/39**、Session **20/20**、focused **5/5**。漏拷值变异为 **36 PASS + 3 FAIL / 39**，误复制 record/encoder 为 **37 PASS + 2 FAIL / 39**，屏蔽 active mask 的真实 Session 变异为 **19 PASS + 1 FAIL / 20**；均精确恢复。该能力不是版本化 blob、跨进程持久化、schema 转换、自动/多连接协调或共享 live World。最终门禁以状态文档收据为准。
+## 补充（2026-12-26）：迁移耗尽与退休交付复审
+
+两条身份迁移路径现在都拒绝已退休的 `generation=UINT32_MAX` target，返回 `OVERLOAD` 且在任何 source/target 写入前退出。普通 create 已禁止该槽复活；迁移也遵守同一边界，避免清空 epoch 后让相同 handle/id 的旧高 epoch BRA2 覆盖 replacement。同槽从 `UINT32_MAX-1` 到 `UINT32_MAX` 的合法下一代不受影响。两个新用例在旧实现上实际为 **35 PASS + 2 FAIL**，修复后 direct **37/37**，同时验证 target 槽快照、source 自动编码历史和旧包拒绝。
+
+退休调度新增独立的 baseline attempted 状态：每次发送回调前标记，只有完整成功才设置 baseline_sent。这样基线已交付但回调随后报错时，retire 仍会安排 DESTROY 并保持 pending，直到控制记录成功或连接断开；普通 baseline 重试不视为已确认成功，leave/reentry 也使用同一可能交付边界。新增用例先证明远端已应用 baseline，再验证 DESTROY 和最终退休；旧实现为 **25 PASS + 1 FAIL**，修复后 direct **26/26**，相关网络/Session focused **10/10 PASS**。

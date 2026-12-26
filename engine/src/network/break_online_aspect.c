@@ -461,6 +461,7 @@ BreakRuntimeError break_aspect_object_migrate_identity(
     } else {
         target_object = &store->objects[target.index];
         if (target_object->used) return BREAK_RUNTIME_REJECTED;
+        if (target.generation == UINT32_MAX) return BREAK_RUNTIME_OVERLOAD;
         if (target.generation < target_object->generation) return BREAK_RUNTIME_STALE;
     }
 
@@ -520,6 +521,7 @@ static BreakRuntimeError migrate_across_stores_impl(
     if (source_object->generation == UINT32_MAX) return BREAK_RUNTIME_OVERLOAD;
     target_object = &target_store->objects[target.index];
     if (target_object->used) return BREAK_RUNTIME_REJECTED;
+    if (target.generation == UINT32_MAX) return BREAK_RUNTIME_OVERLOAD;
     if (target.generation < target_object->generation) return BREAK_RUNTIME_STALE;
 
     active_mask = source_object->active_mask;

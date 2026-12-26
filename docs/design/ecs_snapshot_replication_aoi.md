@@ -903,3 +903,8 @@ Task 1 先以缺少两个公开 API 的编译 RED 开始，再实现到 direct *
 本地 value revision 与 record/encoder 不复制。target revision=0、record epoch/hash=0、encoder epoch/hash=0；第一次自动 baseline 为 epoch 1，第一个实际 setter 变化将 revision 推到 1。不同 Store value stride 按各自 `value_at` 布局逐 Aspect 复制，零长度 BYTES 和 dormant 均有直接测试。
 
 direct **39/39**，包含四种类型、不同 stride 和失败原子性；真实 Session **20/20**，保留身份对照。状态值在 baseline 前可读不等于 record 已推进，也不等于 authority 自动同步。版本化持久化、schema 转换、自动/多连接协调和共享 live World 仍开放。
+## 补充（2026-12-26）：退休 generation 与 baseline 交付边界
+
+同 Store 异槽和跨 Store 身份迁移都拒绝已退休的 max-generation target，返回 `OVERLOAD` 且不改变 source/target；不能借清空 record epoch 复活相同完整 handle，继而接受旧 BRA2。两个直接回归覆盖旧高 epoch 包与 fresh epoch 1 的冲突，最终 direct **37/37**。同槽合法下一代到 `UINT32_MAX` 不受限制。
+
+AOI 退休另区分 baseline attempted 与完整成功：任何基线分片进入发送回调即属于可能已交付，retire/leave 必须据此安排控制记录；只有全部回调成功才设置 baseline_sent 并结束重试。这样 post-delivery callback error 不再让远端残留 active 对象，退休最终化仍等待 DESTROY 成功或 disconnect。新增 post-delivery 退休回归后 direct **26/26**，既有部分发送、重试和真实 Session 合同保持。

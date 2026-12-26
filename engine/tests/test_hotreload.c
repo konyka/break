@@ -70,7 +70,7 @@ static bool write_file(const char *path, long size, char fill) {
  * fails on real hardware. */
 TEST(hotreload_uses_the_path_api_on_a_sidecar_backend)
 {
-    char TMP_VERT[64], TMP_FRAG[64];
+    char TMP_VERT[512], TMP_FRAG[512];
     HotReloadPipeline hr;
     /* hotreload_pipeline_init rejects a NULL device outright, so this needs a
      * non-NULL one; the stubs ignore it. */
@@ -105,7 +105,7 @@ TEST(hotreload_uses_the_path_api_on_a_sidecar_backend)
 TEST(hotreload_rejects_oversized_shader)
 {
     /* R444: per-pid paths — parallel ctest trees raced on the fixed names. */
-    char TMP_VERT[64], TMP_FRAG[64];
+    char TMP_VERT[512], TMP_FRAG[512];
     test_tmp(TMP_VERT, sizeof TMP_VERT, "test_hotreload.vert");
     test_tmp(TMP_FRAG, sizeof TMP_FRAG, "test_hotreload.frag");
 
@@ -239,7 +239,7 @@ TEST(filewatch_delete_notify_is_opt_in)
     /* mtime forcing needs utime(); Windows keeps the shared rule untested. */
     return;
 #else
-    char legacy[64], opt_in[64];
+    char legacy[512], opt_in[512];
     FileWatcher w;
     test_tmp(legacy, sizeof legacy, "fw_legacy.txt");
     test_tmp(opt_in, sizeof opt_in, "fw_optin.txt");

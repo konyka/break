@@ -2044,6 +2044,9 @@ static bool break_net_event_push(BreakNetReactor *reactor, BreakNetEvent *event)
         queued = true;
     }
     platform_mutex_unlock(&reactor->queue_mutex);
+    if (!queued && break_net_event_is_control(event->type)) {
+        break_net_reactor_fail(reactor);
+    }
     hook = atomic_load(&reactor->event_hook);
     if (hook != NULL) {
         info.queued = queued;

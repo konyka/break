@@ -29,6 +29,7 @@ typedef struct AspectConnection {
 typedef struct AspectGhost {
     bool in_scope;
     bool baseline_sent;
+    bool baseline_attempted;
     u64 sent_revision;
     u64 dirty_mask;
     u8 pending_leave;
@@ -115,7 +116,7 @@ static void finalize_retiring(BreakAspectReplication *replication)
             AspectGhost *ghost;
             if (!replication->connections[c].used) continue;
             ghost = ghost_at(replication, c, i);
-            if (ghost->baseline_sent || ghost->pending_leave) {
+            if (ghost->baseline_attempted || ghost->pending_leave) {
                 blocked = true;
                 break;
             }
@@ -257,7 +258,7 @@ BreakRuntimeError break_aspect_object_retire(
         AspectGhost *ghost;
         if (!replication->connections[i].used) continue;
         ghost = ghost_at(replication, i, object.index);
-        if (ghost->baseline_sent) {
+        if (ghost->baseline_attempted) {
             ghost->pending_leave = BREAK_ASPECT_DESTROY;
         } else {
             memset(ghost, 0, sizeof(*ghost));
@@ -433,7 +434,7 @@ BreakRuntimeError break_aspect_replication_set_flags(
 static BreakRuntimeError publish(BreakAspectReplication *replication,
                                  u32 connection_index, AspectConnection *connection,
                                  AspectReal *real, u8 kind, u64 mask,
-                                 usize *budget, bool *out_sent)
+                                 usize *budget, bool *out_sent, bool *out_attempted)
 {
     BreakReplicationFragmentResult fragment_result;
     BreakRuntimeError result;
@@ -445,6 +446,7 @@ static BreakRuntimeError publish(BreakAspectReplication *replication,
     u64 epoch;
     (void)connection_index;
     *out_sent = false;
+    *out_attempted = false;
     if (real->record_epoch == UINT64_MAX) return BREAK_RUNTIME_OVERLOAD;
     epoch = real->record_epoch + 1u;
     result = break_aspect_encode_with_epoch(replication->store, real->handle, mask, kind,
@@ -471,6 +473,7 @@ static BreakRuntimeError publish(BreakAspectReplication *replication,
     replication->next_delta_id = delta_id;
     real->record_epoch = epoch;
     for (i = 0u; i < fragment_count; ++i) {
+        *out_attempted = true;
         result = replication->send(replication->send_user, connection->id,
                                    &replication->fragments[i]);
         if (result != BREAK_RUNTIME_OK) return result;
@@ -488,9 +491,11 @@ static BreakRuntimeError sync_record(BreakAspectReplication *replication,
                                      usize *budget)
 {
     bool sent = false;
+    bool attempted = false;
     BreakRuntimeError result = publish(replication, connection_index, connection,
-                                       real, kind, mask, budget, &sent);
+                                       real, kind, mask, budget, &sent, &attempted);
     (void)real_index;
+    if (kind == BREAK_ASPECT_BASELINE && attempted) ghost->baseline_attempted = true;
     if (result != BREAK_RUNTIME_OK || !sent) return result;
     if (kind == BREAK_ASPECT_BASELINE) {
         ghost->baseline_sent = true;
@@ -580,7 +585,7 @@ BreakRuntimeError break_aspect_replication_sync(
         if (!real) continue;
         ghost = ghost_at(replication, connection_index, real_index);
         if (!ghost->in_scope) continue;
-        if (!ghost->baseline_sent) {
+        if (!ghost->baseline_attempted) {
             memset(ghost, 0, sizeof(*ghost));
             continue;
         }

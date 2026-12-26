@@ -745,3 +745,11 @@ direct **35/35**、AOI **25/25**、真实双 socket Session **19/19**。真实�
 状态 handoff 后 target 值立即可读而 record epoch=0。目标 authority 的 BRA2 epoch 1 baseline 仍经现有 completion queue，只有 owner drain 才推进 record；若 baseline 值不同，正常 apply 会覆盖接续值。该 API 不做 authority 合并或自动重试。
 
 真实双 socket 参数化测试同时证明身份路径 baseline 前无值、状态路径值已接续；两者 drain 后都 record=1/revision=0，旧 World 包仍被拒绝。direct **39/39**、Session **20/20**。同进程状态接续不冒充跨进程持久化、schema 转换或共享 live World。
+## 补充（2026-12-26）：control-only 队列饱和的失败语义
+
+CLOSE/ERROR 到来且队列已满时，仍优先淘汰最老的 MESSAGE_RECEIVED 或 SEND_DRAINED 并释放载荷，OPENED/CLOSE/ERROR 不因该策略被替换。若 256 项全部为 control，已经无法同时保持有界容量和完整生命周期序列；此时 `break_net_event_push` 在释放 queue mutex 后使 reactor 进入 `FAILED` 并唤醒生命周期等待方，不再把丢弃 CLOSE/ERROR 当作正常运行。已排队的 control 保持原序可供 drain，普通消息饱和路径不变。新用例在旧实现上为 **64 PASS + 1 FAIL**，修复后 adapter **65/65**。
+
+
+## 补充（2026-12-26）：World Session OVERLOAD 公开注释校正
+
+`world_session.h` 现明确区分两类 OVERLOAD：attempt 创建后的传输背压保留不可变 attempt，下次续发未发送分片；clone、编码或分片构建失败发生在 attempt 创建前，不保留 attempt，可靠日志的 reader/epoch 不推进，下次重新构建。`out_epoch` 仅在 attempt 存在时报告发送或恢复的 epoch；构建失败时为 0。此次只纠正公开合同描述，未改变发布实现。

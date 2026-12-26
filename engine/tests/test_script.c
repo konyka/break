@@ -93,7 +93,7 @@ TEST(multiple_globals)
 TEST(load_from_file)
 {
     /* Write a temp script file */
-    char path[64]; /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     test_tmp(path, sizeof path, "test_script.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
@@ -127,7 +127,7 @@ TEST(load_from_file)
 
 TEST(load_decimals_are_locale_independent)
 {
-    char path[64];
+    char path[512];
     bool ok;
     test_tmp(path, sizeof path, "test_script_locale.script");
     FILE *f = fopen(path, "w");
@@ -176,7 +176,7 @@ TEST(load_nonexistent_file)
 /* R485: a failed replacement must not discard the script currently running. */
 TEST(load_failure_preserves_previous_script)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_script_preserve.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
@@ -204,7 +204,7 @@ TEST(load_failure_preserves_previous_script)
  * not replace an executable script or enter its globals and operation args. */
 TEST(load_rejects_nonfinite_values_preserves_previous_script)
 {
-    char good_path[64], bad_path[64];
+    char good_path[512], bad_path[512];
     test_tmp(good_path, sizeof good_path, "test_script_finite_good.script");
     test_tmp(bad_path, sizeof bad_path, "test_script_finite_bad.script");
     FILE *f = fopen(good_path, "w");
@@ -244,7 +244,7 @@ TEST(load_rejects_nonfinite_values_preserves_previous_script)
 
 TEST(script_comments_ignored)
 {
-    char path[64]; /* R444: per-pid path */
+    char path[512]; /* R444: per-pid path */
     test_tmp(path, sizeof path, "test_comment.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
@@ -271,7 +271,7 @@ TEST(reload_if_changed_is_per_engine)
      * static made the first call record the file's mtime, so the second engine
      * saw mt==last_mtime, skipped script_load and stayed permanently empty —
      * exactly the failure a level/engine recreate hits. */
-    char path[64]; /* R444: per-pid path */
+    char path[512]; /* R444: per-pid path */
     test_tmp(path, sizeof path, "test_reload_per_engine.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
@@ -302,7 +302,7 @@ TEST(reload_if_changed_is_per_engine)
 
 TEST(reload_if_changed_uses_real_mtime_and_preserves_last_valid)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_reload_real_mtime.script");
     ASSERT_TRUE(write_script_with_mtime(path, "var value = 1\n", 1700000100u));
 
@@ -339,7 +339,7 @@ TEST(reload_if_changed_uses_real_mtime_and_preserves_last_valid)
 
 TEST(script_empty_file)
 {
-    char path[64]; /* R444: per-pid path */
+    char path[512]; /* R444: per-pid path */
     test_tmp(path, sizeof path, "test_empty.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
@@ -360,7 +360,7 @@ TEST(script_empty_file)
 
 TEST(script_only_comments)
 {
-    char path[64]; /* R444: per-pid path */
+    char path[512]; /* R444: per-pid path */
     test_tmp(path, sizeof path, "test_only_comments.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
@@ -392,7 +392,7 @@ TEST(script_negative_values)
 /* R392: op_count had no cap — a million-line `set x 1` file doubled ops forever. */
 TEST(script_rejects_excessive_ops)
 {
-    char path[64]; /* R444: per-pid path */
+    char path[512]; /* R444: per-pid path */
     test_tmp(path, sizeof path, "test_ops_cap.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
@@ -415,7 +415,7 @@ TEST(script_rejects_excessive_ops)
 /* R392: file size had no cap — ftell -> malloc(sz+1) on a multi-GB file. */
 TEST(script_rejects_oversized_file)
 {
-    char path[64]; /* R444: per-pid path */
+    char path[512]; /* R444: per-pid path */
     test_tmp(path, sizeof path, "test_script_huge.script");
     FILE *f = fopen(path, "wb");
     ASSERT_NOT_NULL(f);
@@ -456,7 +456,7 @@ TEST(script_large_values)
  * follow them must be dropped, not appended to the last accepted function. */
 TEST(script_over_cap_function_ops_dropped)
 {
-    char path[64]; /* R444: per-pid path */
+    char path[512]; /* R444: per-pid path */
     test_tmp(path, sizeof path, "test_func_cap.script");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);

@@ -421,7 +421,7 @@ TEST(profiler_export_chrome_trace)
     ASSERT_NOT_NULL(f);
 
     ProfilerGpuRegion gpu[1] = { { "gpu_test", 1.25 } };
-    char path[64]; test_tmp(path, sizeof path, "profiler_test_trace.json"); /* R444: per-pid path — same-tree parallel ctest shared the cwd-relative file */
+    char path[512]; test_tmp(path, sizeof path, "profiler_test_trace.json"); /* R444: per-pid path — same-tree parallel ctest shared the cwd-relative file */
     ASSERT_TRUE(profiler_export_chrome_trace(path, f, gpu, 1, NULL, 0));
 
     FILE *fp = fopen(path, "rb");
@@ -496,7 +496,7 @@ TEST(profiler_export_marks_trace_schema)
     ProfilerGpuRegion gpu[1] = { { "schema_gpu", 0.5 } };
     ProfilerMetaInstant meta[1] = { { "schema_meta", "v" } };
     static char buf[16384];
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "profiler_schema_trace.json");
 
     ASSERT_STR_EQ(BREAK_TRACE_SCHEMA_NAME, "break.trace");
@@ -532,7 +532,7 @@ TEST(profiler_export_provenance_sidecar)
         "Linux", "Wayland", "Vulkan", "OpenGL", "GPU \"A\"", "Debug",
         "validation\nready", "1920x1080", 42
     };
-    char path[64]; test_tmp(path, sizeof path, "profiler_test_provenance.json");
+    char path[512]; test_tmp(path, sizeof path, "profiler_test_provenance.json");
     ASSERT_TRUE(profiler_export_provenance_sidecar(path, &provenance));
 
     FILE *fp = fopen(path, "rb");
@@ -565,7 +565,7 @@ TEST(profiler_export_chrome_meta)
         { "draw_bench_mega", "12" },
         { "draw_bench_legacy", "240" },
     };
-    char path[64]; test_tmp(path, sizeof path, "profiler_test_meta.json"); /* R444: per-pid path — same-tree parallel ctest shared the cwd-relative file */
+    char path[512]; test_tmp(path, sizeof path, "profiler_test_meta.json"); /* R444: per-pid path — same-tree parallel ctest shared the cwd-relative file */
     ASSERT_TRUE(profiler_export_chrome_trace(path, f, NULL, 0, meta, 2));
 
     FILE *fp = fopen(path, "rb");
@@ -595,7 +595,7 @@ TEST(profiler_export_clamps_non_finite_gpu_durations)
         { "gpu_inf", INFINITY }, { "gpu_huge", 1e300 },
     };
     static char buf[16384];
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "profiler_nan_gpu_trace.json");
     for (int pass = 0; pass < 2; pass++) {
         if (pass == 0) ASSERT_TRUE(profiler_export_chrome_trace(path, f, gpu, 4, NULL, 0));
@@ -688,7 +688,7 @@ TEST(profiler_threads_distinct_tids_and_names)
     /* The main-thread zone keeps the main track. */
     ASSERT_EQ(f->regions[0].tid, profiler_current_tid());
 
-    char path[64]; test_tmp(path, sizeof path, "profiler_test_threads.json"); /* R444: per-pid path — same-tree parallel ctest shared the cwd-relative file */
+    char path[512]; test_tmp(path, sizeof path, "profiler_test_threads.json"); /* R444: per-pid path — same-tree parallel ctest shared the cwd-relative file */
     ASSERT_TRUE(profiler_export_chrome_trace(path, f, NULL, 0, NULL, 0));
 
     static char buf[16384];
