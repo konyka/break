@@ -474,6 +474,58 @@ BreakRuntimeError break_aspect_object_migrate_identity(
     return BREAK_RUNTIME_OK;
 }
 
+BreakRuntimeError break_aspect_object_migrate_identity_across_stores(
+    BreakAspectStore *source_store, BreakOnlineHandle source,
+    BreakAspectStore *target_store, BreakOnlineHandle target, u64 identity)
+{
+    AspectObject *source_object;
+    AspectObject *target_object;
+    BreakRuntimeError result;
+    u32 i;
+    if (!aspect_owner(source_store) || !aspect_owner(target_store) ||
+        !source_store->persistent_identity || !target_store->persistent_identity) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (source_store == target_store) return BREAK_RUNTIME_INVALID;
+    if (!identity || !break_online_handle_valid(source) ||
+        !break_online_handle_valid(target) || source.index >= source_store->max_objects ||
+        target.index >= target_store->max_objects) return BREAK_RUNTIME_INVALID;
+    if (source.index == target.index && source.generation == target.generation) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (break_aspect_schema_hash(source_store) != break_aspect_schema_hash(target_store)) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    result = find_object(source_store, source, &source_object);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (source_object->persistent_id == 0u || source_object->persistent_id != identity) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    for (i = 0u; i < source_store->max_objects; ++i) {
+        AspectObject *object = &source_store->objects[i];
+        if (object != source_object && object->used && object->persistent_id == identity) {
+            return BREAK_RUNTIME_REJECTED;
+        }
+    }
+    for (i = 0u; i < target_store->max_objects; ++i) {
+        AspectObject *object = &target_store->objects[i];
+        if (object->used && object->persistent_id == identity) {
+            return BREAK_RUNTIME_REJECTED;
+        }
+    }
+    if (source_object->generation == UINT32_MAX) return BREAK_RUNTIME_OVERLOAD;
+    target_object = &target_store->objects[target.index];
+    if (target_object->used) return BREAK_RUNTIME_REJECTED;
+    if (target.generation < target_object->generation) return BREAK_RUNTIME_STALE;
+
+    source_object->used = false;
+    source_object->generation = retire_generation(source_object->generation);
+    source_object->active_mask = 0u;
+    source_object->revision = 0u;
+    initialize_migrated_object(target_store, target, identity);
+    return BREAK_RUNTIME_OK;
+}
+
 u64 break_aspect_object_identity(const BreakAspectStore *store, BreakOnlineHandle handle)
 {
     AspectObject *object;
