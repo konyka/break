@@ -84,7 +84,7 @@ ASSERT_EQ(fixture.sink.count, 1u);
 ASSERT_EQ(fixture.sink.records[0].connection, 1u);
 ```
 
-用 `consume_one_packet` 断言 kind=`BREAK_ASPECT_BASELINE`、health 和 identity 不变、A record 从 1 到 2；B record 仍为 1，B sync 不新增包，authority revision 不变。再 force B，确认 B 独立推进。
+用 `consume_one_packet` 断言 kind=`BREAK_ASPECT_BASELINE`、health 和 identity 不变。对象级 `AspectReal.record_epoch` 跨连接共享，因此同一对象依次向 A/B 初始发送后是 A=1、B=2；force A 后是 A=3、B=2，force B 后是 A=3、B=4。测试保存初始值并验证这一精确序列；拒绝后的 A/B sync 与 force A 后的 B sync 均无新包，authority revision 不变。
 
 第二组先完成初始 baseline 并建立 STAY。force 后设置绝对调用号：
 
