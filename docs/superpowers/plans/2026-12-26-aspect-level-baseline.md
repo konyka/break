@@ -14,7 +14,7 @@
 - 工作树 `.worktrees/aspect-level-baseline`，分支 `aspect-level-baseline`。
 - 不重建 Aspect Store；persistent id、完整 handle、authority 值 revision、schema hash、BRA1/BRA2/BRFG、消息 ID 和 Snowflake 均不变。
 - `force_baseline` 只清指定连接的 `baseline_sent`，不得清 `baseline_attempted`、dirty、pending leave 或其它连接状态；不立即发送、不分配。
-- core_app 初次 sync 使用既有首次 baseline；只有非零水位低于全局最高 level 时才 force。force 成功后推进水位，实际发送失败由 `baseline_sent=false` 重试，不重复 force。
+- core_app 初次 sync 使用既有首次 baseline；只有非零水位低于全局最高 level 时才 force。force 成功后推进水位并递增 `level_baselines` 请求计数，实际发送失败由 `baseline_sent=false` 重试，不重复 force。
 - close 清对应水位；旧/相等 level 不触发。接线由 transport tick 的 level 驱动，不能依赖 World adapter。
 - 既有 direct **41**、Session **20** 不变；replication 预计 **26→28**。新增真实 CTest **1**，总数预计 **731→732**；台账 **72→73 delivered、14 open、32 kept**。
 - 严格 TDD。变异只用于敏感性并精确恢复，不提交变异；QNX、`#326`、共享 live World 和自动跨 Store 不在本切片。
@@ -188,7 +188,7 @@ ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x7409u
 
 - [ ] **Step 2: 写真实生产服务端→正式客户端 RED**
 
-先创建真正静止的 `engine/tests/data/core_app_aspect_level.scenario`。不能复用含 `1 key a 1` 的 `core_app_combat_reload.scenario`，否则位置 dirty 会让旧实现也重新收敛：
+先创建无键盘输入的 `engine/tests/data/core_app_aspect_level.scenario`。不能假设 chaser 因此静止：既有 AI 仍可能产生合法位置 dirty，区分性断言使用服务端 `level_baselines` 请求计数，而不是排除自然投影。原 `core_app_combat_reload.scenario` 的 `1 key a 1` 还会引入额外用户移动，不复用它：
 
 ```text
 core-app-scenario 1
@@ -229,7 +229,7 @@ event=network_client_combat_aspect_rebaseline level=2 valid=0 converged=0
 event=network_client_rebaseline accepted=2
 ```
 
-将 trace 从 Aspect rebaseline marker 后截成 tail。GREEN 时 tail 必须恰好有一个 `event=network_client_aspect target=4294967298`，其 health=100、flags=0、valid=1，epoch 大于 marker 前的 epoch；tail 不得有 DAMAGE/SHOT。最终 stats 必须满足：
+将客户端 trace 从 Aspect rebaseline marker 后截成 tail。tail 至少有一个 `event=network_client_aspect target=4294967298`，最后一个投影的 health=100、flags=0、valid=1，最终 epoch 大于 marker 前；自然位置 dirty 可以产生多个投影，不得要求恰好一个。tail 不得有 DAMAGE/SHOT。服务端 `server.trace` 的最后一条 `event=network_aspect_stats` 必须以 `level_baselines=1` 结束，这是旧/新实现的区分性断言。最终客户端 stats 必须满足：
 
 ```text
 level=2 ... rebased=1 ... combat_shots=0 combat_damage_events=0
@@ -237,13 +237,13 @@ aspect_health=100 aspect_flags=0 aspect_health_valid=1
 aspect_source_identity=1 aspect_target_identity=2
 ```
 
-同时捕获 `aspect_applied_packets`/`aspect_drained_packets` 并要求相等、`aspect_record_epoch` 大于换级前。先运行脚本，旧实现最终 `aspect_health_valid=0`，测试必须 RED；不得为取得 RED 添加伤害或 dirty 包。
+同时捕获 `aspect_applied_packets`/`aspect_drained_packets` 并要求相等、`aspect_record_epoch` 大于换级前。先运行脚本，旧实现没有 `level_baselines=1`，测试必须 RED；不得为取得 RED 添加伤害，也不得假设自然 dirty 消失或旧实现最终一定 `valid=0`。
 
 在 CMake 注册 `test_core_app_network_remote_aspect_level`，WORK_DIR=`core_app_network_remote_aspect_level`，LABELS=`network;snowflake;core_app;combat;aspect`，TIMEOUT=180。CTest 总数应为 732。
 
 - [ ] **Step 3: 实现全局 level 与每 slot 水位**
 
-在 Aspect 字段旁增加：
+在 Aspect 字段旁增加以下私有状态，并在 `CoreAppNetAspectStats` 增加 `u64 level_baselines`：
 
 ```c
 u64 aspect_level_generation;
@@ -275,11 +275,12 @@ if (t->aspect_synced_level[slot] == 0u) {
     result = break_aspect_replication_force_baseline(
         t->aspect_replication_state, t->keys[slot]);
     if (result != BREAK_RUNTIME_OK) return result;
+    t->aspect_stats.level_baselines++;
     t->aspect_synced_level[slot] = t->aspect_level_generation;
 }
 ```
 
-随后保持原有 `break_aspect_replication_sync_default` 和 scope 更新。`net_aspect_close` 将 slot 水位清零；destroy 清整个数组。不要在 tick 中直接编码或发送。
+随后保持原有 `break_aspect_replication_sync_default` 和 scope 更新。在既有 `network_aspect_stats` trace 末尾追加 `level_baselines=%" PRIu64 "`（保持既有字段顺序，新增字段放最后），值为 `t->aspect_stats.level_baselines`。`net_aspect_close` 将 slot 水位清零；destroy 清整个数组。不要在 tick 中直接编码或发送。
 
 - [ ] **Step 4: GREEN、组合回归与变异**
 

@@ -47,6 +47,7 @@ BreakRuntimeError break_aspect_replication_force_baseline(
 3. 每个 slot 正常 Aspect sync 前，若水位非零且低于全局 level，则调用强制 API。API 成功后立即把水位推进到全局 level；实际预算不足或发送失败由既有 `baseline_sent=false` 在后续 sync 重试，不重复 force。
 4. close 将水位归零。更高 level 再次到来只改变全局值；旧 level 或相等 level 不触发。
 5. 该接线由 transport tick 的 `level_generation` 驱动，同时覆盖是否启用 World replication 的 Aspect/combat 配置，不依赖 Runtime World adapter 是否已确认换代。
+6. 私有 `CoreAppNetAspectStats` 增加 `level_baselines`，每次换级 force 请求成功后递增，并追加到既有 `network_aspect_stats` trace。它统计请求而非分片送达或远端 apply，供真实双进程测试区分自然 dirty 与换级接线。
 
 ```mermaid
 flowchart TD
@@ -101,9 +102,9 @@ sequenceDiagram
 新增独立生产服务端→正式远端客户端场景，沿用固定 Snowflake、TLS/AUTH、真实 socket 和既有 Aspect/World launcher：
 
 1. level N 收敛后记录 health、flags、source/target identity 和 record epoch。
-2. 推进 level N+1，不再制造伤害或其它 Aspect 值变化。
-3. 旧实现必须先证明远端投影失效且等待窗口内没有新 baseline，取得 RED。
-4. 修复后仅由换级 baseline 恢复相同 health/flags，identity/handle 不变，record epoch 增加，World 与 Aspect level 均为 N+1。
+2. 推进 level N+1，不制造伤害；chaser 等正常模拟可继续产生位置 dirty，测试不得为追求静止而修改生产模拟。
+3. 旧实现的 `level_baselines` 请求计数为 0（或没有该字段），新 E2E 以此取得区分性 RED；不能假设自然 dirty 不存在或旧实现最终一定 `valid=0`。
+4. 修复后请求计数恰好为 1，正式客户端最终 health/flags 与换级前相同，identity/handle 不变，record epoch 大于换级前，World 与 Aspect level 均为 N+1。请求计数证明生产接线，客户端状态证明真实回路收敛；不得用“marker 后恰好一个投影”排除合法 dirty。
 5. 现有 remote Aspect/combat、普通换级、无 Aspect 配置和双连接用例保持通过；新增 CTest 预计 **1**。
 
 ### 最终门禁与文档
