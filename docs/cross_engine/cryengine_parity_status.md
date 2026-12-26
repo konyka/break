@@ -80,6 +80,7 @@
 | Aspect 显式跨 handle 身份切换 | `2591fbec` | `engine/src/network/break_online_aspect.h` | `break_aspect_object_migrate_identity` | `test_break_online_aspect` |
 | Aspect 显式跨 Store 身份 handoff | `145858cf` | `engine/src/network/break_online_aspect.h` | `break_aspect_object_migrate_identity_across_stores` | `test_break_online_aspect` |
 | Aspect 显式跨 Store 状态接续 | `8ce7ef59` | `engine/src/network/break_online_aspect.h` | `break_aspect_object_migrate_state_across_stores` | `test_break_online_aspect` |
+| Aspect 换级每连接 baseline | `43198d75` | `engine/src/network/break_online_aspect_replication.h` | `break_aspect_replication_force_baseline` | `test_break_online_aspect_replication` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -88,6 +89,8 @@
 证据补充（2026-12-26）：`145858cf` 交付两个独立 Store 间的显式身份 handoff，要求同 owner、同 schema hash、不同完整 handle，并在双 Store 首次写入前完成全部校验。`d0fa9310` 与 `6954240f` 分别提供两组 AOI 和两个真实 AUTH/BRFG/TCP Session/socket 验收；direct **35/35**、replication **25/25**、Session **19/19**。仅身份连续性和 fresh baseline 已交付，值/状态迁移、自动/多连接协调、跨进程事务与共享 live World 仍开放。
 
 证据补充（2026-12-26）：`8ce7ef59` 在身份 handoff 上交付同进程、同 owner、同 schema 的 active 状态接续，复制 active 值/长度、active mask 和 dormant，revision/record/encoder fresh；`1eeda199` 以原身份真实 socket 路径为对照，验证状态值在 baseline 前已可读、record 仍待 drain 推进。direct **39/39**、Session **20/20**，覆盖四种值类型、零长度 BYTES、dormant、不同 stride 和旧包重放。跨进程持久化、schema 转换、authority 自动同步和共享 live World 不因此关闭。
+
+证据补充（2026-12-26）：`43198d75` 交付每连接 `break_aspect_replication_force_baseline`，只清指定连接的 ghost `baseline_sent`；`191580be` 补强拒绝原子性，`80f01bc6` 以非零旧水位接线普通 core_app 换级。首次/迟到连接仍走原 baseline，发送失败由既有 ghost 重试而不重复 force；Store、persistent id、完整 handle 和 authority revision 不变，远端 owner drain/apply 后才推进 record。direct **41/41**、replication **28/28**、Session **20/20**、core transport **191/191**，Task 2 真实生产服务端/正式 remote 组合 **6/6**，CTest 注册 **732**。`level_baselines` 只统计成功的换级 force 请求，不是送达或 apply 计数；真实 E2E 允许自主 chaser 的自然 dirty，不添加伤害或 dirty 驱动。本项不关闭自动跨 Store/跨 World 持久化、多连接协调或共享 live World。
 
 ## 仍开放
 
@@ -105,7 +108,7 @@
 | 梯子、抓重物与趴下圆柱限制 | `docs/design/ecs_snapshot_replication_aoi.md:763` |
 | break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app） | `docs/cross_engine/missing_capabilities.md:82` |
 | wire schema negotiation | `docs/design/runtime_network.md:96`、`:307`、`docs/design/runtime_message_model.md:249`、`:306` |
-| Aspect 自动/跨 World 持久化与共享 live World 仍开放 | `docs/cross_engine/missing_capabilities.md:81` |
+| Aspect 自动跨 Store/跨 World 持久化与共享 live World 仍开放 | `docs/cross_engine/missing_capabilities.md:81` |
 | 通用 epoch reclamation 与 worker cancellation | `docs/design/runtime_network.md:312`、`docs/design/runtime_message_model.md:305` |
 
 ## 保持原文的过时语句

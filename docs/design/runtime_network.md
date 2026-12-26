@@ -753,3 +753,16 @@ CLOSE/ERROR 到来且队列已满时，仍优先淘汰最老的 MESSAGE_RECEIVED
 ## 补充（2026-12-26）：World Session OVERLOAD 公开注释校正
 
 `world_session.h` 现明确区分两类 OVERLOAD：attempt 创建后的传输背压保留不可变 attempt，下次续发未发送分片；clone、编码或分片构建失败发生在 attempt 创建前，不保留 attempt，可靠日志的 reader/epoch 不推进，下次重新构建。`out_epoch` 仅在 attempt 存在时报告发送或恢复的 epoch；构建失败时为 0。此次只纠正公开合同描述，未改变发布实现。
+
+
+## 补充（2026-12-26）：core_app Aspect 换级水位与 drain 边界
+
+`80f01bc6` 在既有 transport tick 中跟踪非零且更高的 `level_generation`，并在每 slot 正常 AOI compute 后、replication sync 前检查 `aspect_synced_level`。只有旧水位非零且落后时才调用 `break_aspect_replication_force_baseline`；force 成功后推进该 slot 水位并递增私有 `level_baselines`。水位 0 的首次/迟到连接直接采用原首次 baseline，相等或较低 level 不触发，close 清 slot，destroy 清数组。
+
+force 只清目标连接 ghost 的 `baseline_sent`，不清 `baseline_attempted`、dirty 或 pending leave。水位在请求成功后已经推进，因此后续预算不足或发送失败只由既有 ghost 状态重试，不重复 force；post-delivery/retire 和 pending-leave 语义不变。普通换级不重建 Aspect Store，persistent id、完整 handle、active mask、authority value revision、BRA1/BRA2/BRFG、消息 ID 与 Snowflake 均保持原生命周期。
+
+`level_baselines` 是成功的换级 force **请求计数**，在实际 sync 发送前递增，既不是网络送达计数，也不是远端 apply 计数。远端网络回调仍只排队 completion，只有 owner `break_aspect_session_drain` 成功 apply 后才提交值并推进 record epoch；请求成功或分片到达不能冒充 record 已推进。
+
+真实 E2E 使用生产 core_app 服务端和正式 remote client，经固定 Snowflake、TLS/AUTH、BRFG 与真实 socket 连接。无键盘输入不等于无自然 dirty：自主 chaser 仍持续更新位置，测试不添加伤害或 dirty 驱动，也不以排除自然投影作为通过条件。旧实现缺少 `level_baselines=1` 而 RED；恢复接线后结合请求计数、正式客户端收敛、identity 和 applied=drained 验证真实回路。Task 2 最终组合 **6/6**，core transport **191/191**，CTest **732**。
+
+本项不是自动跨 Store/跨 World handoff 或持久化，也不提供多连接协调、共享 live World、Runtime Core 新消息映射或权威 simulation 合并。Task 3 sanitizer、完整门禁与 clean 验证只按实际结果记入 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

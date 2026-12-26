@@ -908,3 +908,14 @@ direct **39/39**，包含四种类型、不同 stride 和失败原子性；真�
 同 Store 异槽和跨 Store 身份迁移都拒绝已退休的 max-generation target，返回 `OVERLOAD` 且不改变 source/target；不能借清空 record epoch 复活相同完整 handle，继而接受旧 BRA2。两个直接回归覆盖旧高 epoch 包与 fresh epoch 1 的冲突，最终 direct **37/37**。同槽合法下一代到 `UINT32_MAX` 不受限制。
 
 AOI 退休另区分 baseline attempted 与完整成功：任何基线分片进入发送回调即属于可能已交付，retire/leave 必须据此安排控制记录；只有全部回调成功才设置 baseline_sent 并结束重试。这样 post-delivery callback error 不再让远端残留 active 对象，退休最终化仍等待 DESTROY 成功或 disconnect。新增 post-delivery 退休回归后 direct **26/26**，既有部分发送、重试和真实 Session 合同保持。
+
+
+## 补充（2026-12-26）：换级 force-baseline 的 Ghost 边界
+
+`43198d75` 的 `break_aspect_replication_force_baseline` 是 owner 显式、按连接生效的窄入口。NULL/非 owner、零连接和未知连接沿用既有拒绝分类；有效调用仅遍历目标连接的 ghost 数组并清除 `baseline_sent`。它不改 `baseline_attempted`、dirty、pending leave、in-scope、Real/Store 或其它连接，不分配内存，也不直接发送。因而 post-delivery 退休所需的 attempted 历史、leave/reentry 控制和其它连接的发送序列保持原语义。
+
+后续 enter/stay sync 复用现有完整 active baseline、record epoch、分片、预算和重试路径。记录后回调失败仍保留 attempt high-water 和 dirty，下一次 sync 以新 epoch 重试；force 本身不吞 pending leave，已有 DORMANT/DESTROY 重试仍按原控制记录完成。core_app 只在非零旧水位低于最高 level 时调用一次 force，首次或迟到连接由既有首次 baseline 覆盖，发送失败由 ghost 重试而不重复 force。
+
+普通换级不重建 Store，不改 persistent identity、完整 handle、active mask 或 authority value revision。远端 record epoch 仍只由成功 apply 推进；包到达但未 owner drain 时不提前改变投影。这与显式跨 Store handoff 的 fresh Store 生命周期是不同能力。
+
+直接验收最终为 replication **28/28**，既有 direct **41/41**、Session **20/20**；core transport **191/191** 验证两个对象在 level 9→10 后重发两个 BRA1，同级和回退 level 不再发送。临时不清 `baseline_sent`、清零整个 ghost、拒绝路径误清状态和跳过 core_app force 均取得区分性 RED，随后精确恢复。自动跨 Store/跨 World 持久化、多连接自动协调、共享 live World 与权威 simulation 合并未由本项交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

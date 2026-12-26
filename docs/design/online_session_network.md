@@ -1156,3 +1156,16 @@ direct **39/39**、Session **20/20**、focused **5/5**。漏拷值变异为 **36
 两条身份迁移路径现在都拒绝已退休的 `generation=UINT32_MAX` target，返回 `OVERLOAD` 且在任何 source/target 写入前退出。普通 create 已禁止该槽复活；迁移也遵守同一边界，避免清空 epoch 后让相同 handle/id 的旧高 epoch BRA2 覆盖 replacement。同槽从 `UINT32_MAX-1` 到 `UINT32_MAX` 的合法下一代不受影响。两个新用例在旧实现上实际为 **35 PASS + 2 FAIL**，修复后 direct **37/37**，同时验证 target 槽快照、source 自动编码历史和旧包拒绝。
 
 退休调度新增独立的 baseline attempted 状态：每次发送回调前标记，只有完整成功才设置 baseline_sent。这样基线已交付但回调随后报错时，retire 仍会安排 DESTROY 并保持 pending，直到控制记录成功或连接断开；普通 baseline 重试不视为已确认成功，leave/reentry 也使用同一可能交付边界。新增用例先证明远端已应用 baseline，再验证 DESTROY 和最终退休；旧实现为 **25 PASS + 1 FAIL**，修复后 direct **26/26**，相关网络/Session focused **10/10 PASS**。
+
+
+## 补充（2026-12-26）：Aspect 普通换级的每连接 baseline
+
+`43198d75` 新增 `break_aspect_replication_force_baseline(replication, connection_id)`。owner 和连接校验通过后，它只把指定连接所有 ghost 的 `baseline_sent` 清为 false；`baseline_attempted`、dirty mask、pending leave、AOI scope、Real、其它连接及发送历史不变。API 不分配、不编码、不回调也不立即发送，下一次既有 AOI sync 才按原预算、分片和 BRA1/BRA2 路径发送完整 active baseline。post-delivery/retire 状态和 pending leave 不因 force 被清除。
+
+`80f01bc6` 在 core_app 保存最高已见 level 与每 slot `aspect_synced_level`。只有非零旧水位落后于全局最高 level 时才请求 force，并在请求成功后推进水位；水位 0 的首次连接和换级后迟到连接都走既有首次 baseline。相等或回退 level 不触发，close 清对应水位。force 后的实际预算不足或发送失败仍由 `baseline_sent=false` 在后续 sync 重试，不重复 force；普通换级不重建 Store，persistent id、完整 handle、schema hash 和 authority value revision 保持不变。
+
+网络到达仍只进入既有 BRFG/Session completion 队列，远端 owner 调用 `break_aspect_session_drain` 并成功 apply 后才推进 record epoch 和投影；请求、发送、送达与 apply 不是同一计数。私有 `network_aspect_stats.level_baselines` 只统计成功返回的换级 force 请求，不统计分片送达或远端 apply。
+
+真实 `test_core_app_network_remote_aspect_level` 使用生产 core_app 服务端、正式 `core_app --connect`、固定 Snowflake、TLS/AUTH 和真实 socket。无键盘输入 scenario 仍允许自主 chaser 产生合法自然位置 dirty；测试不添加伤害或 dirty 驱动，也不要求换级后恰好一个投影，而以服务端 `level_baselines=1` 鉴别接线，并检查正式客户端最终 health/flags、identity、applied=drained 和 drain 后 record 推进。旧实现因缺该请求计数而 RED，跳过 force 的变异使单元与 E2E 同时 RED。
+
+Task 1 缺 API 的 C/C++20 编译 RED 后，最终 direct **41/41**、replication **28/28**、Session **20/20**、link **1/1**、core transport **191/191**，Task 2 真实组合 **6/6**，CTest 注册 **732**。本项只交付普通换级重发；自动跨 Store/跨 World 持久化、自动多连接 handoff、跨进程事务、共享 live World 和完整 CryENGINE parity 继续开放。Task 3 完整门禁与 clean 结果以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

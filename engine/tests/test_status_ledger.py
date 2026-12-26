@@ -128,6 +128,7 @@ DELIVERED = (
     ('2591fbec', 'Aspect 显式跨 handle 身份切换'),
     ('145858cf', 'Aspect 显式跨 Store 身份 handoff'),
     ('8ce7ef59', 'Aspect 显式跨 Store 状态接续'),
+    ('43198d75', 'Aspect 换级每连接 baseline'),
 )
 OPEN = (
     'editor 的 aspect 接线',
@@ -142,7 +143,7 @@ OPEN = (
     '梯子、抓重物与趴下圆柱限制',
     'break_aoi_compute 输出到 BreakNetEntityScope 的组装（有意不接 core_app）',
     'wire schema negotiation',
-    'Aspect 自动/跨 World 持久化与共享 live World 仍开放',
+    'Aspect 自动跨 Store/跨 World 持久化与共享 live World 仍开放',
     '通用 epoch reclamation 与 worker cancellation',
 )
 KEPT = (
