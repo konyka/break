@@ -22,12 +22,17 @@
 | Proton (Wine/vkd3d-proton) | 兼容层（D3D12 契约在 vkd3d-proton 上的兼容验证） | 1.2（vkd3d-proton 要求 ≥1.3 的功能子集按需） | compat-verified（**兼容参考，不计入 Windows 原生证据**） | `proton-d3d12.yml` workflow；CI `lane-proton`（steamrt sniper 钉 digest 容器构建，周跑，收据 `evidence-receipt-proton`） | SteamRT 缺 Wayland 工具链时 `UNAVAILABLE`，不回退窗口系统；等级不进本表任何行 |
 | Steam Deck | 原生（真 GPU，Wayland） | 1.2 | GPU_RUNTIME + BENCHMARK_COMPARABLE（lane 预期；runner 未上线） | `lane-benchmark-steam-deck-vk`（`ENABLE_GPU_LANES` 门控 self-hosted runner；bench 收据 + `hardware_ok` 双门重建 BENCHMARK_COMPARABLE 收据） | 还需配置 `STEAM_DECK_VENDOR_ID` / `STEAM_DECK_DEVICE_ID`；仅 INTEGRATED/DISCRETE 且 ID 匹配，缺配置/unknown/virtual/CPU/ID 不匹配均 UNAVAILABLE 且 lane 失败。当前 runner 未上线，无运行收据（诚实标注，不虚报） |
 
-## 已知风险：NVIDIA 616.56 混合 GPU
+## 已知风险：NVIDIA 混合 GPU
 
-与规格 §7 风险登记一致，固定两条规则：
+历史风险登记针对 NVIDIA 616.56，与规格 §7 的记录一致。2026-12-26 本机使用 RTX 4060 Laptop、驱动 **621.01**；先前 Vulkan 失败时段的 Windows System 日志有 4 条 `nvlddmkm` **事件 153**，数据为 `\Device\Video9`、`Error occurred on GPUID: 100`。这些事件与当时的 fence 超时吻合，但没有给出引擎内的首次错误指令，不能据此确定硬件根因。
 
-1. 该机器上的 `VK_ERROR_DEVICE_LOST` 与 Hi-Z {1,1} 异常**不作为源码修复依据**，必须在健康设备上独立复现后才可立项修复。
-2. `TV_ONLY_PSHADOW`/`TV_ONLY_GBUFFER` 隔离门（`engine/src/test_vulkan.c:5600-5642`）**永久保留**，不得删除或并入 CI；由 `test_vulkan_isolation_gates` 契约测试钉死。
+在同一 Windows 环境中，`0fd84f7e` 的四项 Vulkan 用例通过；仅临时还原 descriptor pool 旧容量后，同一组用例也通过，随后已恢复修复容量。由此排除了“旧容量必然导致本轮故障”的单变量假设，descriptor pool 的独立容量正确性修复仍按 `333b1dd2` 保留。
+
+排查规则：
+
+1. 驱动事件与后端错误处理分开取证。`vkQueuePresentKHR` 的原始返回码现在会记录，`VK_ERROR_DEVICE_LOST` 立即锁存；丢失后不再发起 device/fence 等待或 command-buffer reset，资源释放继续。该路径由 `test_rhi_vk_device_lost` 的真实 Vulkan 故障注入覆盖，不能把故障注入结果当成真实硬件恢复证据。
+2. 未定位的 `VK_ERROR_DEVICE_LOST` 与 Hi-Z {1,1} 异常先核对原始返回码、验证层、驱动事件及可重复对照，不能仅凭驱动名称推定根因。
+3. `TV_ONLY_PSHADOW`/`TV_ONLY_GBUFFER` 隔离门**永久保留**，不得删除或并入 CI；由 `test_vulkan_isolation_gates` 契约测试钉死。当前源码位置以实际搜索为准，旧行号不再作为定位依据。
 
 ## 实测数据行（计划 B，2026-10-15）
 

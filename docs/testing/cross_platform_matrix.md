@@ -99,6 +99,7 @@ macOS 主机：`DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，`cma
 - W6：按 `windows-d3d12.yml`：先 `cmake -P engine/tools/fetch_d3d12_agility_sdk.cmake`，把 Windows SDK 的 `dxc.exe` 加入 PATH，`-DENGINE_RHI_BACKEND=d3d12` 的 Release 构建，强制 WARP 运行 D3D12 测试。
 - W7：同 W6，但使用真实 GPU（不强制 WARP），运行 `-L "graphics|gpu"` 的 D3D12 测试和 `test_rhi_golden_parity`。CI 的这个作业需要自托管 GPU runner，默认不运行，所以实机是唯一的验证途径。
 - 注意：这些测试需要交互式桌面会话。经 SSH 启动的进程在服务会话（session 0）中，可能无法创建窗口或访问 GPU。若出现这种情况，记录为“需在 Windows 主机的桌面会话中执行”，并在该主机上按本节命令手动运行。
+- 剪贴板持续失败时，记录 `OpenClipboard` 失败后的 `GetLastError`，再用 `GetOpenClipboardWindow` 查询持有者；句柄非零时可通过 `GetWindowThreadProcessId` 找到进程。句柄为零只能说明当时没有可查询的持有窗口，不能据此指认某个远程控制程序。核对 `cbdhsvc` 和远程剪贴板同步状态后，在确认不会中断工作的维护窗口暂停对应同步并复测。2026-12-26 的实测中，ToDesk 进程仍在运行，`ctest --test-dir build-vk --repeat until-fail:5 -R '^test_platform_win32_runtime$'` 全部通过，因此不能沿用“运行 ToDesk 就必然占用剪贴板”的判断。测试仍保持真实系统剪贴板断言，持续不可用应报告失败。
 
 ### 4.7 Windows：ARM64 原生（W9）
 
@@ -143,7 +144,7 @@ ShiningLight 的 `Win64ARMOpenSSL` 安装器（winget id `ShiningLight.OpenSSL.D
 | L10 Steam Deck | 没有设备 | 无；CI 作业需要自托管 runner |
 | W8 Proton | 需要 Linux + Steam Proton 环境 | CI 的 lane-proton |
 | L4、L5、M3 | 与实机无关的工具链特性 | CI |
-| W1/W2/W6 的剪贴板用例 | 主机上的 ToDesk 占用剪贴板 | CI；需在主机上退出 ToDesk 后手动执行（执行记录问题 1） |
+| W1/W2/W6 的剪贴板用例（持续失败时） | 需确认系统剪贴板持续不可用；远程同步进程仍在运行不能单独证明占用 | 2026-12-26 同机 ToDesk 仍在运行时连续复测通过；持续失败按 §4.6 检查错误码、持有者和同步状态 |
 
 ## 6. 执行记录
 
@@ -164,7 +165,7 @@ ShiningLight 的 `Win64ARMOpenSSL` 安装器（winget id `ShiningLight.OpenSSL.D
 
 问题与处理：
 
-1. **`test_platform_win32_runtime` 的 `clipboard_read_bounds_unterminated_unicode_text` 在 Windows 主机上失败（OpenClipboard failed）**。在桌面会话（session 1）中用独立脚本连续尝试 100 次 `OpenClipboard`，全部失败，`GetOpenClipboardWindow` 也取不到持有者。主机上运行着 ToDesk，它同步远程剪贴板时会占用剪贴板。这是主机环境问题，不是代码缺陷：其余 25 例通过，CI 的 Windows 作业中该用例通过。处理：不停止 ToDesk（会断开远程连接）。需要在 Windows 主机上退出 ToDesk 后，在桌面会话中手动执行 `ctest --test-dir build-msvc -R test_platform_win32_runtime --output-on-failure`，以及 build-clang、build-d3d12 中的同一测试。
+1. **`test_platform_win32_runtime` 的 `clipboard_read_bounds_unterminated_unicode_text` 在 Windows 主机上失败（OpenClipboard failed）**。在桌面会话（session 1）中用独立脚本连续尝试 100 次 `OpenClipboard`，全部失败，`GetOpenClipboardWindow` 也取不到持有者。主机上运行着 ToDesk，它同步远程剪贴板时会占用剪贴板。这是主机环境问题，不是代码缺陷：其余 25 例通过，CI 的 Windows 作业中该用例通过。处理：不停止 ToDesk（会断开远程连接）。需要在 Windows 主机上退出 ToDesk 后，在桌面会话中手动执行 `ctest --test-dir build-msvc -R test_platform_win32_runtime --output-on-failure`，以及 build-clang、build-d3d12 中的同一测试。2026-12-26 同机复测时 ToDesk 仍在运行，剪贴板用例连续通过，故撤回“运行 ToDesk 即证明其为占用者”的固定归因；历史失败保留，后续按 §4.6 的错误码与持有者证据排查。
 2. **macOS 主机上 Xcode 工具链链接 `c++` 失败，`metal` 编译器只在完整 Xcode 中**。已有的 `build-metal` 缓存使用 `xcode-select` 指向的命令行工具，链接时报 `library 'c++' not found`。处理：设置 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` 和 `SDKROOT=$(xcrun --show-sdk-path)`，编译器取 `xcrun -f clang`，在新目录 `build-m1-metal` 中配置。三个 target contract 测试（crypto、update、crash）在没有 `SDKROOT` 时报 `library 'System' not found`，设置后 13/13 通过。
 3. **M2 中 `test_vulkan` 报 `VK_KHR_portability_enumeration` 不可用，这是代码缺陷，已修复**。CI 的 Cocoa 作业把 `Vulkan_LIBRARY` 指向 `libMoltenVK.dylib`，即不经 Vulkan loader 直接链接驱动。这个扩展由 loader 提供，用来让 loader 枚举 portability 驱动；直接链接 MoltenVK 时既没有它，也不需要它。但 `vk_init` 把它当作必需扩展，于是 Vulkan 初始化失败。CI 不运行 `graphics` 标签的测试，所以一直没有暴露。修复：新增 `platform_vk_resolve_instance_extensions`（`engine/src/platform/platform_vk_surface.h`），可选扩展缺失时把它移除，并同时清除 `VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR`（不启用扩展却设置这个位，`vkCreateInstance` 会失败）；其余扩展仍为必需。测试 `test_platform_vk_instance_extensions`（5 例，纯逻辑，所有平台运行）。实机红绿：同一个直接链接 MoltenVK 的构建，修复前 `test_vulkan` 失败，修复后通过，graphics/gpu 6/6。经 loader 链接（`libvulkan.1.dylib` + `VK_ICD_FILENAMES`）的方式在修复前后都能通过。
 4. **CI：`093d0336` 的 Linux + Clang/LLD 作业失败于 `Docker login for 'ghcr.io' failed`**，发生在任何构建步骤之前，属于基础设施问题；同一 run 的其余 23 个作业成功，其中包括此前因 C4701 失败的 Windows + MSVC。当前令牌没有重跑或手动触发工作流的权限，下一次推送会重新运行该作业。
@@ -814,3 +815,18 @@ macOS Snowflake job 中，钉版依赖 checkout、install、configure、29 个�
 ## 2026-12-06：身份目录测试证书有效期
 
 identity-directory 测试证书现在 30 天有效，每次构建都会检查一次，48 小时内过期就自动重新生成。复用多日的本地构建树不会再因证书过期出现 TLS 用例失败，CI 的全新构建不受影响。macOS 本机：Metal 512/512、MoltenVK 517/517、Snowflake 560/560。
+
+## 2026-12-26：Windows 原失败项调查与设备丢失错误处理
+
+实现提交 `d973b429`。此前 `OpenClipboard`、两个 core_app Vulkan、FS6 present 和 swapchain bench 的失败已逐项复核。descriptor pool 旧容量与修复容量的单变量对照均通过原 Vulkan 用例，因此容量不是本轮故障的已证实原因。失败时段的 4 条 `nvlddmkm` 事件 153 只证明驱动报错，GPU 首次报错的硬件/驱动根因仍未确定。
+
+`test_rhi_vk_device_lost` 在真实 Vulkan 上先复现 present 未锁存、lost-device idle 误成功以及销毁额外等待/reset，再由实现修复转为通过；原始 Vulkan 返回码现在可见，丢失后的阻塞等待和 command reset 被跳过，资源继续释放。独立代码评审为 Tasks 1–2 Ready to merge，无 Critical/Important/Minor。首次全量中的两个 archive 失败来自新测试源尚未进入 HEAD 的不完整快照，提交后已复验，未修改契约绕过检查。
+
+剪贴板在 ToDesk 进程仍运行时以 `--repeat until-fail:5` 连续通过；旧的固定进程归因已改为 §4.6 的 Win32 错误与同步状态诊断，真实系统剪贴板断言保留。
+
+| 配置 | 实际结果 | 说明 |
+|---|---|---|
+| MSVC Debug / OpenGL | **578 项 = 570 PASS + 8 条件 SKIP + 0 FAIL（1424.64 秒）** | 串行构建、完整 CTest；两个 archive 契约分别 136.02 秒、481.54 秒；包含 Win32 剪贴板与 OpenGL core_app |
+| Clang Debug / Vulkan | **553 项 = 546 PASS + 7 条件 SKIP + 0 FAIL（742.37 秒）** | 提交后完整构建、CTest；`test_vulkan`（含 FS6）、两个 core_app Vulkan、swapchain bench、新设备丢失故障注入和 Win32 剪贴板全部通过 |
+| MinGW GCC Debug / OpenGL | **583 项 = 577 PASS + 6 条件 SKIP + 0 FAIL（1373.38 秒）** | 串行构建、完整 CTest；包含 Win32 剪贴板、OpenGL core_app、两个 archive 契约和 32 项 fuzz smoke |
+| 根项目 / Clang Ninja | `test_framework_runtime_build_contract` **1/1 PASS（83.41 秒）** | 新建 `build-framework-contract` 配置并实际构建、运行，不以根目录未配置时的 No tests 充当通过 |

@@ -137,3 +137,13 @@ D3D12 通用显式视口按当前绑定目标选择方向：交换链保持正�
 在当前 `e4d372c5` 基线的 Intel TGL GT1 真实 Vulkan 上，1000-draw 阶段可重复产生 **56,000** 条 `VK_ERROR_OUT_OF_POOL_MEMORY`，功能绘制仍报告通过，但最终 validation hard gate 为 **0/1 FAIL（6.51 秒）**。仅改容量后同一用例为 **1/1 PASS（6.70 秒）**，1000-draw 功能断言保持通过，`VALIDATION GATE: 0`；连同 `test_rhi_vk_alloc_fault`、`test_rhi_vk_probe` 的 focused 为 **3/3 PASS（6.80 秒）**。没有修改测试阈值或隐藏 validation 消息。
 
 完整 auto/Vulkan+fuzz 为 **742 = 738 PASS + 4 个既有条件 SKIP + 0 FAIL（543.18 秒）**，fresh OpenGL+fuzz 为 **730 = 726 PASS + 4 SKIP + 0 FAIL（476.56 秒）**；两套 fuzz label 均为 **37/37**。Clang ASan+UBSan 首次启用 LSan 时，两个 GPU 进程功能断言通过但报告相同的 19,527 字节外部模块分配；保留 ICD 映射并关闭 fast unwind 后，栈全部归属 `libnvidia-glcore.so`/`libnvidia-glsi.so` 的 loader 枚举缓存，没有项目帧。复用仓库已有且仅含 NVIDIA 模块的 `core_app_gpu_lsan.supp` 后，真实 Vulkan focused **3/3 PASS（24.95 秒）**；没有关闭 LSan 或扩大 suppression。上述本机证据不替代其它原生驱动、Windows/macOS 或完整 CryENGINE parity 验收。
+
+## 补充（2026-12-26）：present 设备丢失的传播与清理
+
+`rhi_present` 现在把 `vkQueuePresentKHR` 的结果交给 `vk_note_result`，使 `VK_ERROR_DEVICE_LOST` 立即锁存；非成功且非 `VK_SUBOPTIMAL_KHR`/`VK_ERROR_OUT_OF_DATE_KHR` 的返回值记录原始 Vulkan 返回码。RHI 返回分类与现有 swapchain 恢复规则不变。
+
+设备锁存丢失后，`vk_device_wait_idle` 直接返回 `VK_ERROR_DEVICE_LOST`，`vk_wait_frames` 直接返回，`rhi_device_destroy` 跳过逐 frame 的 fence 等待和 command-buffer reset。后续资源销毁、buffer/memory 回收、设备销毁和窗口销毁仍按原顺序执行；健康设备上的等待与 reset 保持原行为。
+
+`test_rhi_vk_device_lost` 复用 `engine_rhi_vulkan_alloc_fault` 的测试专用后端，在真实 Vulkan 设备上注入 present 失败，并通过 Vulkan API 边界的包装统计实际 device-idle、fence-wait 和 command-reset 次数。修复前实测锁存断言失败、lost-device idle 返回成功，销毁的 idle/fence/reset 分别增加 2 次；修复后 `test_rhi_vk_device_lost`、`test_rhi_vk_alloc_fault`、`test_rhi_vk_present_recovery_logic`、`test_rhi_error_contract` **4/4 PASS**，正常 Vulkan/Win32 focused **6/6 PASS**。测试在模拟丢失后显式排空真实 GPU，避免把注入状态留给驱动。测试接口仅在 `BREAK_RHI_VK_TESTING` 下编译，发布后端不包含这些符号。
+
+上述回归验证的是错误传播和清理逻辑。GPU 首次报错对应的硬件/驱动原因仍以实际设备证据为准；事件 153 与 descriptor 容量单变量对照见 `docs/vulkan_support_matrix.md`，完整 Windows 验证记录见 `docs/testing/cross_platform_matrix.md`。

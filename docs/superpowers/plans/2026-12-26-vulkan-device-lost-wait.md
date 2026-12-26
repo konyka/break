@@ -30,7 +30,7 @@
 - Produces: 测试专用 `void rhi_vk_set_present_result_for_test(i32 result)`；0 表示调用真实驱动，其他值作为 `VkResult` 返回。
 - Produces: 测试专用 `void rhi_vk_test_blocking_wait_counts(u64 *device_idle, u64 *fences, u64 *command_resets)`，返回实际 Vulkan API 调用次数。
 
-- [ ] **Step 1: 添加测试专用 API 边界**
+- [x] **Step 1: 添加测试专用 API 边界**
 
 在现有 `#ifdef BREAK_RHI_VK_TESTING` 块中加入计数器、present 结果和三个透明包装；包装在未注入时直接调用同名真实 API，宏只影响其后的后端调用：
 
@@ -99,13 +99,13 @@ add_executable(test_rhi_vk_device_lost tests/test_rhi_vk_device_lost.c)
 target_include_directories(test_rhi_vk_device_lost PRIVATE ${TEST_INCLUDE_DIRS})
 target_compile_definitions(test_rhi_vk_device_lost PRIVATE ENGINE_VULKAN=1)
 target_link_libraries(test_rhi_vk_device_lost PRIVATE
-    engine_rhi_vulkan_alloc_fault engine m)
+    engine_rhi_vulkan_alloc_fault engine m Vulkan::Vulkan)
 add_test(NAME test_rhi_vk_device_lost COMMAND test_rhi_vk_device_lost)
 set_tests_properties(test_rhi_vk_device_lost PROPERTIES
     LABELS graphics SKIP_RETURN_CODE 77 TIMEOUT 60)
 ```
 
-- [ ] **Step 2: 运行回归并确认 RED**
+- [x] **Step 2: 运行回归并确认 RED**
 
 Run:
 
@@ -129,7 +129,7 @@ Expected: FAIL，至少出现 `present DEVICE_LOST was not latched`；idle 或�
 - Consumes: Task 1 的 present 故障注入和实际等待计数接口。
 - Produces: 既有 `rhi_present_ex` 的 `RHI_RESULT_DEVICE_LOST` 与 `rhi_device_lost` 一致；丢失后不再发起新的 Vulkan 等待或 reset。
 
-- [ ] **Step 1: 在 present 边界统一记录结果**
+- [x] **Step 1: 在 present 边界统一记录结果**
 
 紧跟 `vkQueuePresentKHR` 调用，非成功且非预期 swapchain 状态时打印原始码，再调用现有锁存函数：
 
@@ -141,7 +141,7 @@ vk_note_result(vk, res);
 RHIResult result = rhi_vk_present_classify((i32)res);
 ```
 
-- [ ] **Step 2: 给所有销毁相关等待加丢失短路**
+- [x] **Step 2: 给所有销毁相关等待加丢失短路**
 
 `vk_device_wait_idle` 首先执行：
 
@@ -173,7 +173,7 @@ if (!vk->device_lost) {
 
 把该循环前的注释改为只描述健康设备；后续资源销毁代码保持原顺序。
 
-- [ ] **Step 3: 运行 focused 回归并确认 GREEN**
+- [x] **Step 3: 运行 focused 回归并确认 GREEN**
 
 Run:
 
@@ -187,6 +187,8 @@ Expected: 实际注册的全部用例通过；设备丢失测试断言锁存且�
 ### Task 3: 实机回归与文档同步
 
 **Files:**
+- Modify: `docs/Implementation_Status.md`
+- Modify: `docs/qnx_compat.md`
 - Modify: `docs/design/rhi_runtime_backend.md`
 - Modify: `docs/testing/cross_platform_matrix.md`
 - Modify: `docs/vulkan_support_matrix.md`
@@ -196,7 +198,7 @@ Expected: 实际注册的全部用例通过；设备丢失测试断言锁存且�
 - Consumes: Task 2 的真实设备回归结果与失败时段的 Windows `nvlddmkm` 事件 153。
 - Produces: 可复核的错误处理说明、剪贴板排查步骤和本次实际验证记录。
 
-- [ ] **Step 1: 运行真实 GPU 和完整受影响矩阵**
+- [x] **Step 1: 运行真实 GPU 和完整受影响矩阵**
 
 Run:
 
@@ -207,9 +209,11 @@ ctest --test-dir build-vk --output-on-failure
 
 Expected: 全量实际通过项、条件 skip 和失败逐项记录。另跑 MSVC/MinGW 的受影响交集及根 `test_framework_runtime_build_contract`，不能用 Vulkan 专用测试在不生成该目标的配置上冒充通过。GPU 日志必须含 FS6 PASS、`VALIDATION GATE: 0` 和 clean shutdown。
 
-- [ ] **Step 2: 更新文档为实测事实**
+执行注记：`test_core_app_contract_compat` 先归档 HEAD，再覆盖当前 `engine/CMakeLists.txt`。首次未提交全量运行时，归档缺少新注册的测试源，两个 archive 契约按预期拒绝该不完整快照；其余 544 项通过、7 项条件跳过。实现评审后已提交为 `d973b429`，后续全量以该提交重新执行，不修改契约绕过检查。MSVC 下两项契约均已通过：`compat` 136.02 秒、`ctest_config` 481.54 秒；外层日志等待期间，进程实际在执行嵌套多配置构建。MSVC 全量为 **578 项 = 570 PASS + 8 个条件 SKIP + 0 FAIL（1424.64 秒）**。Clang/Vulkan 全量为 **553 项 = 546 PASS + 7 个条件 SKIP + 0 FAIL（742.37 秒）**，包含原四项 Vulkan 失败、FS6、新设备丢失故障注入和 Win32 剪贴板。MinGW 全量为 **583 项 = 577 PASS + 6 个条件 SKIP + 0 FAIL（1373.38 秒）**。根项目新建 Ninja 配置后，`test_framework_runtime_build_contract` **1/1 PASS（83.41 秒）**。
 
-`rhi_runtime_backend.md` 记录 present 锁存、丢失后跳过等待/reset、资源释放和测试专用注入边界。`cross_platform_matrix.md` 将 ToDesk 的确定归因改为 `OpenClipboard` 错误、持有者和远程同步状态诊断，记录当前 ToDesk 仍在运行时连续通过。`vulkan_support_matrix.md` 记录驱动 621.01、事件 153 的历史观察及当前通过范围，硬件首次报错原因保持未确定。把本计划步骤改为实际勾选状态，只写已执行结果。
+- [x] **Step 2: 更新文档为实测事实**
+
+`Implementation_Status.md` 与 `qnx_compat.md` 更新旧的 present 未锁存缺口记录，`rhi_runtime_backend.md` 记录 present 锁存、丢失后跳过等待/reset、资源释放和测试专用注入边界。`cross_platform_matrix.md` 将 ToDesk 的确定归因改为 `OpenClipboard` 错误、持有者和远程同步状态诊断，记录当前 ToDesk 仍在运行时连续通过。`vulkan_support_matrix.md` 记录驱动 621.01、事件 153 的历史观察及当前通过范围，硬件首次报错原因保持未确定。把本计划步骤改为实际勾选状态，只写已执行结果。
 
 - [ ] **Step 3: 评审、清理并提交推送**
 
