@@ -1617,6 +1617,7 @@ TEST(aspect_replication_different_slot_explicit_cutover_applies_fresh_epoch)
     old_baseline_size = fixture.sink.records[0].meta.size;
     ASSERT_TRUE(old_baseline_size <= sizeof(old_baseline));
     memcpy(old_baseline, fixture.sink.records[0].bytes, old_baseline_size);
+    ASSERT_TRUE(old_baseline_size >= 4u && memcmp(old_baseline, "BRA2", 4u) == 0);
     offset = 0u;
     ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
     ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
@@ -1686,6 +1687,8 @@ TEST(aspect_replication_different_slot_explicit_cutover_applies_fresh_epoch)
     ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
               BREAK_RUNTIME_OK);
     ASSERT_EQ(fixture.sink.count, 1u);
+    ASSERT_TRUE(fixture.sink.records[0].meta.size >= 4u &&
+                memcmp(fixture.sink.records[0].bytes, "BRA2", 4u) == 0);
     offset = 0u;
     ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
     ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
@@ -1709,6 +1712,10 @@ TEST(aspect_replication_different_slot_explicit_cutover_applies_fresh_epoch)
               BREAK_RUNTIME_OK);
     ASSERT_EQ(health, 73u);
     ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, replacement), 1u);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture.remote_a, identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == replacement.index &&
+                found.generation == replacement.generation);
     break_aoi_result_clear(&aoi);
     fixture_dispose(&fixture);
 }
