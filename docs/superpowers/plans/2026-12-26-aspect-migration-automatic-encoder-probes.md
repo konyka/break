@@ -371,15 +371,33 @@ TMPDIR=/dev/shm ctest --test-dir build-aspect-encoder-probes \
   -R '^(test_status_ledger|test_source_encoding|test_repo_naming_contract|test_core_app_naming_contract|test_core_app_contract_compat|test_ci_execution_semantics|test_core_app_ctest_config_contract)$'
 ```
 
-最终提交后从该 HEAD 导出 clean archive，在没有 `.git` 的导出树重新 configure/build，并运行 compat/config 两项合同：
+最终提交后先验证无 `.git` 的 HEAD archive 能 configure/build `core_app`。这两个 compat/config CTest 有意只在真实 Git checkout 注册，直接脚本也会 fail-closed，因此不得在无 `.git` 归档中把它们写成 PASS：
 
 ```bash
 archive=/home/timeshift/opensource/break/build-aspect-encoder-archive
-receipt=/home/timeshift/opensource/break/build-aspect-encoder-receipt
-rm -rf "$archive" "$receipt"
+archive_build=/home/timeshift/opensource/break/build-aspect-encoder-receipt
+rm -rf "$archive" "$archive_build"
 mkdir -p "$archive"
 git archive HEAD | tar -x -C "$archive"
-cmake -S "$archive/engine" -B "$receipt" \
+cmake -S "$archive/engine" -B "$archive_build" \
+  -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DCORE_APP_ENABLE_NETWORK=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
+  -DENGINE_RHI_BACKEND=opengl
+cmake --build "$archive_build" -j2 --target core_app
+```
+
+再用独立、真实 Git clean checkout 检出同一个完整 HEAD SHA，运行原生注册的 compat/config 合同：
+
+```bash
+head=$(git rev-parse HEAD)
+checkout=/home/timeshift/opensource/break/build-aspect-encoder-clean-checkout
+receipt="$checkout/build-aspect-encoder-clean-receipt"
+rm -rf "$checkout" "$receipt"
+git clone --no-hardlinks --no-checkout /home/timeshift/opensource/break "$checkout"
+git -C "$checkout" checkout --detach "$head"
+test -e "$checkout/.git"
+cmake -S "$checkout/engine" -B "$receipt" \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
   -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
@@ -389,7 +407,7 @@ TMPDIR=/dev/shm ctest --test-dir "$receipt" --output-on-failure --no-tests=error
   -R '^(test_core_app_contract_compat|test_core_app_ctest_config_contract)$'
 ```
 
-预期 **2/2**。逐任务和 whole-branch 审查必须检查 BRA2 包比较、自动历史是否非零、source/target 两条拒绝路径、变异恢复和文档边界；Important/Critical 修复后重跑受影响门禁。
+预期 archive 构建 exit 0、clean checkout **2/2**。逐任务和 whole-branch 审查必须检查 BRA2 包比较、自动历史是否非零、source/target 两条拒绝路径、变异恢复和文档边界；Important/Critical 修复后重跑受影响门禁。
 
 - [ ] **Step 5: 提交文档、推送并记录实际远端结果**
 
