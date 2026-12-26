@@ -78,7 +78,7 @@
 | core_app Aspect 持久身份生产启用 | `39dfa21a` | `engine/apps/core_app/core_app_remote_aspect.c` | `out->source_identity = break_aspect_object_identity(receiver->store,` | `test_core_app_network_remote_combat_aspect_identity` |
 | Aspect AOI Real 两阶段退休 | `1a75065f` | `engine/src/network/break_online_aspect_replication.h` | `break_aspect_object_retire` | `test_break_online_aspect_replication` |
 
-证据补充（2026-12-26）：同一交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
+证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
 ## 仍开放
 
