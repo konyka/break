@@ -82,6 +82,7 @@
 | Aspect 显式跨 Store 状态接续 | `8ce7ef59` | `engine/src/network/break_online_aspect.h` | `break_aspect_object_migrate_state_across_stores` | `test_break_online_aspect` |
 | Aspect 换级每连接 baseline | `43198d75` | `engine/src/network/break_online_aspect_replication.h` | `break_aspect_replication_force_baseline` | `test_break_online_aspect_replication` |
 | 服务端武器射程上限 | `1fda992f` | `engine/src/kernel/break_kernel.h` | `break_kernel_weapon_max_distance` | `test_break_kernel_combat` |
+| Projectile 服务端实际射程 | `a05c689d` | `engine/src/kernel/break_kernel_projectile.c` | `available->max_distance = weapon->max_distance;` | `test_break_kernel_projectile` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -94,6 +95,8 @@
 证据补充（2026-12-26）：`43198d75` 交付每连接 `break_aspect_replication_force_baseline`，只清指定连接的 ghost `baseline_sent`；`191580be` 补强拒绝原子性，`80f01bc6` 以非零旧水位接线普通 core_app 换级。首次/迟到连接仍走原 baseline，发送失败由既有 ghost 重试而不重复 force；Store、persistent id、完整 handle 和 authority revision 不变，远端 owner drain/apply 后才推进 record。direct **41/41**、replication **28/28**、Session **20/20**、core transport **191/191**，Task 2 真实生产服务端/正式 remote 组合 **6/6**，CTest 注册 **732**。`level_baselines` 只统计成功的换级 force 请求，不是送达或 apply 计数；真实 E2E 允许自主 chaser 的自然 dirty，不添加伤害或 dirty 驱动。本项不关闭自动跨 Store/跨 World 持久化、多连接协调或共享 live World。
 
 证据补充（2026-12-26）：`1fda992f` 与 `735603c0` 交付服务端武器射程上限。描述符 `max_distance=0` 只保留旧配置的无限射程兼容，core_app 的 User/Chaser 显式配置 2000；较小客户端值不放大，较大值封顶而不作为协议错误拒绝。Session 在分支前收窄并有-origin 方向断言，kernel 在 hit provider 前独立封顶，两层测试不能互相替代。projectile 只验证收窄后的瞄准方向，实际飞行仍由既有服务端 speed/lifetime 权威控制，不交付逐武器 projectile 飞行距离。最终 weapons **32/32**、combat **12/12**、Session **59/59**、core_app combat **35/35**，八项组合 **8/8 PASS（24.04 秒）**，CTest 注册 **732**。本项不表示通用 BRCF 相机/真实 muzzle、完整 BRCF parity 或完整 CryENGINE parity 已交付。
+
+证据补充（2026-12-26）：上一段 projectile 边界由 `a05c689d` 与 `59f71405` 收窄。实际 `shot.fire.weapon_id` 的注册射程被复制到私有 slot，advance 在 deadline 后按含继承速度的实际段长累计；raw length 达到 remaining 时同步收窄 raycast/candidate，provider 前不改 slot，provider/伤害失败不提交位置或累计。边界内 IMPACT/BLOCKED 优先，MISS 到边界才 EXPIRED 且不计 advanced；0 保留旧无限射程。公共 launch/view/API、wire、registry、Snowflake、CLI 和 CTest 均未新增。真实 Session 以 lifetime=100、speed=10、射程 0.05、dt=0.5 区分射程与寿命到期；最终 projectile **36/36**、Session **60/60**、core_app combat **35/35**，七项组合两轮 **7/7（26.57/23.73 秒）**，CTest 注册 **732**。本项不交付新弹道模型、客户端预测或完整 BRCF/CryENGINE parity。
 
 ## 仍开放
 

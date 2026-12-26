@@ -2074,3 +2074,13 @@ focused 普通与 Clang ASan+UBSan+LSan 均 **6/6 PASS**；直接 fuzz 2000 次�
 有 server-origin 的测试直接鉴别收窄后 claimed 点对应的服务端方向，并另查最终 ray 长度，防止 kernel 第二层掩盖 Session 第一层缺失。projectile 仅验证同一瞄准方向与既有服务端 **speed/lifetime** 权威；实际飞行不采用新的距离积分或 lifetime 换算。**逐武器 projectile 飞行距离、通用 BRCF 相机/真实 muzzle 和完整 BRCF parity 仍未交付。**BRCF/BRCE/BRPJ wire 与 Snowflake 未改变。
 
 最终内部计数为 weapons **32/32**、combat **12/12**、Session **59/59**、core_app combat **35/35**，八项组合 **8/8 PASS（24.04 秒）**，CTest 注册 **732**。本项不关闭共享 live World、跨 World 持久化、跨机/公网/实体平台、QNX、`#326` 或完整 CryENGINE parity，长期 goal 不 complete。Task 3 完整本地门禁和 clean 收据见任务报告。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-26）：只关闭 Projectile 服务端实际射程缺口
+
+前节所述“逐武器 projectile 飞行距离未交付”是前一切片的时点边界；`a05c689d9fae97d73616110ee192cea6acba169d` 与 `59f714051e8e9d840666a37bd2da26dc2e6abbdb` 只关闭这一缺口。发射从实际 `shot.fire.weapon_id` 对应的注册武器复制射程到私有 slot，并清零 `distance_traveled`。公共 launch/view/API、Session 配置、BRCF/BRCE/BRPJ wire、registry、Snowflake、core_app CLI 和 CTest 注册均未增加。
+
+advance 保持 deadline 优先，以含继承速度的实际 velocity 计算 raw delta；raw length 达到或超过 remaining 时，同时收窄 provider 长度与 candidate。provider 前不改 slot，provider、有效伤害或伤害应用失败不提交位置/累计。边界内 IMPACT 和 BLOCKED 优先；MISS 才提交 candidate/实际段长，再在边界计 EXPIRED 而非 advanced。`max_distance=0` 保留旧无限射程兼容，lifetime、speed/speed_scale、damage drop 和既有完成回调不变。
+
+直接 projectile 从旧实现 **33 PASS + 3 FAIL / 36** 到 **36/36**，三种生产变异均实际 RED 并精确恢复。真实 Session 对照以 lifetime=100 排除寿命到期：speed=10、射程 0.05、dt=0.5 的 raw length=5 被收窄为 0.05，最终 RETIRE_EXPIRED、无 DAMAGE、仅 SHOT、active=0；旧实现与段长变异均为 **59 PASS + 1 FAIL / 60**，恢复后 **60/60**。core_app combat **35/35**，七项组合两轮 **7/7（26.57/23.73 秒）**，CTest 注册 **732**。
+
+本项没有建立通用弹道模型、客户端预测或完整 BRCF parity；共享 live World、跨 World 持久化、跨机/公网/实体平台、QNX、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。Task 3 的 sanitizer、完整门禁、archive/clean 结果以 `.superpowers/sdd/2026-12-26-projectile-server-range/task-3-report.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

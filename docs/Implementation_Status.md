@@ -1,3 +1,17 @@
+## Projectile 服务端实际射程（2026-12-26）
+
+- **范围与提交**：Task 1 `a05c689d9fae97d73616110ee192cea6acba169d` 在 projectile 私有 slot 增加 `max_distance/distance_traveled`，从实际 `shot.fire.weapon_id` 的注册武器复制上限；Task 2 `59f714051e8e9d840666a37bd2da26dc2e6abbdb` 只增加真实 Session 覆盖。没有新增公共 launch/view/API、Session 配置、BRCF/BRCE/BRPJ wire、消息 ID、registry、Snowflake、core_app CLI 或 CTest，注册数保持 **732**。
+- **累计与提交顺序**：deadline 先检查；raw delta 来自包含继承速度的实际 `velocity * dt`。raw length 大于或等于 `remaining=max_distance-distance_traveled` 时，同步收窄 raycast 长度与 candidate。provider 前不改 slot，provider、有效伤害或伤害应用失败不提交位置/累计。边界内 IMPACT、BLOCKED 优先；MISS 才提交 candidate/实际段长，随后到达边界只计 EXPIRED、不计 advanced，slot 与回调只完成一次。
+- **兼容与对照**：`max_distance=0` 保留旧配置无限射程，speed/speed_scale、lifetime、damage drop、继承速度和事件语义不变。Session 用 speed=10、lifetime=100、射程 0.05、客户端请求 1000、dt=0.5，使 raw length=5 而 provider 只看到 0.05，最终 RETIRE_EXPIRED、无 DAMAGE、仅 SHOT、active=0；既有 lifetime=0.001 用例继续单独覆盖寿命到期。
+- **Task 1–2 RED/GREEN 与变异**：Task 1 三组用例在旧实现为 **33 PASS + 3 FAIL / 36**，实现后 projectile **36/36**；不收窄段长、每 tick 清零累计、provider 前提前到期均实际 RED，精确恢复后 GREEN。Task 2 旧实现和段长变异均为 Session **59 PASS + 1 FAIL / 60**，恢复后 **60/60**；core_app combat **35/35**，七项组合首轮及恢复后 **7/7（26.57/23.73 秒）**。
+- **Task 3 台账 RED**：仅修改合同后，于 2026-12-26T23:04:36+08:00 实测 exit 1，唯一 finding 为缺 `Projectile 服务端实际射程 (a05c689d)`，当时 **74 delivered + 14 open + 32 kept、9 documents、1 finding**。
+- **Task 3 台账 GREEN**：同步文档后于 2026-12-26T23:06:26+08:00 实测树半 **75 delivered + 14 open + 32 kept、9 documents、0 findings**，Git 半 **75 rows、0 findings**；`git diff --check` 通过。
+- **Task 3 sanitizer**：Clang 23.1.6 ASan+UBSan，显式 `ASAN_OPTIONS=detect_leaks=1` 的 focused **3/3 PASS（0.10 秒）**，配置/构建分别 **4.69/8.68 秒**；Snowflake/core_app network OFF 的纯库 TSan **1/1 PASS（0.10 秒）**，配置/构建分别 **3.44/0.95 秒**。原始日志未检出 AddressSanitizer、LeakSanitizer、UBSan runtime error 或 ThreadSanitizer 诊断。
+- **Task 3 构建与直接计数**：默认树全部目标构建 **80.37 秒**，30 个显式 fuzz targets 构建 **9.84 秒**，仅既有 Lua `tmpnam` 链接警告。当前默认二进制直接运行 projectile **36/36**、Session **60/60**、core_app combat **35/35**，`ctest -N` 为 **732**。
+- **Task 3 完整门禁**：未过滤 CTest **732 registered = 728 executed PASS + 4 个既有条件 SKIP + 0 FAIL（705.62 秒）**；独立 fuzz **37/37 PASS（6.97 秒）**；七项合同首轮 **7/7 PASS（180.25 秒）**，其中 compat **50.12 秒**、config **180.24 秒**。四个 SKIP 为 D3D12 依赖门和三个 core_app NM 能力合同，不计执行 PASS。最终提交后的七项合同复验与 archive/clean 收据见任务报告。
+- **Task 3 自审**：逐任务与 `d19dd9c4..59f71405` whole-branch diff 覆盖实际武器来源、0 兼容、raw/remaining 边界、provider/伤害失败原子性、累计/candidate 提交、命中/阻挡/到期计数、继承速度和 Session 长 lifetime 对照；公共 launch/view/Session/wire 路径 diff 为空，未发现 Critical/Important/Minor。Task 3 未修改生产或功能测试，`git diff --check` 通过。
+- **交付边界**：本项只限制既有匀速点弹丸的累计实际段长，不交付新的弹道物理模型、客户端预测、通用 BRCF 相机/真实 muzzle 或完整 BRCF parity。共享 live World、跨 World 持久化、QNX、`#326`、跨机/实体平台和完整 CryENGINE parity 保持开放，长期 goal 不 complete。Task 3 后续门禁与 clean 只按实际输出记录，完整报告为 `.superpowers/sdd/2026-12-26-projectile-server-range/task-3-report.md`。
+
 ## 服务端武器射程上限（2026-12-26）
 
 - **范围与提交**：Task 1 `1fda992f5af83762741addde73a1cb0f45698e56` 在 `BreakKernelWeaponDesc.has_recoil_max` 后追加 `max_distance` 和 `break_kernel_weapon_max_distance()`；Task 2 `735603c0808ec964996fe4e2fe2c42849d33ef4a` 接入 Session 两条路径并把 core_app User/Chaser 武器配置为 **2000.0f**。BRCF/BRCE/BRPJ、消息 ID、registry、Snowflake 和 projectile speed/lifetime 配置未改，新增 CTest **0**，注册数保持 **732**。

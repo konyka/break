@@ -613,3 +613,13 @@ Task 2 `735603c0808ec964996fe4e2fe2c42849d33ef4a` 让 Session 在 hitscan/projec
 Projectile 只使用收窄后的请求重建服务端瞄准方向；实际飞行仍由既有服务端 **speed/lifetime** 权威控制，既有 speed_scale 和继承速度路径不变。测试以 speed=10、lifetime=0.001、权威上限 5 验证真实 BRPJ SPAWN 方向，并在 advance 0.5 后要求 EXPIRED、无 DAMAGE、目标健康不变。**没有新增 max_distance 到 lifetime 的换算，也没有交付逐武器 projectile 飞行距离。**通用 BRCF 相机/真实 muzzle、完整 BRCF parity、共享 live World、跨 World 持久化、QNX、`#326` 和完整 CryENGINE parity 继续开放。
 
 Task 1 缺字段/查询的编译 RED、Task 2 的 Session **57 PASS + 2 FAIL / 59** 与 core_app **34 PASS + 1 FAIL / 35** 行为 RED 均已实测。最终内部计数为 kernel weapons **32/32**、kernel combat **12/12**、Session **59/59**、core_app combat **35/35**；指定八项组合 **8/8 PASS（24.04 秒）**，CTest 注册保持 **732**。禁用 kernel 封顶、删除注册校验、跳过 Session 收窄及把 core_app 配置改回 0 的变异均按预期 RED，精确恢复后 GREEN。Task 3 完整门禁与 clean 结果见 `.superpowers/sdd/2026-12-26-combat-server-range/task-3-report.md`。
+
+## 补充（2026-12-26）：Projectile 服务端实际射程
+
+前节“逐武器 projectile 飞行距离未交付”只描述前一切片时点。Task 1 `a05c689d9fae97d73616110ee192cea6acba169d` 现在在 `.c` 文件的私有 `ProjectileSlot` 中保存 `max_distance` 与 `distance_traveled`；成功开火后从实际 `shot.fire.weapon_id` 对应的注册武器描述符复制上限并清零累计。`BreakKernelProjectileLaunch`、`BreakKernelProjectileView`、公共函数签名、公共聚合、BRCF/BRCE/BRPJ wire、消息 ID、registry、Snowflake 和 core_app CLI 均未改变，新增 CTest 为 **0**。
+
+advance 先执行既有 deadline 检查，再由包含继承速度的 `view.velocity * dt` 计算 raw delta、方向和段长。有限射程下，`remaining = max_distance - distance_traveled`；raw length 大于或等于 remaining 时，同时把 provider 的 raycast 长度和 candidate 位移收窄到 remaining。provider 调用前不修改 slot；provider、有效伤害计算或权威伤害应用失败都不提交 position 或累计距离。完成顺序保持为 **deadline → 边界内 IMPACT/伤害 → 边界内 BLOCKED → MISS 提交 candidate/实际段长 → 射程 EXPIRED**。边界 MISS 只计一次 expired、释放一次 slot 并回调一次 EXPIRED，不计 advanced；恰好位于边界的 target 或阻挡仍优先完成。
+
+`max_distance=0` 完整保留旧配置的无限射程兼容；speed、speed_scale、lifetime、damage drop、继承速度和确定性顺序不变。Task 1 三组新用例在旧实现上为 **33 PASS + 3 FAIL / 36**，实现后 projectile **36/36**；不收窄段长、每 tick 清零累计、provider 前提前到期三种变异均 RED，精确恢复后 GREEN。Task 2 `59f714051e8e9d840666a37bd2da26dc2e6abbdb` 只增加真实 Session 覆盖：speed=10、lifetime=100、权威射程 0.05、客户端请求 1000、dt=0.5 时 raw length=5，provider 实际只看到 0.05，随后 RETIRE_EXPIRED、无 DAMAGE、仅 SHOT、active=0；既有 lifetime=0.001 用例继续区分寿命到期。最终 Session **60/60**、core_app combat **35/35**，七项组合首轮及变异恢复后分别 **7/7（26.57/23.73 秒）**，CTest 注册 **732**。
+
+本项只让既有服务端武器上限约束匀速点弹丸的累计实际段长，不新增重力、阻力、穿透、反弹或客户端预测等弹道模型，也不表示完整 BRCF parity 或完整 CryENGINE parity。共享 live World、跨 World 持久化、QNX、`#326` 和跨机/实体平台验收继续开放。Task 3 的实际 sanitizer、完整门禁、archive 与 clean 收据见 `.superpowers/sdd/2026-12-26-projectile-server-range/task-3-report.md`。

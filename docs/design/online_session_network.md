@@ -1182,3 +1182,13 @@ Task 1 缺 API 的 C/C++20 编译 RED 后，最终 direct **41/41**、replicatio
 本切片对 projectile 只收窄瞄准点重建；实际飞行仍只由既有服务端 **speed/lifetime** 权威控制，既有 speed_scale 与继承速度不变。BRPJ/BRCE 没有新增射程字段，不把 `max_distance` 换算为 lifetime，**逐武器 projectile 飞行距离未交付**。BRCF/BRCE/BRPJ wire、registry 和 Snowflake 不变；通用 BRCF 相机/真实 muzzle 与完整 BRCF parity 也未完成。
 
 Tasks 1–2 最终直接计数为 weapons **32/32**、combat **12/12**、Session **59/59**、core_app combat **35/35**，八项组合 **8/8 PASS（24.04 秒）**，CTest 总数 **732** 不变。Task 2 旧实现方向断言取得 Session **57 PASS + 2 FAIL / 59**、core_app 2000 配置断言取得 **34 PASS + 1 FAIL / 35**；跳过 Session 收窄和 core_app 归零下两项变异均 RED 并恢复。Task 3 的 sanitizer、完整 CTest/fuzz、七项合同及 clean 结果以任务报告实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-26）：Projectile 实际射程进入既有 Session 回路
+
+前节“逐武器 projectile 飞行距离未交付”是前一切片的历史边界。`a05c689d9fae97d73616110ee192cea6acba169d` 让 kernel projectile 在成功开火后从实际 `shot.fire.weapon_id` 的注册描述符复制 `max_distance`，在私有 slot 累计实际使用段长；`59f714051e8e9d840666a37bd2da26dc2e6abbdb` 仅补充真实 Session 覆盖。没有新增公共 launch/view 字段、公共 API、Session 配置、wire 字段、消息 ID、registry 项、Snowflake 改动、core_app CLI 或 CTest。
+
+每次 advance 先检查 lifetime deadline，再用已经包含继承速度的实际 `velocity * dt` 计算 raw length；有限射程下以 `max_distance-distance_traveled` 得到 remaining，raw length 大于或等于 remaining 时同步收窄 raycast 长度与 candidate。provider 前不改 slot，provider/有效伤害/伤害应用失败均不提交位置或累计。边界内命中先 IMPACT/伤害，边界内阻挡再 BLOCKED；只有 MISS 才提交 candidate 和段长，到达边界后计 EXPIRED 而不计 advanced。`max_distance=0` 保留旧无限射程兼容，speed、speed_scale、damage drop、ammo/replay、BRPJ/BRCE 和事件顺序不变。
+
+Session 长 lifetime 对照使用 speed=10、lifetime=100、权威射程 0.05、客户端请求 1000 和 dt=0.5：raw length=5，provider 实际收到 0.05，随后 `projectile_expired=1`、RETIRE_EXPIRED、impacts/errors=0、目标健康 100、只有 SHOT 而无 DAMAGE、active=0。既有 lifetime=0.001 用例仍验证寿命到期，因此射程到期与 lifetime 到期有可区分证据。Task 1 旧实现为 projectile **33 PASS + 3 FAIL / 36**，最终实现 **36/36**；Task 2 旧生产实现和单独禁用段长收窄均使 Session **59 PASS + 1 FAIL / 60**，恢复后 **60/60**。core_app combat **35/35**，七项组合首轮与恢复后 **7/7（26.57/23.73 秒）**，CTest 注册 **732**。
+
+这里只交付既有匀速点弹丸的实际段长上限，不是新的弹道物理模型，也不关闭通用 BRCF 相机/真实 muzzle、完整 BRCF parity、客户端预测、共享 live World、跨 World 持久化、QNX、`#326`、跨机/实体平台或完整 CryENGINE parity。Task 3 门禁和 clean 的实际结果见任务报告。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
