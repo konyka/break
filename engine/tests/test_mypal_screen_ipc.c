@@ -255,7 +255,7 @@ static void remove_private_dir(void) {
                                     "screen_ipc_clobber_target",
                                     "screen_ipc_fake", "parent_link",
                                     "parent/s"};
-  char path[128];
+  char path[sizeof(g_private_dir) + 64u];
   size_t i;
   for (i = 0u; i < sizeof(leftovers) / sizeof(leftovers[0]); ++i) {
     (void)snprintf(path, sizeof(path), "%s/%s", g_private_dir, leftovers[i]);
