@@ -37,6 +37,7 @@ git worktree add .worktrees/aspect-encoder-probes -b aspect-encoder-probes
 cd .worktrees/aspect-encoder-probes
 cmake -S engine -B build-aspect-encoder-probes \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
   -DENGINE_RHI_BACKEND=opengl -DENGINE_BUILD_FUZZ_SMOKE=ON
 cmake --build build-aspect-encoder-probes -j2 --target \
@@ -129,6 +130,16 @@ static void assert_migration_automatic_preserved(
     ASSERT_EQ(break_aspect_object_revision(fixture->remote, record->handle), 2u);
     ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, record->handle), 1u);
     ASSERT_EQ(break_aspect_schema_hash(fixture->remote), fixture->schema_hash);
+    ASSERT_EQ(break_aspect_apply(fixture->remote, record->replay, record->replay_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(fixture->remote, record->conflict, record->conflict_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_get_u32(fixture->remote, record->handle, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    ASSERT_EQ(break_aspect_active_mask(fixture->remote, record->handle), UINT64_C(1) << 1u);
+    ASSERT_EQ(break_aspect_object_revision(fixture->remote, record->handle), 2u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, record->handle), 1u);
 }
 ```
 
@@ -305,6 +316,7 @@ git diff --check
 ```bash
 CC=clang CXX=clang++ cmake -S engine -B build-aspect-encoder-asan \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
   -DENGINE_RHI_BACKEND=opengl -DENGINE_USE_ASAN=ON -DENGINE_USE_UBSAN=ON
 cmake --build build-aspect-encoder-asan -j2 --target \
@@ -341,7 +353,8 @@ cmake --build build-aspect-encoder-probes -j2 --target \
   fuzz_break_xml fuzz_runtime_metrics_retry_load fuzz_runtime_metrics_decompress \
   fuzz_prediction_wire fuzz_break_combat_wire fuzz_physics_replay_context \
   fuzz_core_app_character_prediction fuzz_core_app_identity_shared \
-  fuzz_projectile_replica fuzz_editor_remote
+  fuzz_projectile_replica fuzz_editor_remote \
+  fuzz_break_identity_directory_wire fuzz_break_identity_directory_cache
 TMPDIR=/dev/shm ctest --test-dir build-aspect-encoder-probes \
   --output-on-failure --no-tests=error -j2
 TMPDIR=/dev/shm ctest --test-dir build-aspect-encoder-probes \
@@ -355,7 +368,7 @@ TMPDIR=/dev/shm ctest --test-dir build-aspect-encoder-probes \
 ```bash
 TMPDIR=/dev/shm ctest --test-dir build-aspect-encoder-probes \
   --output-on-failure --no-tests=error -j2 \
-  -R '^(test_status_ledger|test_source_encoding|test_repo_naming_contract|test_core_app_naming_contract|test_core_app_contract_compat|test_core_app_contract_main|test_core_app_ctest_config_contract)$'
+  -R '^(test_status_ledger|test_source_encoding|test_repo_naming_contract|test_core_app_naming_contract|test_core_app_contract_compat|test_ci_execution_semantics|test_core_app_ctest_config_contract)$'
 ```
 
 最终提交后从该 HEAD 导出 clean archive，在没有 `.git` 的导出树重新 configure/build，并运行 compat/config 两项合同：
@@ -368,6 +381,7 @@ mkdir -p "$archive"
 git archive HEAD | tar -x -C "$archive"
 cmake -S "$archive/engine" -B "$receipt" \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
   -DENGINE_RHI_BACKEND=opengl
 cmake --build "$receipt" -j2 --target core_app
