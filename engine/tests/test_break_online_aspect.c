@@ -1764,6 +1764,7 @@ typedef struct AspectCrossStoreProbe {
     AspectMigrationFixture target;
     AspectAutomaticHistoryTracker source_history;
     AspectAutomaticHistoryTracker retired_target_history;
+    BreakAspectTestSlotState retired_target_state;
     BreakOnlineHandle source_handle;
     BreakOnlineHandle retired_target;
 } AspectCrossStoreProbe;
@@ -1825,8 +1826,10 @@ static bool make_cross_store_probe(AspectCrossStoreProbe *probe,
                              &probe->source_history);
     init_cross_store_history(&probe->target, &probe->target.source,
                              &probe->retired_target_history);
-    return break_aspect_object_destroy(probe->target.remote,
-                                       probe->target.source.handle) == BREAK_RUNTIME_OK;
+    if (break_aspect_object_destroy(probe->target.remote,
+                                    probe->target.source.handle) != BREAK_RUNTIME_OK) return false;
+    return break_aspect_test_slot_state(probe->target.remote, probe->retired_target.index,
+                                        &probe->retired_target_state) == BREAK_RUNTIME_OK;
 }
 
 static void destroy_cross_store_probe(AspectCrossStoreProbe *probe)
@@ -1837,7 +1840,12 @@ static void destroy_cross_store_probe(AspectCrossStoreProbe *probe)
 
 static void assert_cross_store_unused_target(const AspectCrossStoreProbe *probe)
 {
+    BreakAspectTestSlotState state;
     u32 health = 0u;
+    memset(&state, 0, sizeof(state));
+    ASSERT_EQ(break_aspect_test_slot_state(probe->target.remote, probe->retired_target.index,
+                                           &state), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(&state, &probe->retired_target_state, sizeof(state)) == 0);
     ASSERT_EQ(break_aspect_object_identity(probe->target.remote, probe->retired_target), 0u);
     ASSERT_EQ(break_aspect_get_u32(probe->target.remote, probe->retired_target, 2u, &health),
               BREAK_RUNTIME_STALE);

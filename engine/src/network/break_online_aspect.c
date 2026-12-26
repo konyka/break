@@ -850,6 +850,28 @@ BreakRuntimeError break_aspect_encode(BreakAspectStore *store,
 }
 
 #ifdef BREAK_ASPECT_TESTING
+BreakRuntimeError break_aspect_test_slot_state(
+    BreakAspectStore *store, u32 object_index, BreakAspectTestSlotState *out)
+{
+    AspectObject *object;
+    if (!aspect_owner(store)) return BREAK_RUNTIME_REJECTED;
+    if (!out || object_index >= store->max_objects) return BREAK_RUNTIME_INVALID;
+    object = &store->objects[object_index];
+    memset(out, 0, sizeof(*out));
+    out->used = object->used;
+    out->dormant = object->dormant;
+    out->schema_locked = store->schema_locked;
+    out->generation = object->generation;
+    out->persistent_id = object->persistent_id;
+    out->active_mask = object->active_mask;
+    out->revision = object->revision;
+    out->record_epoch = object->record_epoch;
+    out->record_hash = object->record_hash;
+    out->encoder_epoch = object->encoder_epoch;
+    out->encoder_hash = object->encoder_hash;
+    return BREAK_RUNTIME_OK;
+}
+
 BreakRuntimeError break_aspect_test_exhaust_encoder(BreakAspectStore *store,
                                                     BreakOnlineHandle handle)
 {

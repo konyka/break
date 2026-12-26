@@ -106,6 +106,22 @@ BreakRuntimeError break_aspect_apply(BreakAspectStore *store,
                                      const u8 *packet, usize size);
 
 #ifdef BREAK_ASPECT_TESTING
+typedef struct BreakAspectTestSlotState {
+    bool used;
+    bool dormant;
+    bool schema_locked;
+    u32 generation;
+    u64 persistent_id;
+    u64 active_mask;
+    u64 revision;
+    u64 record_epoch;
+    u64 record_hash;
+    u64 encoder_epoch;
+    u64 encoder_hash;
+} BreakAspectTestSlotState;
+
+BreakRuntimeError break_aspect_test_slot_state(
+    BreakAspectStore *store, u32 object_index, BreakAspectTestSlotState *out);
 BreakRuntimeError break_aspect_test_exhaust_encoder(BreakAspectStore *store,
                                                     BreakOnlineHandle object);
 BreakRuntimeError break_aspect_test_force_identity(BreakAspectStore *store,
