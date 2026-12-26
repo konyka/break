@@ -720,3 +720,10 @@ remote 仍只有 owner `break_aspect_session_drain` 一个 apply 入口。它 pr
 真实 Session 主路径固定为旧 baseline → retire/DESTROY → authority replacement → **remote owner 显式 cutover** → replacement AOI/BRA2 baseline → owner drain。cutover 在新 baseline 计算和发送之前完成；独立 no-migrate fixture 的 gen2 baseline 在 drain 时被拒绝，成功 fixture 不先制造拒绝再恢复。真实 AUTH/BRFG/TCP 验收检查到达但未 drain 时 target 仍无值且 epoch 0，drain 后新值可读且 epoch 1；保存的旧 gen1 BASELINE/DESTROY 用新的 BRFG delta id 经真实 socket 重放后仍被拒绝，不改新值、epoch 或 id 映射，后续 STAY sync 不产生重复发送。
 
 Task 3 最终 direct Session **18/18**，发送序列精确为 BASELINE/DESTROY/BASELINE；临时把 stale 误计为 applied 的变异使正负两例同时 RED，精确恢复后回到 **18/18**。本项只是单连接显式编排的本地 Store 原语，不增加自动恢复、ACK、重试、多连接或跨 World 协调，也不交付 core_app 自动替换、共享 live World 或完整 parity。全进程 Snowflake/core_app TSan 不属于本项声明；Task 4 的 sanitizer 与完整门禁以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：迁移 automatic-encoder 历史的行为证据
+
+`ecc11c99` 用公开 Store API 直接建立非零 automatic high-water/hash，并验证成功迁移后目标第一次自动 BRA2 baseline 的 epoch 为 1；同槽和异槽都覆盖，异槽目标在退休前也具有非零历史。失败路径分别覆盖同槽错误下一代与异槽 used target：source/target 的最近自动包仍可按同 epoch 逐字节重放，下一次自动编码继续使用原序列，身份、health、active/revision、record epoch 和 schema hash 不变。
+
+direct **30/30**、focused **5/5** 在未改生产代码时通过；保留目标历史和拒绝时清 source 历史两类临时变异分别使对应探针 RED，恢复后源码 SHA-256 与基线一致。这不是自动 epoch 所有权规则的变更，也不是自动/跨 World 迁移；AOI scheduler 的显式 per-attempt high-water 和真实 Session 顺序均不变。

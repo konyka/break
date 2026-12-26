@@ -81,6 +81,8 @@
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
+证据补充（2026-12-26）：`ecc11c99` 为既有显式跨 handle 交付行补齐非零 automatic-encoder reset/preservation 直接探针，direct **30/30**、focused **5/5**；同槽/异槽成功和两类拒绝均覆盖，临时变异均取得预期 RED 并按原哈希恢复。这是测试证据扩展，不新增产品能力行，也不关闭自动/跨 World 迁移、多连接协调或共享 live World。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |

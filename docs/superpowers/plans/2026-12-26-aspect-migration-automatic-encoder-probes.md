@@ -37,6 +37,7 @@ git worktree add .worktrees/aspect-encoder-probes -b aspect-encoder-probes
 cd .worktrees/aspect-encoder-probes
 cmake -S engine -B build-aspect-encoder-probes \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
   -DENGINE_RHI_BACKEND=opengl -DENGINE_BUILD_FUZZ_SMOKE=ON
 cmake --build build-aspect-encoder-probes -j2 --target \
   test_break_online_aspect test_break_online_aspect_replication \
@@ -131,7 +132,7 @@ static void assert_migration_automatic_preserved(
 }
 ```
 
-这些 helper 通过完整 BRA2 包比较观察 epoch，不能沿用 BRA1 的 `packet[20]` epoch 偏移。
+这些 helper 通过完整 BRA2 包比较观察 epoch，不能沿用 BRA1 的 `packet[20]` epoch 偏移；同时直接断言 `automatic[28] == 1`、`next[28] == previous_epoch + 1`，避免只比较同一编码器生成的控制包。
 
 - [ ] **Step 3: 添加成功与失败两个直接测试**
 
@@ -302,8 +303,9 @@ git diff --check
 - [ ] **Step 2: Clang ASan+UBSan+LSan 与纯库 TSan**
 
 ```bash
-CC=clang-18 CXX=clang++-18 cmake -S engine -B build-aspect-encoder-asan \
+CC=clang CXX=clang++ cmake -S engine -B build-aspect-encoder-asan \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
   -DENGINE_RHI_BACKEND=opengl -DENGINE_USE_ASAN=ON -DENGINE_USE_UBSAN=ON
 cmake --build build-aspect-encoder-asan -j2 --target \
   test_break_online_aspect test_break_online_aspect_replication \
@@ -312,7 +314,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 \
   ctest --test-dir build-aspect-encoder-asan --output-on-failure -j2 \
   -R '^(test_break_online_aspect|test_break_online_aspect_replication|test_break_online_aspect_session|test_break_online_aspect_session_link|test_public_api_cpp20)$'
 
-CC=clang-18 CXX=clang++-18 cmake -S engine -B build-aspect-encoder-tsan \
+CC=clang CXX=clang++ cmake -S engine -B build-aspect-encoder-tsan \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=OFF \
   -DENGINE_RHI_BACKEND=opengl -DENGINE_USE_TSAN=ON
 cmake --build build-aspect-encoder-tsan -j2 --target \
@@ -366,6 +368,7 @@ mkdir -p "$archive"
 git archive HEAD | tar -x -C "$archive"
 cmake -S "$archive/engine" -B "$receipt" \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin \
   -DENGINE_RHI_BACKEND=opengl
 cmake --build "$receipt" -j2 --target core_app
 TMPDIR=/dev/shm ctest --test-dir "$receipt" --output-on-failure --no-tests=error -j2 \

@@ -2031,3 +2031,10 @@ focused 普通与 Clang ASan+UBSan+LSan 均 **6/6 PASS**；直接 fuzz 2000 次�
 实测 direct **27/27**、replication **23/23**、真实 Session **18/18**、focused **5/5**；fresh-epoch 和 stale 误记 applied 两类变异分别取得区分性 RED，并按原 SHA-256 恢复。Task 2 审查补强的异槽重放后 identity 与 BRA2 magic 断言已合入。详细 TDD、变异和最终门禁只按实际结果记录于 `docs/Implementation_Status.md`。
 
 因此关闭的只是**单连接、同 Store、owner 显式跨 handle 身份切换**。仍开放：**Aspect 自动/跨 World 迁移与共享 live World**；多连接自动协调、拒绝后的自动重发、core_app 自动对象替换、权威 simulation 合并、跨机/公网/实体平台、QNX、`#326` 和完整 CryENGINE parity 也不因此关闭。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：关闭显式迁移 automatic-encoder 的覆盖 Minor
+
+`ecc11c99` 新增两个公开 API direct 探针，实测 **30/30**、focused **5/5**。同槽/异槽成功路径从非零 source/旧 target automatic 历史出发，第一次 replacement 自动 baseline 必须为 BRA2 epoch 1；同槽错误下一代与异槽 used-target 拒绝后，最近自动包可逐字节重放，下一包继续使用原 epoch 序列，source/target 的身份和值状态不变。
+
+这是覆盖补强，没有生产代码变更。保留目标 encoder 历史与拒绝时清 source 历史的临时变异分别变红，恢复后源码 SHA-256 与基线一致并回到 **30/30**。因此原切片“nonzero automatic-encoder history preservation/reset probes 未补”不再成立；开放能力仍是 **Aspect 自动/跨 World 迁移与共享 live World**，多连接协调、QNX、`#326` 和完整 CryENGINE parity 不因此关闭。

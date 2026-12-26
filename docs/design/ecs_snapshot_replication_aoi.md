@@ -876,3 +876,10 @@ Task 1 先以缺少两个公开 API 的编译 RED 开始，再实现到 direct *
 与 AOI 退休组合时，同槽 gen2 和不同槽 replacement 都必须遵守：authority 旧 Real retire → 每连接 DESTROY 完成 → 注册替代 Real 并绑定同 id → remote 显式 cutover → 新 AOI enter/sync 发 baseline。cutover 必须先于 replacement baseline 的计算和发送；未迁移的独立 fixture 中 gen2 baseline 返回 `STALE`，成功 fixture 不复用该拒绝状态。旧 gen1 BASELINE、DIRTY、DESTROY 的真实保存字节在新 baseline 后重放均为 `STALE`，并且新值、epoch 1 和 id→target 映射不变。
 
 直接 Store **27/27** 覆盖空 placeholder/id 冲突和完整失败矩阵，replication **23/23** 覆盖同槽与异槽的 fresh baseline、旧包和精确 BRA2 magic；临时保留 target 旧 record epoch 的变异使 fresh-epoch 断言 RED，恢复后回到 **23/23**。这只是单连接应用显式编排能力，不自动逐连接迁移，不搬 ghost/dirty/encoder/epoch 状态，也不提供多连接协调、跨 World、core_app 自动替换或共享 live World。Task 4 本地最终门禁按实际结果记入 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：显式迁移的 automatic-encoder 直接覆盖
+
+`ecc11c99` 将 direct Store 覆盖补至 **30/30**。新增探针不复用 AOI scheduler 的显式 epoch，而是直接调用 automatic wrapper 建立 epoch 1/2 历史：成功时证明同槽 source 和异槽旧 target 的 encoder 历史都不会污染 fresh BRA2 epoch 1；失败时证明错误 generation 和 used-target 拒绝不会清 source/target high-water/hash。公开重放、下一自动包、完整字节和 apply 是观察边界，没有增加 test-only getter。
+
+未修改生产实现，初始 direct/focused 为 **30/30、5/5**。两类区分性变异均得到预期 RED，生产源码按原 SHA-256 恢复后重回 **30/30**。本项只补终审 Minor 的证据，不改变“不搬 encoder/epoch/ghost/dirty 状态”的设计，也不关闭自动/跨 World 迁移、多连接协调或共享 live World。

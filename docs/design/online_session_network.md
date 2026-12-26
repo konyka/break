@@ -1122,3 +1122,10 @@ TDD 中，launcher 未接线时新项功能完成但身份 0/0，按预期 RED�
 AOI/Session 的调用顺序是旧 Real 退休并完成 DESTROY，authority 注册替代 Real 并绑定同 id，remote owner 在计算或发送 replacement baseline 之前显式调用迁移 API，然后才发送 fresh baseline。未 cutover 的独立负例必须拒绝 gen2 baseline；成功用例不在主路径先发送会被拒绝的包，也不提供拒绝后的自动重发。真实 socket 验收还分别检查网络到达但 drain 前 target 不变、drain 后新值和 epoch 1 生效，以及旧 gen1 BASELINE/DESTROY 经新 BRFG delta id 重放仍被拒绝且不改写新状态。
 
 实际证据为 Task 1 缺 API 编译 RED 后 direct **27/27**；Task 2 同槽/异槽 AOI 组合 **23/23**，fresh-epoch 变异取得 **22 PASS + 1 FAIL** 并按 SHA-256 恢复；Task 3 真实 Session **18/18**，stale 误记 applied 的变异取得 **16 PASS + 2 FAIL** 并恢复。Task 2 审查补强的异槽重放后 identity 与 BRA2 magic 断言位于 `cfa3929e`。本项只提供**单连接显式编排**所需的 Store 原语；多连接须由各 Store owner 分别调用，不提供自动、多连接或跨 World 编排，也不交付 core_app 自动替换、共享 live World、权威 simulation 合并或完整 CryENGINE parity。Task 4 的本地最终门禁以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：迁移 automatic-encoder 直接探针
+
+`ecc11c99` 在 `test_break_online_aspect` 增加 `aspect_identity_migration_resets_nonzero_automatic_encoder_history` 与 `aspect_identity_migration_rejection_preserves_automatic_encoder_history`。探针先通过公开 `break_aspect_encode` 建立 epoch 1 baseline 和 epoch 2 DORMANT 的真实 high-water/hash，再覆盖同槽/异槽成功后的 fresh epoch 1，以及同槽错误下一代、异槽 used-target 失败后的原包重放和严格下一 epoch。BRA2 epoch 直接按既有 golden 的字节 28 验证，完整包比较和 apply 继续检查编码一致性。
+
+正确实现首次即为 direct **30/30**、focused **5/5**，没有生产 RED 或生产代码改动。临时保留目标 `encoder_epoch/hash` 时，同槽与异槽成功探针均 RED；临时在同槽拒绝分支清 source 历史时，保留探针 RED。生产文件恢复前后 SHA-256 均为 `f53da11847e074eea792c00c6e6d4f6458f344adf755d0a4d06965fa224f687b`，恢复后 **30/30**。这关闭的是此前 deferred Minor 的直接覆盖缺口，不新增自动迁移、跨 World、多连接协调或共享 live World 能力；完整门禁以状态文档实际收据为准。
