@@ -18235,3 +18235,8 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Vulkan 条件注册与定向实测**：`test_rhi_vk_device_lost` 按计划只在 `ENGINE_VULKAN` 分支注册，OpenGL 树没有该目标不是缺失或失败。独立 Clang/Vulkan 树实际运行 device-lost、alloc-fault、present-recovery 和 error-contract **4/4 PASS（0.14 秒）**，新 device-lost 用例为 PASS；OpenGL 的 Aspect 五项与容量三项 **8/8 PASS（2.76 秒）**。OpenGL CTest 注册数保持 **731**，没有把未注册的 Vulkan 用例计入该树。
 - **复审与 Minor 边界**：独立只读复审确认 present 锁存、正常 swapchain 语义、丢失后的等待/reset 短路、资源释放顺序、测试宏隔离和双方合并内容正确，无 Critical/Important，**Ready to merge: Yes**。唯一 Minor 为 QNX readback 已锁存 device-loss、实际未调用 present 时，`engine/src/rhi/rhi_vk.c:4289-4294` 仍可能记录 `vkQueuePresentKHR failed`，造成日志来源误标；返回码、锁存和清理不受影响，留待后续 QNX 切片，当前 QNX 工作仍暂停。
 - **第三次合并完整门禁**：默认全部目标及 **30 个显式 fuzz targets** 构建成功。未过滤 OpenGL/fuzz CTest **731 registered = 727 executed PASS + 4 个既有条件 SKIP + 0 FAIL（713.20 秒）**；独立 fuzz **37/37 PASS（6.78 秒）**，七项合同 **7/7 PASS（187.26 秒）**。Clang ASan+UBSan+LSan focused **5/5 PASS（0.10 秒）**，无 address/leak/UB 诊断；纯库 TSan **2/2 PASS（0.02 秒）**，无 race 诊断。台账 **72 delivered + 14 open + 32 kept，9 documents，0 findings**；新增 OpenGL CTest **0**。最终文档 HEAD 的 clean、推送和远端结果按实际追加，长期 goal 不 complete。
+
+
+## 最终 clean 收据（2026-12-26）
+
+- `8a6cdc2a2afc9e207745bb0d6d313ad4a3469f6d` 的无 `.git` archive 导出树 configure/build `core_app` 成功；该树不注册 compat/config，未将其写成 PASS。随后独立本地 clone、detached 到同一 SHA，构建目录位于 checkout 内，`core_app` 构建成功，原生 compat/config **2/2 PASS（186.23 秒）**，其中 compat **48.12 秒**、config **186.22 秒**。仅出现既有 Lua `tmpnam` 链接警告；生产代码、Snowflake 和合同检查均未因此修改。
