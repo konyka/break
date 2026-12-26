@@ -519,6 +519,16 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
             }
             BreakKernelCombatShot shot;
             BreakKernelError result;
+            f32 authoritative_max = 0.0f;
+            result = break_kernel_weapon_max_distance(session->kernel, slot->shooter,
+                                                      &authoritative_max);
+            if (result != BREAK_KERNEL_OK) {
+                session->stats.rejected++;
+                continue;
+            }
+            if (authoritative_max > 0.0f && request.max_distance > authoritative_max) {
+                request.max_distance = authoritative_max;
+            }
             Vec3 inherited_velocity = vec3(0, 0, 0);
             if (session->projectile.system) {
                 if (session->shooter_origin) {
@@ -583,6 +593,9 @@ u32 break_combat_session_pump_at(BreakCombatSession *session, u32 budget,
                         session->stats.rejected++;
                         continue;
                     }
+                }
+                if (authoritative_max > 0.0f && max_distance > authoritative_max) {
+                    max_distance = authoritative_max;
                 }
                 Vec3 shooter_velocity = vec3(0, 0, 0);
                 if (session->shooter_velocity &&

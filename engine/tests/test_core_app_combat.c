@@ -808,6 +808,28 @@ TEST(runtime_reports_aspect_failure_without_rolling_back_damage) {
     runtime_fixture_destroy(&fixture);
 }
 
+TEST(runtime_weapon_registers_authoritative_max_distance) {
+    RuntimeFixture fixture;
+    if (!runtime_fixture_init(&fixture)) {
+        runtime_fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    CoreAppCombatBinding binding = {
+        .actors = fixture.kernel, .physics = fixture.physics, .user = fixture.user,
+        .chaser = fixture.chaser, .level_generation = COMBAT_LEVEL
+    };
+    ASSERT_TRUE(core_app_combat_bind(fixture.runtime, &binding));
+    f32 max_distance = 0.0f;
+    ASSERT_EQ(break_kernel_weapon_max_distance(fixture.kernel, fixture.user, &max_distance),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(max_distance, 2000.0f, 1e-6f);
+    max_distance = 0.0f;
+    ASSERT_EQ(break_kernel_weapon_max_distance(fixture.kernel, fixture.chaser, &max_distance),
+              BREAK_KERNEL_OK);
+    ASSERT_FLOAT_EQ(max_distance, 2000.0f, 1e-6f);
+    runtime_fixture_destroy(&fixture);
+}
+
 TEST(runtime_projectile_damage_drop_configuration) {
     RuntimeFixture fixture;
     if (!runtime_fixture_init(&fixture)) {
@@ -1465,6 +1487,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(runtime_binding_failure_parks_partial_proxies_before_retry);
     RUN_TEST(runtime_weapon_failure_restores_actor_state_and_allows_retry);
     RUN_TEST(runtime_reports_aspect_failure_without_rolling_back_damage);
+    RUN_TEST(runtime_weapon_registers_authoritative_max_distance);
     RUN_TEST(runtime_projectile_damage_drop_configuration);
     RUN_TEST(runtime_weapon_spread_updates_once_after_zero_cooldown_shot);
     RUN_TEST(runtime_weapon_clock_advances_for_each_accepted_shot);
