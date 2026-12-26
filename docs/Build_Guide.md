@@ -2148,3 +2148,5 @@ if (cap < 32u) cap = 32u;
 `test_fork_deadline` 的 32 字节紧凑回退用例只验证叶名去重，因此在该用例内暂设 `TMPDIR=/tmp`，保存并恢复原环境，再使用 512 字节缓冲验证原始 `TMPDIR` 仍被采用。它不是要求整个进程或 CI 全局改用短路径，也不屏蔽根目录过长时的失败。旧用例在本机 49 字节默认 `TMPDIR` 下实际中止；修正后默认环境与未设置 `TMPDIR` 两种运行均通过，未改动共享 helper 或产品代码。
 
 普通临时文件路径也不能假定 48/64 字节足以容纳任意根目录。scene、script、Lua、hotreload、IPC、net replication、asset 和 profiler 的普通路径缓冲区现与 helper 一样使用 512 字节；IPC 保存实际目录的二级缓冲同步扩大，sun_path 与 Lua 长路径边界构造不变。两套后端最初各有同 9 项因默认长 `TMPDIR` 中止，修正后默认环境的定向回归均为 **9/9 PASS**。CI 的短 `TMPDIR=/tmp` 仍用于有界 socket 路径和可复现环境，但不替代本机长根目录验证。
+
+扩大输入缓冲时必须同步核对后续 `snprintf` 的输出上限，不能留下更小的派生缓冲而依赖静默截断。IPC 实际目录使用 1024 字节、清理派生路径使用 2048 字节，glTF 派生路径和 TMPDIR 期望值使用 1024 字节；原有返回长度检查及长路径断言均保留。这是 GCC `-Werror=format-truncation` 在远端首次推送中发现的后续修正，不通过关闭警告规避。

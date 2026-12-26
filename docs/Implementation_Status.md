@@ -18203,3 +18203,9 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **合并最终门禁**：ASan+UBSan+LSan focused **5/5（0.11 秒）**、纯库 TSan **2/2（0.02 秒）**。默认全部目标和 **30 个显式 fuzz targets** 构建成功；未过滤 CTest **731 registered = 727 executed PASS + 4 个既有条件 SKIP + 0 FAIL（709.30 秒）**，独立 fuzz **37/37（6.94 秒）**、focused **5/5（0.09 秒）**，七项合同 **7/7（178.73 秒）**。merge 独立审查无新 Critical/Important/Minor，Ready: Yes。
 - **GCC 容量编译修正**：远端扩容后 Linux 默认构建依次暴露三处派生缓冲不一致。`1910fd35` 将 IPC cleanup path 绑定到 private-dir 容量，专项 **1/1（2.76 秒）**；`91360a08` 扩大 fork-deadline TMPDIR 期望值缓冲，专项 **1/1（0.95 秒）**；`0c218f3e` 将三个 glTF disk path 绑定到 root 容量，专项 **1/1（0.01 秒）**。均未关闭警告、改变 socket 路径限制或修改共享临时目录语义；修正后完整构建/全量才计入上述收据。
 - **合并 clean 收据**：`e14aa1556989f3d8945a0cf72b0e6ced48fc623b` 七项合同 **7/7 PASS（184.41 秒）**。无 `.git` archive 的 `core_app` 构建成功；同 SHA clean Git checkout、构建目录位于 checkout 内，compat/config **2/2 PASS（182.29 秒）**，compat 50.43 秒、config 182.28 秒。
+### GCC format-truncation 远端反馈与派生缓冲修正（2026-12-26）
+
+- **初次提交与远端 RED**：`d3e54d4c` 已普通推送且远端 SHA 核对一致，但主 CI run `51915001191` 的 Clean-room、GCC ASan/TSan、Wayland OpenGL/Vulkan、arm64 和 Windows MinGW 共 **8 个作业构建失败**，不是 runner 容量取消。注解直接给出 `test_mypal_screen_ipc.c:261/264/268` 的 512 字节目录到 128 字节派生路径，以及 `test_fork_deadline.c:432` 的 512 字节根到 512 字节期望值，均为 `-Werror=format-truncation`。
+- **最小修正**：IPC 实际目录改为 **1024**、清理派生路径改为 **2048**；glTF 派生文件路径和 TMPDIR 期望值改为 **1024**。输入/输出声明上界均重新核对，原有返回长度检查、`sun_path` 和长路径断言不变，没有关闭警告、屏蔽错误或依赖截断路径。独立 scoped 复审确认直接 `snprintf` 调用链闭合，没有同类遗漏。
+- **复验**：相关 ASan+UBSan **10/10 PASS（15.96 秒）**，无地址或未定义行为诊断，`detect_leaks=0`，仍无 LSan 证据。macOS Metal **562 = 557 PASS + 5 SKIP + 0 FAIL（546.66 秒）**；MoltenVK **568 = 562 PASS + 6 SKIP + 0 FAIL（358.22 秒）**。SKIP 名称与上节相同。状态账本、静态调用顺序及 `git diff --check` 均通过。
+- **边界**：本机只有 AppleClang，未将其冒充上述 GCC 编译证据；后续提交的实际 GCC/Clean-room 验收以新提交远端 CI 为准。Build Guide 已补充扩大输入缓冲后必须同步核对派生 `snprintf` 输出上限。新提交 HEAD archive 和远端结果在实际执行后记录，不预写。
