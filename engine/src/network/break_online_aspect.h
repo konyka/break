@@ -123,8 +123,16 @@ typedef struct BreakAspectTestSlotState {
     u64 encoder_hash;
 } BreakAspectTestSlotState;
 
+typedef struct BreakAspectTestValueState {
+    u32 size;
+    u8 bytes[BREAK_ASPECT_HARD_MAX_VALUE_BYTES];
+} BreakAspectTestValueState;
+
 BreakRuntimeError break_aspect_test_slot_state(
     BreakAspectStore *store, u32 object_index, BreakAspectTestSlotState *out);
+BreakRuntimeError break_aspect_test_slot_value_state(
+    BreakAspectStore *store, u32 object_index, u32 aspect_id,
+    BreakAspectTestValueState *out);
 BreakRuntimeError break_aspect_test_exhaust_encoder(BreakAspectStore *store,
                                                     BreakOnlineHandle object);
 BreakRuntimeError break_aspect_test_force_identity(BreakAspectStore *store,

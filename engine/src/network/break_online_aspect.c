@@ -908,6 +908,19 @@ BreakRuntimeError break_aspect_test_slot_state(
     return BREAK_RUNTIME_OK;
 }
 
+BreakRuntimeError break_aspect_test_slot_value_state(
+    BreakAspectStore *store, u32 object_index, u32 aspect_id,
+    BreakAspectTestValueState *out)
+{
+    if (!aspect_owner(store)) return BREAK_RUNTIME_REJECTED;
+    if (!out || object_index >= store->max_objects || aspect_id == 0u ||
+        aspect_id > BREAK_ASPECT_MAX_SCHEMAS) return BREAK_RUNTIME_INVALID;
+    memset(out, 0, sizeof(*out));
+    out->size = store->sizes[value_index(object_index, aspect_id)];
+    memcpy(out->bytes, value_at_const(store, object_index, aspect_id), store->value_stride);
+    return BREAK_RUNTIME_OK;
+}
+
 BreakRuntimeError break_aspect_test_exhaust_encoder(BreakAspectStore *store,
                                                     BreakOnlineHandle handle)
 {

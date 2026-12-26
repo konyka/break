@@ -2368,6 +2368,9 @@ TEST(aspect_cross_store_state_handoff_zero_length_and_dormant)
     AspectCrossStoreProbe probe;
     BreakOnlineHandle target;
     BreakAspectTestSlotState state;
+    BreakAspectTestValueState value;
+    u8 zero[BREAK_ASPECT_HARD_MAX_VALUE_BYTES] = {0};
+    u32 aspect_id;
     u8 bytes[4];
     u8 dormant[256], baseline[256];
     usize dormant_size = 0u, baseline_size = 0u;
@@ -2398,12 +2401,24 @@ TEST(aspect_cross_store_state_handoff_zero_length_and_dormant)
                                               BREAK_ASPECT_DORMANT, 3u, dormant,
                                               sizeof(dormant), &dormant_size), BREAK_RUNTIME_OK);
     ASSERT_EQ(break_aspect_apply(probe.source.remote, dormant, dormant_size), BREAK_RUNTIME_OK);
+    memset(&value, 0, sizeof(value));
+    ASSERT_EQ(break_aspect_test_slot_value_state(probe.source.remote, probe.source_handle.index,
+                                                 2u, &value), BREAK_RUNTIME_OK);
+    ASSERT_EQ(value.size, 4u);
+    ASSERT_TRUE(memcmp(value.bytes, zero, sizeof(value.bytes)) != 0);
     ASSERT_EQ(break_aspect_active_mask(probe.source.remote, probe.source_handle), 0u);
     ASSERT_EQ(break_aspect_object_record_epoch(probe.source.remote, probe.source_handle), 3u);
     ASSERT_EQ(break_aspect_object_migrate_state_across_stores(
                   probe.source.remote, probe.source_handle,
                   probe.target.remote, target, probe.source.source.identity),
               BREAK_RUNTIME_OK);
+    for (aspect_id = 1u; aspect_id <= BREAK_ASPECT_MAX_SCHEMAS; ++aspect_id) {
+        memset(&value, 0, sizeof(value));
+        ASSERT_EQ(break_aspect_test_slot_value_state(probe.target.remote, target.index,
+                                                     aspect_id, &value), BREAK_RUNTIME_OK);
+        ASSERT_EQ(value.size, 0u);
+        ASSERT_TRUE(memcmp(value.bytes, zero, sizeof(value.bytes)) == 0);
+    }
     memset(&state, 0, sizeof(state));
     ASSERT_EQ(break_aspect_test_slot_state(probe.target.remote, target.index, &state),
               BREAK_RUNTIME_OK);

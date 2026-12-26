@@ -2081,10 +2081,10 @@ static void test_aspect_socket_cross_store_handoff(bool copy_state)
     ASSERT_EQ(replacement.generation, 2u);
     ASSERT_EQ(break_aspect_object_bind_identity(second.authoritative, replacement,
                                                  TEST_ASPECT_IDENTITY), BREAK_RUNTIME_OK);
-    ASSERT_EQ(break_aspect_replication_set_u32(second.replication, replacement, 2u, 63u),
-              BREAK_RUNTIME_OK);
-    ASSERT_EQ(break_aspect_replication_set_i32(second.replication, replacement, 3u, -63),
-              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_set_u32(second.replication, replacement, 2u,
+                                                copy_state ? 64u : 63u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_set_i32(second.replication, replacement, 3u,
+                                                copy_state ? -64 : -63), BREAK_RUNTIME_OK);
     ASSERT_EQ(break_aspect_object_destroy(second.remote, second.object), BREAK_RUNTIME_OK);
 
     if (copy_state) {
@@ -2157,10 +2157,10 @@ static void test_aspect_socket_cross_store_handoff(bool copy_state)
     ASSERT_EQ(test_aspect_socket_drain(&second, 1u), 1u);
     ASSERT_EQ(break_test_aspect_consumer_count, consumer_base + 1u);
     ASSERT_EQ(break_aspect_get_u32(second.remote, replacement, 2u, &health), BREAK_RUNTIME_OK);
-    ASSERT_EQ(health, 63u);
+    ASSERT_EQ(health, copy_state ? 64u : 63u);
     ASSERT_EQ(break_aspect_get_i32(second.remote, replacement, 3u, &signed_value),
               BREAK_RUNTIME_OK);
-    ASSERT_EQ(signed_value, -63);
+    ASSERT_EQ(signed_value, copy_state ? -64 : -63);
     ASSERT_EQ(break_aspect_active_mask(second.remote, replacement),
               (UINT64_C(1) << 1u) | (UINT64_C(1) << 2u));
     ASSERT_EQ(break_aspect_object_record_epoch(second.remote, replacement), 1u);
@@ -2188,7 +2188,7 @@ static void test_aspect_socket_cross_store_handoff(bool copy_state)
     ASSERT_EQ(stats.drained_packets, 3u);
     ASSERT_EQ(break_test_aspect_consumer_count, consumer_base + 1u);
     ASSERT_EQ(break_aspect_get_u32(second.remote, replacement, 2u, &health), BREAK_RUNTIME_OK);
-    ASSERT_EQ(health, 63u);
+    ASSERT_EQ(health, copy_state ? 64u : 63u);
     ASSERT_EQ(break_aspect_object_record_epoch(second.remote, replacement), 1u);
 
     ASSERT_EQ(test_aspect_socket_drain(&second, 2u), 2u);
@@ -2201,10 +2201,10 @@ static void test_aspect_socket_cross_store_handoff(bool copy_state)
     ASSERT_EQ(stats.drained_packets, 5u);
     ASSERT_EQ(stats.drained_packets, stats.applied_packets + stats.rejected_packets);
     ASSERT_EQ(break_aspect_get_u32(second.remote, replacement, 2u, &health), BREAK_RUNTIME_OK);
-    ASSERT_EQ(health, 63u);
+    ASSERT_EQ(health, copy_state ? 64u : 63u);
     ASSERT_EQ(break_aspect_get_i32(second.remote, replacement, 3u, &signed_value),
               BREAK_RUNTIME_OK);
-    ASSERT_EQ(signed_value, -63);
+    ASSERT_EQ(signed_value, copy_state ? -64 : -63);
     ASSERT_EQ(break_aspect_object_record_epoch(second.remote, replacement), 1u);
     ASSERT_EQ(break_aspect_object_find_identity(second.remote, TEST_ASPECT_IDENTITY, &found),
               BREAK_RUNTIME_OK);
