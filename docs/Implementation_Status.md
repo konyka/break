@@ -18124,3 +18124,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **未过滤 OpenGL/fuzz CTest**：实际 **731 registered = 727 executed PASS + 4 个既有条件 SKIP + 0 FAIL（CTest/墙钟均 480.33 秒）**，无意外 Not Run；注册数与基线相同，本切片新增 CTest 为 **0**。四个 SKIP 为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行 PASS；全量内 fuzz 为 **37** 项。
 - **独立 fuzz label**：**37/37 PASS（CTest/墙钟均 7.43 秒）**，包括实际执行的 `fuzz_editor_remote_smoke`，0 FAIL、0 Not Run。
 - **最终收据边界**：七项合同、两个台账半边的最终复跑、diff check 和提交后 HEAD archive compat/config 的实际命令与结果写入 `task-4-report.md`；本段不预写 archive 或远端结果。按任务约束未 fetch/push，远端 SHA、CI/Windows/Proton/QUIC/远端 Snowflake 均 **NOT RUN**。自动/跨 World 迁移、多连接协调、共享 live World、QNX、`#326` 和完整 CryENGINE parity 保持开放，长期 goal 不 complete。
+
+
+### 全槽冲突修正、最终审查与远端收据
+
+- **终审 Important 与修复**：whole-branch 终审发现迁移用 `find_live_identity` 的首个匹配项充当唯一性检查，source 在较低槽时会漏掉后续重复 live id。新增四种组合（两种 source/conflict 槽顺序 × 同槽/异槽 target），旧实现精确得到 **27 PASS + 2 FAIL / 28**，只有 source 较低的两例错误通过。`f3b7ffa2` 改为在首次写入前扫描全部 live 槽，任何非 source 重复项均 REJECTED；正常 `find_identity` 首匹配语义不变。四种组合均验证失败原子性，source 较低两例还验证 record hash；修复后 direct **28/28**。
+- **最终门禁与复审**：修复后 replication **23/23**、Session **18/18**、focused **5/5**、ASan+UBSan+LSan **5/5**、纯库 TSan **2/2**；中断的全量任务按 task ID 和原日志恢复，实际完成 **731 = 727 PASS + 4 SKIP + 0 FAIL（479.82 秒）**，未重复启动。fuzz **37/37（7.06 秒）**、七项合同 **7/7（180.59 秒）**、两个台账半边 0 findings，最终 HEAD archive **2/2（178.88 秒）**。scoped 终审复审为 **ADDRESSED、Ready: Yes**，无新问题；nonzero automatic-encoder direct probes 明确判定为非阻断 deferred Minor，未伪称已覆盖。
+- **集成与推送**：控制器在 `f3b7ffa2` 再跑 focused **5/5（0.07 秒）** 和 70-row 台账。`3c8f726c..f3b7ffa2` 普通 fast-forward 推送，本地与 `git ls-remote` 均为 `f3b7ffa21e6e6cc6286fc3c8b0bb129137af04eb`，未强推。
+- **远端结果**：主 CI `51890269892` 整体 `completed/failure`，逐项 **23 success + 3 skipped + 2 cancelled，0 个产品失败 job**。取消项为 macOS Snowflake `160429815050` 和 iOS `160429815086`，均零步骤，远端 Snowflake 与 iOS 验收 **NOT RUN**。Windows D3D12 `51890269885` 和 Proton `51891887850` 均 `completed/success`；该 SHA 未触发 QUIC，QUIC **NOT RUN**。自动/跨 World 迁移、多连接协调、共享 live World、QNX、`#326` 和完整 CryENGINE parity 继续开放；本纯收据提交自身的工作流不循环追加。
