@@ -242,6 +242,7 @@ typedef struct CoreAppNetAspectStats {
     u64 opened;
     u64 closed;
     u64 sent_fragments;
+    u64 level_baselines;
 } CoreAppNetAspectStats;
 
 typedef struct CoreAppNetPredictionStats {
@@ -452,6 +453,8 @@ struct CoreAppNetTransport {
     BreakAspectStore *aspect_inbound;
     BreakSpatialIndex *aspect_index;
     BreakAspectReplication *aspect_replication_state;
+    u64 aspect_level_generation;
+    u64 aspect_synced_level[CORE_APP_NET_MAX_CONNECTIONS];
     BreakAspectSession *aspect_session;
     BreakOnlineHandle aspect_objects[CORE_APP_ASPECT_OBJECT_COUNT];
     bool aspect_open[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1160,6 +1163,7 @@ static bool net_aspect_create(CoreAppNetTransport *t) {
 }
 
 static void net_aspect_close(CoreAppNetTransport *t, u32 slot) {
+    t->aspect_synced_level[slot] = 0u;
     if (t->aspect_open[slot]) {
         (void)break_aspect_replication_disconnect(t->aspect_replication_state, t->keys[slot]);
         (void)break_aspect_session_close(t->aspect_session, t->keys[slot]);
@@ -1187,6 +1191,7 @@ static void net_aspect_destroy(CoreAppNetTransport *t) {
     t->aspect_inbound = NULL;
     t->aspect_authoritative = NULL;
     memset(t->aspect_objects, 0, sizeof(t->aspect_objects));
+    memset(t->aspect_synced_level, 0, sizeof(t->aspect_synced_level));
 }
 
 static void net_aspect_tick_drain(CoreAppNetTransport *t, u64 now_ms) {
@@ -3531,6 +3536,12 @@ static bool net_slot_sendable(const CoreAppNetTransport *t, u32 i) {
     return t->welcomed[i] && net_slot_live(t, i);
 }
 
+static void net_aspect_track_level(CoreAppNetTransport *t, u64 level_generation) {
+    if (t->aspect_replication_state && level_generation > t->aspect_level_generation) {
+        t->aspect_level_generation = level_generation;
+    }
+}
+
 static BreakRuntimeError net_aspect_sync_slot(CoreAppNetTransport *t, u32 slot) {
     BreakAoIResult *aoi = &t->aspect_aoi[slot];
     BreakAoIScope *scope = &t->aspect_scopes[slot];
@@ -3538,6 +3549,15 @@ static BreakRuntimeError net_aspect_sync_slot(CoreAppNetTransport *t, u32 slot) 
     usize count;
     BreakRuntimeError result;
     if (!break_aoi_compute(t->aspect_index, NULL, 0u, scope, aoi)) return BREAK_RUNTIME_FAILED;
+    if (t->aspect_synced_level[slot] == 0u) {
+        t->aspect_synced_level[slot] = t->aspect_level_generation;
+    } else if (t->aspect_level_generation > t->aspect_synced_level[slot]) {
+        result = break_aspect_replication_force_baseline(
+            t->aspect_replication_state, t->keys[slot]);
+        if (result != BREAK_RUNTIME_OK) return result;
+        t->aspect_stats.level_baselines++;
+        t->aspect_synced_level[slot] = t->aspect_level_generation;
+    }
     result = break_aspect_replication_sync_default(t->aspect_replication_state, t->keys[slot], aoi);
     if (result != BREAK_RUNTIME_OK) return result;
     count = aoi->enter_count + aoi->stay_count;
@@ -4355,6 +4375,7 @@ static void net_tick(void *user, u32 tick, u64 level_generation,
     if (t->keyring && ++t->keyring_ticks >= CORE_APP_NET_KEYRING_RELOAD_TICKS) {
         net_keyring_reload(t);
     }
+    net_aspect_track_level(t, level_generation);
     if (t->world_replication && !t->world_level_initialized &&
         !net_world_initialize_level(t, level_generation)) {
         t->world_stats.terminal_errors++;
@@ -4499,11 +4520,13 @@ static void net_trace_aspect_stats(CoreAppNetTransport *t) {
              "COREAPPTRACE version=1 event=network_aspect_stats opened=%" PRIu64
              " closed=%" PRIu64 " applied=%zu rejected=%zu drained=%zu"
              " sent_fragments=%" PRIu64 " queue_depth=%zu dropped=%" PRIu64
-             " duplicates=%" PRIu64 " pending_bytes=%zu\n",
+             " duplicates=%" PRIu64 " pending_bytes=%zu"
+             " level_baselines=%" PRIu64 "\n",
              t->aspect_stats.opened, t->aspect_stats.closed, aspect.applied_packets,
              aspect.rejected_packets, aspect.drained_packets, t->aspect_stats.sent_fragments,
              aspect.bridge.completion_count, aspect.bridge.dropped_completions,
-             aspect.bridge.duplicate_fragments, aspect.bridge.pending_bytes);
+             aspect.bridge.duplicate_fragments, aspect.bridge.pending_bytes,
+             t->aspect_stats.level_baselines);
     net_trace(t, line);
 }
 

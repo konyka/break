@@ -1129,6 +1129,110 @@ TEST(aspect_transport_sync_counts_sends_and_close_releases_connection) {
     aspect_fixture_dispose(&fixture);
 }
 
+TEST(aspect_transport_level_advance_rebaselines_unchanged_values) {
+    AspectTransportFixture fixture;
+    CoreAppNetAspectTestView view;
+    BreakAspectStore *authoritative;
+    BreakAspectStore *inbound;
+    BreakOnlineHandle handles[2];
+    u64 active_masks[2];
+    u64 identities[2];
+    u64 authority_revisions[2];
+    ASSERT_TRUE(aspect_fixture_start(&fixture, "core_app_aspect_level.port", true));
+    ASSERT_TRUE(aspect_fixture_open(&fixture, 0x7409u));
+    ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x7409u),
+              BREAK_RUNTIME_OK);
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakConnectionKey outbound_key = 0u;
+        BreakNetOwnedMessage outbound;
+        BreakReplicationFragment decoded;
+        ASSERT_EQ(break_net_reactor_poll_outbound_for_test(fixture.reactor, &outbound_key,
+                                                           &outbound),
+                  BREAK_NET_EVENT_OK);
+        ASSERT_EQ(outbound_key, 0x7409u);
+        ASSERT_EQ(outbound.message_id, BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT);
+        ASSERT_EQ(outbound.protocol_version, BREAK_REPLICATION_WIRE_VERSION);
+        ASSERT_EQ(break_replication_wire_decode(outbound.data, outbound.size, &decoded),
+                  BREAK_REPLICATION_FRAGMENT_OK);
+        ASSERT_EQ(decoded.fragment_count, 1u);
+        ASSERT_TRUE(decoded.size > 4u);
+        ASSERT_TRUE(memcmp(decoded.data, "BRA1", 4u) == 0);
+        break_net_message_release(&outbound);
+    }
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(
+                  fixture.reactor, &(BreakConnectionKey){0u}, &(BreakNetOwnedMessage){0}),
+              BREAK_NET_EVENT_EMPTY);
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.sent_fragments, 2u);
+    authoritative = view.authoritative;
+    inbound = view.inbound;
+    for (u32 i = 0u; i < 2u; ++i) {
+        handles[i] = view.objects[i];
+        active_masks[i] = break_aspect_active_mask(view.authoritative, view.objects[i]);
+        identities[i] = break_aspect_object_identity(view.authoritative, view.objects[i]);
+        authority_revisions[i] = break_aspect_object_revision(view.authoritative, view.objects[i]);
+    }
+    ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x7409u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(
+                  fixture.reactor, &(BreakConnectionKey){0u}, &(BreakNetOwnedMessage){0}),
+              BREAK_NET_EVENT_EMPTY);
+
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x7409u),
+              BREAK_RUNTIME_OK);
+    for (u32 i = 0u; i < 2u; ++i) {
+        BreakConnectionKey outbound_key = 0u;
+        BreakNetOwnedMessage outbound;
+        BreakReplicationFragment decoded;
+        ASSERT_EQ(break_net_reactor_poll_outbound_for_test(fixture.reactor, &outbound_key,
+                                                           &outbound),
+                  BREAK_NET_EVENT_OK);
+        ASSERT_EQ(outbound_key, 0x7409u);
+        ASSERT_EQ(outbound.message_id, BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT);
+        ASSERT_EQ(outbound.protocol_version, BREAK_REPLICATION_WIRE_VERSION);
+        ASSERT_EQ(break_replication_wire_decode(outbound.data, outbound.size, &decoded),
+                  BREAK_REPLICATION_FRAGMENT_OK);
+        ASSERT_EQ(decoded.fragment_count, 1u);
+        ASSERT_TRUE(decoded.size > 4u);
+        ASSERT_TRUE(memcmp(decoded.data, "BRA1", 4u) == 0);
+        break_net_message_release(&outbound);
+    }
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(
+                  fixture.reactor, &(BreakConnectionKey){0u}, &(BreakNetOwnedMessage){0}),
+              BREAK_NET_EVENT_EMPTY);
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.sent_fragments, 4u);
+    ASSERT_TRUE(view.authoritative == authoritative);
+    ASSERT_TRUE(view.inbound == inbound);
+    for (u32 i = 0u; i < 2u; ++i) {
+        ASSERT_EQ(view.objects[i].index, handles[i].index);
+        ASSERT_EQ(view.objects[i].generation, handles[i].generation);
+        ASSERT_EQ(break_aspect_active_mask(view.authoritative, view.objects[i]), active_masks[i]);
+        ASSERT_EQ(break_aspect_object_identity(view.authoritative, view.objects[i]), identities[i]);
+        ASSERT_EQ(break_aspect_object_revision(view.authoritative, view.objects[i]),
+                  authority_revisions[i]);
+    }
+    ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x7409u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(
+                  fixture.reactor, &(BreakConnectionKey){0u}, &(BreakNetOwnedMessage){0}),
+              BREAK_NET_EVENT_EMPTY);
+    aspect_fixture_tick_at_generation(&fixture, 9u);
+    ASSERT_EQ(core_app_net_transport_aspect_sync_for_test(fixture.transport, 0x7409u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_net_reactor_poll_outbound_for_test(
+                  fixture.reactor, &(BreakConnectionKey){0u}, &(BreakNetOwnedMessage){0}),
+              BREAK_NET_EVENT_EMPTY);
+    ASSERT_TRUE(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.sent_fragments, 4u);
+    ASSERT_EQ(fixture.hooks.stop_admission(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.hooks.stop_producers(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.hooks.drain(fixture.hooks.user), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST(aspect_transport_identity_sync_encodes_bra2) {
     AspectTransportFixture fixture;
     CoreAppNetAspectTestView view;
@@ -12682,6 +12786,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_transport_tick_and_shutdown_drain_only_fill_diagnostic_store);
     RUN_TEST(aspect_transport_tick_expires_partial_inbound);
     RUN_TEST(aspect_transport_sync_counts_sends_and_close_releases_connection);
+    RUN_TEST(aspect_transport_level_advance_rebaselines_unchanged_values);
     RUN_TEST(aspect_transport_identity_sync_encodes_bra2);
     RUN_TEST(aspect_transport_initial_snapshot_overload_blocks_brfg_until_success);
     RUN_TEST(aspect_transport_initial_snapshot_encode_failure_blocks_brfg_until_success);
