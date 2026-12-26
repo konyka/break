@@ -18209,3 +18209,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **最小修正**：IPC 实际目录改为 **1024**、清理派生路径改为 **2048**；glTF 派生文件路径和 TMPDIR 期望值改为 **1024**。输入/输出声明上界均重新核对，原有返回长度检查、`sun_path` 和长路径断言不变，没有关闭警告、屏蔽错误或依赖截断路径。独立 scoped 复审确认直接 `snprintf` 调用链闭合，没有同类遗漏。
 - **复验**：相关 ASan+UBSan **10/10 PASS（15.96 秒）**，无地址或未定义行为诊断，`detect_leaks=0`，仍无 LSan 证据。macOS Metal **562 = 557 PASS + 5 SKIP + 0 FAIL（546.66 秒）**；MoltenVK **568 = 562 PASS + 6 SKIP + 0 FAIL（358.22 秒）**。SKIP 名称与上节相同。状态账本、静态调用顺序及 `git diff --check` 均通过。
 - **边界**：本机只有 AppleClang，未将其冒充上述 GCC 编译证据；后续提交的实际 GCC/Clean-room 验收以新提交远端 CI 为准。Build Guide 已补充扩大输入缓冲后必须同步核对派生 `snprintf` 输出上限。新提交 HEAD archive 和远端结果在实际执行后记录，不预写。
+
+
+## 第二次远端容量合并与最终本地门禁（2026-12-26）
+
+- **二次远端前进与普通合并**：第二次推送 `8deab6de` 时远端已前进到 `9487a0da5f0af70b968310a9bbb5ab758858c903`（`fix: size derived paths for GCC`），普通 push 被拒，未强推。merge `893c901c21296df245f650f584593bd3a05ac1f6` 保留双方历史；Build Guide 和三个容量测试文件与远端逐字一致，采用 glTF 派生路径 **1024**、TMPDIR 期望值 **1024**、IPC private-dir **1024**/cleanup path **2048**，同时保留状态 handoff/第一次 merge 与远端 GCC 段落。冲突标记检查和 `git diff --cached --check` 通过，台账 **72 delivered + 14 open + 32 kept，9 documents，0 findings**。
+- **定向回归与合并复审**：容量专项 **3/3 PASS（3.70 秒）**；Aspect focused **5/5 PASS（0.09 秒）**，内部计数 direct **41/41**、replication **26/26**、Session **20/20**。第二次 merge 的独立只读复审确认双亲顺序、四项远端文件一致性、派生 `snprintf` 输入/输出上界及双方文档保留均正确，无 Critical/Important/Minor，**Ready to merge: Yes**。
+- **最终本地门禁**：默认全部目标和 **30 个显式 fuzz targets** 构建成功。未过滤 CTest **731 registered = 727 executed PASS + 4 个既有条件 SKIP + 0 FAIL（706.21 秒）**；独立 fuzz **37/37 PASS（6.92 秒）**，七项合同 **7/7 PASS（174.09 秒）**。Clang ASan+UBSan+LSan focused **5/5 PASS（0.11 秒）**，无 address/leak/UB 诊断；纯库 TSan direct/replication **2/2 PASS（0.02 秒）**，无 race 诊断。全进程 Snowflake/core_app TSan 仍 **NOT RUN**。
+- **验证边界**：新增 CTest **0**，本段只记录第二个 merge HEAD 的新实测，不沿用此前 SHA 收据。最终文档 HEAD 的 archive、clean Git checkout、推送及远端 CI 结果在实际完成后追加。自动/跨 World 持久化、多连接协调、共享 live World、core_app 自动换 World、QNX、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。
