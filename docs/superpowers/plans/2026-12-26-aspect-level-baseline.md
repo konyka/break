@@ -382,7 +382,7 @@ TMPDIR=/dev/shm ctest --test-dir build-aspect-level-baseline \
 
 逐任务和 whole-branch 审查：force 是否只改指定 ghost 的 baseline_sent；post-delivery/retire/pending-leave 是否不变；水位是否避免重复 force 并支持发送重试/迟到连接；E2E 是否确为真实 core_app 服务端与正式 remote client、无伤害/dirty 驱动。Critical/Important 必须修复并复审。
 
-最终代码 HEAD 做无 `.git` archive 的 core_app configure/build；再本地 clone 同 SHA clean Git checkout，构建目录位于 checkout 内，构建 core_app 并运行原生 compat/config **2/2**。无 Git 树不注册的合同不得写成 PASS：
+最终代码 HEAD 做无 `.git` archive 的 core_app configure/build；再本地 clone 同 SHA clean Git checkout，构建目录位于 checkout 内，构建 core_app 并运行原生 compat/config **2/2**。无 Git 树不注册的合同不得写成 PASS。checkout/build 目录使用下面的短名称，避免 nested 合同中的绝对 scenario 路径超过既有 `CORE_APP_SCENARIO_PATH_CAPACITY=256`、checkpoint 路径超过 `VFS_MAX_PATH=260`；不得修改这些上限或跳过断言：
 
 ```bash
 head=$(git rev-parse HEAD)
@@ -399,8 +399,8 @@ cmake -S "$archive/engine" -B "$archive_build" \
   -DENGINE_RHI_BACKEND=opengl
 cmake --build "$archive_build" -j2 --target core_app
 
-checkout=$PWD/build-aspect-level-clean-checkout
-receipt="$checkout/build-aspect-level-clean-receipt"
+checkout=$PWD/build-al-clean
+receipt="$checkout/r"
 rm -rf "$checkout"
 git clone --no-hardlinks --no-checkout \
   /home/timeshift/opensource/break/.worktrees/aspect-level-baseline "$checkout"
