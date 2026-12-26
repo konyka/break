@@ -1169,3 +1169,16 @@ direct **39/39**、Session **20/20**、focused **5/5**。漏拷值变异为 **36
 真实 `test_core_app_network_remote_aspect_level` 使用生产 core_app 服务端、正式 `core_app --connect`、固定 Snowflake、TLS/AUTH 和真实 socket。无键盘输入 scenario 仍允许自主 chaser 产生合法自然位置 dirty；测试不添加伤害或 dirty 驱动，也不要求换级后恰好一个投影，而以服务端 `level_baselines=1` 鉴别接线，并检查正式客户端最终 health/flags、identity、applied=drained 和 drain 后 record 推进。旧实现因缺该请求计数而 RED，跳过 force 的变异使单元与 E2E 同时 RED。
 
 Task 1 缺 API 的 C/C++20 编译 RED 后，最终 direct **41/41**、replication **28/28**、Session **20/20**、link **1/1**、core transport **191/191**，Task 2 真实组合 **6/6**，CTest 注册 **732**。本项只交付普通换级重发；自动跨 Store/跨 World 持久化、自动多连接 handoff、跨进程事务、共享 live World 和完整 CryENGINE parity 继续开放。Task 3 完整门禁与 clean 结果以 `docs/Implementation_Status.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-26）：服务端武器射程上限
+
+`1fda992f5af83762741addde73a1cb0f45698e56` 把权威 `max_distance` 放入 `BreakKernelWeaponDesc` 末尾并提供 owner-only 只读查询；`735603c0808ec964996fe4e2fe2c42849d33ef4a` 在 Session 进入 projectile/hitscan 分支前查询当前武器并收窄本地 BRCF 请求，core_app 的 User/Chaser 武器均显式配置 **2000.0f**。描述符 **0 只保留旧配置的无限射程兼容**，生产 core_app 不使用 0。注册拒绝负数和非有限值且保持原子性；查询失败不改输出，非 owner 返回 `REJECTED`。
+
+较小客户端值不放大，较大客户端值封顶而不是协议拒绝，接受的合法开火继续走既有 ammo/SHOT/replay 规则。Session 是第一层：分支前收窄保证 server-origin 的声称点和 projectile 瞄准方向使用权威上界，hitscan 在 `resolve_server_aim` 后再限制几何长度。kernel combat 是第二层：不经过 Session 的直接宿主也在 hit provider 前封顶。两层分别由方向/长度测试鉴别，不能相互冒充覆盖。
+
+有-origin 回归以客户端 origin `(100,0,0)`、服务端 origin `(0,0,0)`、请求 1000 和上限 5 计算收窄后的 claimed `(100,0,5)`，逐分量检查 ray 方向，并要求最终 ray 长度为 5。无-origin 覆盖 100→5 与 2→2；kernel 另覆盖 0 配置保持 100。projectile 对同一 origin 几何直接检查真实 BRPJ SPAWN initial direction，并以 speed=10、lifetime=0.001、advance 0.5 验证到期、无伤害和健康不变。
+
+本切片对 projectile 只收窄瞄准点重建；实际飞行仍只由既有服务端 **speed/lifetime** 权威控制，既有 speed_scale 与继承速度不变。BRPJ/BRCE 没有新增射程字段，不把 `max_distance` 换算为 lifetime，**逐武器 projectile 飞行距离未交付**。BRCF/BRCE/BRPJ wire、registry 和 Snowflake 不变；通用 BRCF 相机/真实 muzzle 与完整 BRCF parity 也未完成。
+
+Tasks 1–2 最终直接计数为 weapons **32/32**、combat **12/12**、Session **59/59**、core_app combat **35/35**，八项组合 **8/8 PASS（24.04 秒）**，CTest 总数 **732** 不变。Task 2 旧实现方向断言取得 Session **57 PASS + 2 FAIL / 59**、core_app 2000 配置断言取得 **34 PASS + 1 FAIL / 35**；跳过 Session 收窄和 core_app 归零下两项变异均 RED 并恢复。Task 3 的 sanitizer、完整 CTest/fuzz、七项合同及 clean 结果以任务报告实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

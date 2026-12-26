@@ -600,3 +600,16 @@ CryENGINE v3.1.2 `CItem::PickUp` 以 `pickerId` 找 Actor 并调用其背包 `Ad
 复审发现原 lifecycle 的持续前进会让首发离开有效地形，换级后又可能让射线穿过 `DynamicWall`。RELOAD 独立夹具复用现有近距 `core_app_remote_fire_view_server.scenario`，在 tick 500 插入换级，501–530 重复连续前进以重新建立近距区域。两发前等待实际快照中 User 位于 `z=2.4..2.6` 且目标位于 `z>2`，不再把合法遮挡误当成网络或命中回归。两代命中、伤害、退休、事件编号和最终统计断言均保持，原 lifecycle 与其它模式不改。
 
 关闭时，adapter 先完成当前输出，写缓冲为空后执行写方向 `shutdown`，随后设置 close；stop 在 driver 退出后、后端连接句柄销毁前为有效连接兜底写关闭。这样生产接收端在服务端销毁连接对象前能够收到确定的 TCP EOF，并避免与关闭回调或 fd 复用并发。主仓库实现的 RELOAD 连续 **100/100 PASS**，Snowflake 源码和 pin 未改；不据此宣称所有负载下的间歇故障永久消失。
+
+
+## 补充（2026-12-26）：服务端武器射程上限
+
+Task 1 `1fda992f5af83762741addde73a1cb0f45698e56` 在 `BreakKernelWeaponDesc` 的 `has_recoil_max` 之后追加 `max_distance`，并新增 `break_kernel_weapon_max_distance()` 只读查询。注册时拒绝负数、NaN 和 Inf，失败保持原注册与输出不变；非 owner 查询返回 `REJECTED`。旧字段的位置均不变，既有位置聚合只追加尾部 `0.0f`。**0 仅是旧配置和旧夹具的无限射程兼容值，不是生产 core_app 的默认值。**
+
+Task 2 `735603c0808ec964996fe4e2fe2c42849d33ef4a` 让 Session 在 hitscan/projectile 分支前按当前已装备武器收窄本地请求，并把 core_app 的 User/Chaser 武器都显式配置为 **2000.0f**。客户端较小值保持原值，不反向放大；较大值被封顶，不作为协议错误拒绝，既有 ammo、SHOT 和 replay 流程不变。kernel combat 在 hit provider 前再次独立封顶，因此直接 kernel 宿主也有相同上界。BRCF/BRCE/BRPJ 字节、版本、消息 ID 和 Snowflake 均未改变。
+
+有 server-origin 时，Session 先用收窄后的距离重建声称点，再计算服务端方向；hitscan 还对重建后的几何长度封顶。方向回归使用客户端 origin `(100,0,0)`、服务端 origin `(0,0,0)`、权威上限 5 和原始请求 1000，要求方向对应收窄后的 claimed `(100,0,5)`，因此只依赖 kernel 最终长度封顶的实现不能通过该测试。无 origin 的 100→5、2→2 与 kernel 的 `{5,100,5}`、`{5,2,2}`、`{0,100,100}` 分别覆盖大值、小值和旧兼容。
+
+Projectile 只使用收窄后的请求重建服务端瞄准方向；实际飞行仍由既有服务端 **speed/lifetime** 权威控制，既有 speed_scale 和继承速度路径不变。测试以 speed=10、lifetime=0.001、权威上限 5 验证真实 BRPJ SPAWN 方向，并在 advance 0.5 后要求 EXPIRED、无 DAMAGE、目标健康不变。**没有新增 max_distance 到 lifetime 的换算，也没有交付逐武器 projectile 飞行距离。**通用 BRCF 相机/真实 muzzle、完整 BRCF parity、共享 live World、跨 World 持久化、QNX、`#326` 和完整 CryENGINE parity 继续开放。
+
+Task 1 缺字段/查询的编译 RED、Task 2 的 Session **57 PASS + 2 FAIL / 59** 与 core_app **34 PASS + 1 FAIL / 35** 行为 RED 均已实测。最终内部计数为 kernel weapons **32/32**、kernel combat **12/12**、Session **59/59**、core_app combat **35/35**；指定八项组合 **8/8 PASS（24.04 秒）**，CTest 注册保持 **732**。禁用 kernel 封顶、删除注册校验、跳过 Session 收窄及把 core_app 配置改回 0 的变异均按预期 RED，精确恢复后 GREEN。Task 3 完整门禁与 clean 结果见 `.superpowers/sdd/2026-12-26-combat-server-range/task-3-report.md`。

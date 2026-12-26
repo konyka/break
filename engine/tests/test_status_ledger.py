@@ -129,6 +129,7 @@ DELIVERED = (
     ('145858cf', 'Aspect 显式跨 Store 身份 handoff'),
     ('8ce7ef59', 'Aspect 显式跨 Store 状态接续'),
     ('43198d75', 'Aspect 换级每连接 baseline'),
+    ('1fda992f', '服务端武器射程上限'),
 )
 OPEN = (
     'editor 的 aspect 接线',
