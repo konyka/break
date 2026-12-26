@@ -53,6 +53,8 @@
 #include <update/break_update.h>
 #include <update/break_update_client.h>
 
+#include <type_traits>
+
 // C++20 really is in effect (concepts + __cplusplus), not just the flag.
 static_assert(__cplusplus >= 202002L, "this TU must compile as C++20");
 
@@ -64,6 +66,10 @@ concept BreakSized = requires(T t) { sizeof(t) >= 1u; };
 static_assert(BreakSized<BreakNetEnvelope>);
 static_assert(BreakSized<PhysicsReplayContextHeader>);
 static_assert(BreakSized<PhysicsReplayContextView>);
+using BreakAspectMigrateIdentityFn = BreakRuntimeError (*)(
+    BreakAspectStore *, BreakOnlineHandle, BreakOnlineHandle, u64);
+static_assert(std::is_same_v<decltype(&break_aspect_object_migrate_identity),
+                             BreakAspectMigrateIdentityFn>);
 
 } // namespace
 

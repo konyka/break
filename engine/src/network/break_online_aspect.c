@@ -337,6 +337,18 @@ static void clear_object_storage(BreakAspectStore *store, u32 object_index)
            BREAK_ASPECT_MAX_SCHEMAS * (usize)store->value_stride);
 }
 
+static void initialize_migrated_object(BreakAspectStore *store,
+                                       BreakOnlineHandle target, u64 identity)
+{
+    AspectObject *object = &store->objects[target.index];
+    memset(object, 0, sizeof(*object));
+    object->used = true;
+    object->generation = target.generation;
+    object->persistent_id = identity;
+    clear_object_storage(store, target.index);
+    store->schema_locked = true;
+}
+
 BreakRuntimeError break_aspect_object_create(BreakAspectStore *store,
                                              BreakOnlineHandle *out)
 {
@@ -410,6 +422,49 @@ BreakRuntimeError break_aspect_object_bind_identity(BreakAspectStore *store,
         return BREAK_RUNTIME_REJECTED;
     }
     object->persistent_id = identity;
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError break_aspect_object_migrate_identity(
+    BreakAspectStore *store, BreakOnlineHandle source,
+    BreakOnlineHandle target, u64 identity)
+{
+    AspectObject *source_object;
+    AspectObject *target_object;
+    BreakRuntimeError result;
+    if (!aspect_owner(store) || !store->persistent_identity) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (!identity || !break_online_handle_valid(source) ||
+        !break_online_handle_valid(target) || source.index >= store->max_objects ||
+        target.index >= store->max_objects ||
+        (source.index == target.index && source.generation == target.generation)) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    result = find_object(store, source, &source_object);
+    if (result != BREAK_RUNTIME_OK) return result;
+    if (source_object->persistent_id == 0u || source_object->persistent_id != identity ||
+        find_live_identity(store, identity, NULL) != source_object) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (source.index == target.index) {
+        if (source_object->generation == UINT32_MAX) return BREAK_RUNTIME_OVERLOAD;
+        if (target.generation != retire_generation(source_object->generation)) {
+            return BREAK_RUNTIME_STALE;
+        }
+    } else {
+        target_object = &store->objects[target.index];
+        if (target_object->used) return BREAK_RUNTIME_REJECTED;
+        if (target.generation < target_object->generation) return BREAK_RUNTIME_STALE;
+    }
+
+    if (source.index != target.index) {
+        source_object->used = false;
+        source_object->generation = retire_generation(source_object->generation);
+        source_object->active_mask = 0u;
+        source_object->revision = 0u;
+    }
+    initialize_migrated_object(store, target, identity);
     return BREAK_RUNTIME_OK;
 }
 
@@ -747,6 +802,22 @@ BreakRuntimeError break_aspect_test_exhaust_encoder(BreakAspectStore *store,
     if (result != BREAK_RUNTIME_OK) return result;
     object->encoder_epoch = UINT64_MAX;
     object->encoder_hash = 0u;
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError break_aspect_test_force_identity(BreakAspectStore *store,
+                                                   BreakOnlineHandle handle,
+                                                   u64 identity)
+{
+    AspectObject *object;
+    BreakRuntimeError result;
+    if (!aspect_owner(store) || !store->persistent_identity) {
+        return BREAK_RUNTIME_REJECTED;
+    }
+    if (!identity) return BREAK_RUNTIME_INVALID;
+    result = find_object(store, handle, &object);
+    if (result != BREAK_RUNTIME_OK) return result;
+    object->persistent_id = identity;
     return BREAK_RUNTIME_OK;
 }
 #endif

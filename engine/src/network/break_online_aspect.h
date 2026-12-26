@@ -54,6 +54,9 @@ BreakRuntimeError break_aspect_object_destroy(BreakAspectStore *store,
                                               BreakOnlineHandle object);
 BreakRuntimeError break_aspect_object_bind_identity(
     BreakAspectStore *store, BreakOnlineHandle object, u64 identity);
+BreakRuntimeError break_aspect_object_migrate_identity(
+    BreakAspectStore *store, BreakOnlineHandle source,
+    BreakOnlineHandle target, u64 identity);
 u64 break_aspect_object_identity(
     const BreakAspectStore *store, BreakOnlineHandle object);
 BreakRuntimeError break_aspect_object_find_identity(
@@ -102,6 +105,9 @@ BreakRuntimeError break_aspect_apply(BreakAspectStore *store,
 #ifdef BREAK_ASPECT_TESTING
 BreakRuntimeError break_aspect_test_exhaust_encoder(BreakAspectStore *store,
                                                     BreakOnlineHandle object);
+BreakRuntimeError break_aspect_test_force_identity(BreakAspectStore *store,
+                                                   BreakOnlineHandle object,
+                                                   u64 identity);
 #endif
 
 #ifdef __cplusplus
