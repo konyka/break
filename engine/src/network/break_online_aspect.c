@@ -474,13 +474,17 @@ BreakRuntimeError break_aspect_object_migrate_identity(
     return BREAK_RUNTIME_OK;
 }
 
-BreakRuntimeError break_aspect_object_migrate_identity_across_stores(
+static BreakRuntimeError migrate_across_stores_impl(
     BreakAspectStore *source_store, BreakOnlineHandle source,
-    BreakAspectStore *target_store, BreakOnlineHandle target, u64 identity)
+    BreakAspectStore *target_store, BreakOnlineHandle target, u64 identity,
+    bool copy_state)
 {
     AspectObject *source_object;
     AspectObject *target_object;
     BreakRuntimeError result;
+    u64 active_mask;
+    bool dormant;
+    u32 aspect_id;
     u32 i;
     if (!aspect_owner(source_store) || !aspect_owner(target_store) ||
         !source_store->persistent_identity || !target_store->persistent_identity) {
@@ -518,12 +522,44 @@ BreakRuntimeError break_aspect_object_migrate_identity_across_stores(
     if (target_object->used) return BREAK_RUNTIME_REJECTED;
     if (target.generation < target_object->generation) return BREAK_RUNTIME_STALE;
 
+    active_mask = source_object->active_mask;
+    dormant = source_object->dormant;
     source_object->used = false;
     source_object->generation = retire_generation(source_object->generation);
     source_object->active_mask = 0u;
     source_object->revision = 0u;
     initialize_migrated_object(target_store, target, identity);
+    if (copy_state) {
+        for (aspect_id = 1u; aspect_id <= BREAK_ASPECT_MAX_SCHEMAS; ++aspect_id) {
+            u32 size;
+            if ((active_mask & aspect_bit(aspect_id)) == 0u) continue;
+            size = source_store->sizes[value_index(source.index, aspect_id)];
+            if (size) {
+                memcpy(value_at(target_store, target.index, aspect_id),
+                       value_at_const(source_store, source.index, aspect_id), size);
+            }
+            target_store->sizes[value_index(target.index, aspect_id)] = (u16)size;
+        }
+        target_object->active_mask = active_mask;
+        target_object->dormant = dormant;
+    }
     return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError break_aspect_object_migrate_identity_across_stores(
+    BreakAspectStore *source_store, BreakOnlineHandle source,
+    BreakAspectStore *target_store, BreakOnlineHandle target, u64 identity)
+{
+    return migrate_across_stores_impl(source_store, source, target_store, target,
+                                      identity, false);
+}
+
+BreakRuntimeError break_aspect_object_migrate_state_across_stores(
+    BreakAspectStore *source_store, BreakOnlineHandle source,
+    BreakAspectStore *target_store, BreakOnlineHandle target, u64 identity)
+{
+    return migrate_across_stores_impl(source_store, source, target_store, target,
+                                      identity, true);
 }
 
 u64 break_aspect_object_identity(const BreakAspectStore *store, BreakOnlineHandle handle)

@@ -2269,6 +2269,221 @@ TEST(aspect_cross_store_handoff_rejects_duplicate_ids_in_both_stores)
     }
 }
 
+TEST(aspect_cross_store_state_handoff_copies_active_values_with_fresh_epochs)
+{
+    AspectCrossStoreProbe probe;
+    AspectMigrationRecord bystander;
+    BreakOnlineHandle bystander_handle = {2u, 1u};
+    BreakOnlineHandle found = {0u, 0u};
+    BreakOnlineHandle target;
+    BreakAspectTestSlotState state;
+    u8 bytes[16];
+    u8 automatic[256], control[256];
+    usize automatic_size = 0u, control_size = 0u;
+    u32 bytes_size = 0u;
+    u32 health = 0u;
+    f32 position = 0.0f;
+    i32 signed_value = 0;
+    ASSERT_TRUE(make_cross_store_probe(&probe, 0u, 1u));
+    target = probe.retired_target;
+    ASSERT_EQ(break_aspect_set_u32(probe.source.remote, probe.source_handle, 2u, 7u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_f32(probe.source.remote, probe.source_handle, 1u, 1.5f),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_bytes(probe.source.remote, probe.source_handle, 3u, "abc", 3u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_i32(probe.source.remote, probe.source_handle, 4u, -9),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_revision(probe.source.remote, probe.source_handle), 6u);
+    ASSERT_TRUE(prepare_migration_record(probe.target.authoritative, probe.target.remote,
+                                         bystander_handle, UINT64_C(60), &bystander));
+    ASSERT_EQ(break_aspect_object_migrate_state_across_stores(
+                  probe.source.remote, probe.source_handle,
+                  probe.target.remote, target, probe.source.source.identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(probe.source.remote, probe.source_handle), 0u);
+    ASSERT_EQ(break_aspect_object_find_identity(probe.source.remote,
+                                                probe.source.source.identity, &found),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_identity(probe.target.remote, target),
+              probe.source.source.identity);
+    ASSERT_EQ(break_aspect_object_find_identity(probe.target.remote,
+                                                probe.source.source.identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == target.index && found.generation == target.generation);
+    ASSERT_EQ(break_aspect_get_u32(probe.target.remote, target, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 7u);
+    ASSERT_EQ(break_aspect_get_f32(probe.target.remote, target, 1u, &position), BREAK_RUNTIME_OK);
+    ASSERT_FLOAT_EQ(position, 1.5f, 0.0001f);
+    ASSERT_EQ(break_aspect_get_bytes(probe.target.remote, target, 3u, bytes, sizeof(bytes),
+                                     &bytes_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(bytes_size, 3u);
+    ASSERT_TRUE(memcmp(bytes, "abc", 3u) == 0);
+    ASSERT_EQ(break_aspect_get_i32(probe.target.remote, target, 4u, &signed_value),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(signed_value, -9);
+    ASSERT_EQ(break_aspect_active_mask(probe.target.remote, target),
+              (UINT64_C(1) << 0u) | (UINT64_C(1) << 1u) |
+              (UINT64_C(1) << 2u) | (UINT64_C(1) << 3u));
+    ASSERT_EQ(break_aspect_object_revision(probe.target.remote, target), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.target.remote, target), 0u);
+    memset(&state, 0, sizeof(state));
+    ASSERT_EQ(break_aspect_test_slot_state(probe.target.remote, target.index, &state),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(state.used && state.schema_locked);
+    ASSERT_EQ(state.record_epoch, 0u);
+    ASSERT_EQ(state.record_hash, 0u);
+    ASSERT_EQ(state.encoder_epoch, 0u);
+    ASSERT_EQ(state.encoder_hash, 0u);
+    ASSERT_EQ(break_aspect_apply(probe.target.remote, probe.source.source.replay,
+                                 probe.source.source.replay_size), BREAK_RUNTIME_STALE);
+
+    ASSERT_EQ(break_aspect_encode(probe.target.remote, target,
+                                  break_aspect_active_mask(probe.target.remote, target),
+                                  BREAK_ASPECT_BASELINE, automatic, sizeof(automatic),
+                                  &automatic_size), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(memcmp(automatic, "BRA2", 4u) == 0);
+    ASSERT_EQ(automatic[28], 1u);
+    ASSERT_EQ(break_aspect_encode_with_epoch(
+                  probe.target.remote, target,
+                  break_aspect_active_mask(probe.target.remote, target),
+                  BREAK_ASPECT_BASELINE, 1u, control, sizeof(control), &control_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(automatic_size, control_size);
+    ASSERT_TRUE(memcmp(automatic, control, control_size) == 0);
+    ASSERT_EQ(break_aspect_apply(probe.target.remote, automatic, automatic_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.target.remote, target), 1u);
+    ASSERT_EQ(break_aspect_object_revision(probe.target.remote, target), 0u);
+    ASSERT_EQ(break_aspect_set_u32(probe.target.remote, target, 2u, 8u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_revision(probe.target.remote, target), 1u);
+    ASSERT_EQ(break_aspect_apply(probe.target.remote, probe.source.source.replay,
+                                 probe.source.source.replay_size), BREAK_RUNTIME_STALE);
+    assert_migration_record_unmodified(&probe.target, &bystander);
+    destroy_cross_store_probe(&probe);
+}
+
+TEST(aspect_cross_store_state_handoff_zero_length_and_dormant)
+{
+    AspectCrossStoreProbe probe;
+    BreakOnlineHandle target;
+    BreakAspectTestSlotState state;
+    u8 bytes[4];
+    u8 dormant[256], baseline[256];
+    usize dormant_size = 0u, baseline_size = 0u;
+    u32 bytes_size = 99u;
+    u32 health = 0u;
+    ASSERT_TRUE(make_cross_store_probe(&probe, 0u, 1u));
+    target = probe.retired_target;
+    ASSERT_EQ(break_aspect_set_bytes(probe.source.remote, probe.source_handle, 3u, NULL, 0u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_migrate_state_across_stores(
+                  probe.source.remote, probe.source_handle,
+                  probe.target.remote, target, probe.source.source.identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_get_bytes(probe.target.remote, target, 3u, bytes, sizeof(bytes),
+                                     &bytes_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(bytes_size, 0u);
+    ASSERT_EQ(break_aspect_get_u32(probe.target.remote, target, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    ASSERT_EQ(break_aspect_active_mask(probe.target.remote, target),
+              (UINT64_C(1) << 1u) | (UINT64_C(1) << 2u));
+    ASSERT_EQ(break_aspect_object_revision(probe.target.remote, target), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.target.remote, target), 0u);
+    destroy_cross_store_probe(&probe);
+
+    ASSERT_TRUE(make_cross_store_probe(&probe, 0u, 1u));
+    target = probe.retired_target;
+    ASSERT_EQ(break_aspect_encode_with_epoch(probe.source.remote, probe.source_handle, 0u,
+                                              BREAK_ASPECT_DORMANT, 3u, dormant,
+                                              sizeof(dormant), &dormant_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(probe.source.remote, dormant, dormant_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_active_mask(probe.source.remote, probe.source_handle), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(probe.source.remote, probe.source_handle), 3u);
+    ASSERT_EQ(break_aspect_object_migrate_state_across_stores(
+                  probe.source.remote, probe.source_handle,
+                  probe.target.remote, target, probe.source.source.identity),
+              BREAK_RUNTIME_OK);
+    memset(&state, 0, sizeof(state));
+    ASSERT_EQ(break_aspect_test_slot_state(probe.target.remote, target.index, &state),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(state.used && state.dormant);
+    ASSERT_EQ(state.active_mask, 0u);
+    ASSERT_EQ(state.revision, 0u);
+    ASSERT_EQ(state.record_epoch, 0u);
+    ASSERT_EQ(state.encoder_epoch, 0u);
+    ASSERT_EQ(break_aspect_get_u32(probe.target.remote, target, 2u, &health),
+              BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(break_aspect_apply(probe.target.remote, dormant, dormant_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_encode(probe.target.remote, target, 0u, BREAK_ASPECT_BASELINE,
+                                  baseline, sizeof(baseline), &baseline_size), BREAK_RUNTIME_OK);
+    ASSERT_EQ(baseline[28], 1u);
+    ASSERT_EQ(break_aspect_apply(probe.target.remote, baseline, baseline_size), BREAK_RUNTIME_OK);
+    memset(&state, 0, sizeof(state));
+    ASSERT_EQ(break_aspect_test_slot_state(probe.target.remote, target.index, &state),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(state.dormant);
+    ASSERT_EQ(state.record_epoch, 1u);
+    ASSERT_EQ(state.revision, 0u);
+    destroy_cross_store_probe(&probe);
+}
+
+TEST(aspect_cross_store_state_handoff_supports_different_value_strides)
+{
+    BreakAspectStoreConfig source_config = {3u, 16u, 256u, true};
+    BreakAspectStoreConfig target_config = {3u, 32u, 256u, true};
+    BreakAspectStore *source_store = NULL;
+    BreakAspectStore *target_store = NULL;
+    BreakOnlineHandle source;
+    BreakOnlineHandle target;
+    BreakOnlineHandle found = {0u, 0u};
+    u8 bytes[8];
+    u32 bytes_size = 0u;
+    u32 health = 0u;
+    ASSERT_EQ(break_aspect_store_create(&source_config, &source_store), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_store_create(&target_config, &target_store), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(register_defaults(source_store));
+    ASSERT_TRUE(register_defaults(target_store));
+    ASSERT_EQ(break_aspect_object_create(source_store, &source), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_bind_identity(source_store, source, UINT64_C(47)),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_u32(source_store, source, 2u, 7u), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_set_bytes(source_store, source, 3u, "abc", 3u), BREAK_RUNTIME_OK);
+    target = source;
+    ASSERT_EQ(break_aspect_object_adopt(target_store, target), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_destroy(target_store, target), BREAK_RUNTIME_OK);
+    target.generation = 2u;
+    ASSERT_EQ(break_aspect_object_migrate_state_across_stores(
+                  source_store, source, target_store, target, UINT64_C(47)), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_find_identity(source_store, UINT64_C(47), &found),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_get_u32(target_store, target, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 7u);
+    ASSERT_EQ(break_aspect_get_bytes(target_store, target, 3u, bytes, sizeof(bytes), &bytes_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(bytes_size, 3u);
+    ASSERT_TRUE(memcmp(bytes, "abc", 3u) == 0);
+    ASSERT_EQ(break_aspect_active_mask(target_store, target),
+              (UINT64_C(1) << 1u) | (UINT64_C(1) << 2u));
+    ASSERT_EQ(break_aspect_object_revision(target_store, target), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(target_store, target), 0u);
+    break_aspect_store_destroy(source_store);
+    break_aspect_store_destroy(target_store);
+}
+
+TEST(aspect_cross_store_state_handoff_rejection_is_atomic)
+{
+    AspectCrossStoreProbe probe;
+    ASSERT_TRUE(make_cross_store_probe(&probe, 0u, 1u));
+    ASSERT_EQ(break_aspect_object_migrate_state_across_stores(
+                  probe.source.remote, probe.source_handle,
+                  probe.target.remote, probe.source_handle, probe.source.source.identity),
+              BREAK_RUNTIME_REJECTED);
+    assert_cross_store_source_and_unused_target(&probe);
+    destroy_cross_store_probe(&probe);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_health_delta_has_hand_derived_mask_and_varint);
     RUN_TEST(aspect_malformed_delta_never_partially_mutates_remote);
@@ -2305,4 +2520,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_cross_store_handoff_source_errors_are_atomic);
     RUN_TEST(aspect_cross_store_handoff_target_errors_are_atomic);
     RUN_TEST(aspect_cross_store_handoff_rejects_duplicate_ids_in_both_stores);
+    RUN_TEST(aspect_cross_store_state_handoff_copies_active_values_with_fresh_epochs);
+    RUN_TEST(aspect_cross_store_state_handoff_zero_length_and_dormant);
+    RUN_TEST(aspect_cross_store_state_handoff_supports_different_value_strides);
+    RUN_TEST(aspect_cross_store_state_handoff_rejection_is_atomic);
 TEST_MAIN_END()

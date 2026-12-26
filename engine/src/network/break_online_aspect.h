@@ -60,6 +60,9 @@ BreakRuntimeError break_aspect_object_migrate_identity(
 BreakRuntimeError break_aspect_object_migrate_identity_across_stores(
     BreakAspectStore *source_store, BreakOnlineHandle source,
     BreakAspectStore *target_store, BreakOnlineHandle target, u64 identity);
+BreakRuntimeError break_aspect_object_migrate_state_across_stores(
+    BreakAspectStore *source_store, BreakOnlineHandle source,
+    BreakAspectStore *target_store, BreakOnlineHandle target, u64 identity);
 u64 break_aspect_object_identity(
     const BreakAspectStore *store, BreakOnlineHandle object);
 BreakRuntimeError break_aspect_object_find_identity(

@@ -74,6 +74,10 @@ using BreakAspectMigrateIdentityAcrossStoresFn = BreakRuntimeError (*)(
     BreakAspectStore *, BreakOnlineHandle, BreakAspectStore *, BreakOnlineHandle, u64);
 static_assert(std::is_same_v<decltype(&break_aspect_object_migrate_identity_across_stores),
                              BreakAspectMigrateIdentityAcrossStoresFn>);
+using BreakAspectMigrateStateAcrossStoresFn = BreakRuntimeError (*)(
+    BreakAspectStore *, BreakOnlineHandle, BreakAspectStore *, BreakOnlineHandle, u64);
+static_assert(std::is_same_v<decltype(&break_aspect_object_migrate_state_across_stores),
+                             BreakAspectMigrateStateAcrossStoresFn>);
 
 } // namespace
 
