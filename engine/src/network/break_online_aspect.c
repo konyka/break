@@ -432,6 +432,7 @@ BreakRuntimeError break_aspect_object_migrate_identity(
     AspectObject *source_object;
     AspectObject *target_object;
     BreakRuntimeError result;
+    u32 i;
     if (!aspect_owner(store) || !store->persistent_identity) {
         return BREAK_RUNTIME_REJECTED;
     }
@@ -443,9 +444,14 @@ BreakRuntimeError break_aspect_object_migrate_identity(
     }
     result = find_object(store, source, &source_object);
     if (result != BREAK_RUNTIME_OK) return result;
-    if (source_object->persistent_id == 0u || source_object->persistent_id != identity ||
-        find_live_identity(store, identity, NULL) != source_object) {
+    if (source_object->persistent_id == 0u || source_object->persistent_id != identity) {
         return BREAK_RUNTIME_REJECTED;
+    }
+    for (i = 0u; i < store->max_objects; ++i) {
+        AspectObject *object = &store->objects[i];
+        if (object != source_object && object->used && object->persistent_id == identity) {
+            return BREAK_RUNTIME_REJECTED;
+        }
     }
     if (source.index == target.index) {
         if (source_object->generation == UINT32_MAX) return BREAK_RUNTIME_OVERLOAD;

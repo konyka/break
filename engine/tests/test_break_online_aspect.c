@@ -1421,6 +1421,72 @@ TEST(aspect_identity_migration_unbound_and_disabled_stores_are_atomic)
     break_aspect_store_destroy(store);
 }
 
+static void assert_duplicate_identity_migration_rejected(u32 source_index, bool same_slot)
+{
+    AspectMigrationFixture fixture;
+    AspectMigrationRecord conflict;
+    BreakOnlineHandle source;
+    BreakOnlineHandle target;
+    BreakOnlineHandle first;
+    BreakOnlineHandle found = {0u, 0u};
+    u32 conflict_index = 1u - source_index;
+    u32 health = 0u;
+    ASSERT_TRUE(make_migration_fixture(&fixture, source_index, 1u));
+    source = fixture.source.handle;
+    target.index = conflict_index;
+    target.generation = 1u;
+    ASSERT_TRUE(prepare_migration_record(fixture.authoritative, fixture.remote,
+                                         target, UINT64_C(52), &conflict));
+    ASSERT_EQ(break_aspect_test_force_identity(fixture.remote, conflict.handle,
+                                               fixture.source.identity), BREAK_RUNTIME_OK);
+    if (same_slot) {
+        target = source;
+        target.generation = 2u;
+    } else {
+        target.index = 2u;
+        target.generation = 1u;
+    }
+    first = source_index < conflict_index ? source : conflict.handle;
+
+    ASSERT_EQ(break_aspect_object_migrate_identity(fixture.remote, source, target,
+                                                   fixture.source.identity),
+              BREAK_RUNTIME_REJECTED);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote, source), fixture.source.identity);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote, source, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 301u);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote, source), UINT64_C(1) << 1u);
+    ASSERT_EQ(break_aspect_object_revision(fixture.remote, source), 1u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote, source), 1u);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote, conflict.handle),
+              fixture.source.identity);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote, conflict.handle, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 301u);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote, conflict.handle),
+              UINT64_C(1) << 1u);
+    ASSERT_EQ(break_aspect_object_revision(fixture.remote, conflict.handle), 1u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote, conflict.handle), 1u);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture.remote, fixture.source.identity,
+                                                &found), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == first.index && found.generation == first.generation);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote, target), 0u);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote, target, 2u, &health),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote, target), 0u);
+    ASSERT_EQ(break_aspect_object_revision(fixture.remote, target), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote, target), 0u);
+    ASSERT_EQ(break_aspect_schema_hash(fixture.remote), fixture.schema_hash);
+    if (source_index < conflict_index) {
+        ASSERT_EQ(break_aspect_apply(fixture.remote, fixture.source.replay,
+                                     fixture.source.replay_size), BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_apply(fixture.remote, fixture.source.conflict,
+                                     fixture.source.conflict_size), BREAK_RUNTIME_STALE);
+        ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote, source), 1u);
+        ASSERT_EQ(break_aspect_object_revision(fixture.remote, source), 1u);
+    }
+    destroy_migration_fixture(&fixture);
+}
+
 TEST(aspect_identity_migration_target_errors_and_id_conflict_are_atomic)
 {
     AspectMigrationFixture fixture;
@@ -1504,6 +1570,17 @@ TEST(aspect_identity_migration_target_errors_and_id_conflict_are_atomic)
     destroy_migration_fixture(&fixture);
 }
 
+TEST(aspect_identity_migration_rejects_duplicates_in_both_slot_orders)
+{
+    u32 source_index;
+    u32 same_slot;
+    for (source_index = 0u; source_index < 2u; ++source_index) {
+        for (same_slot = 0u; same_slot < 2u; ++same_slot) {
+            assert_duplicate_identity_migration_rejected(source_index, same_slot != 0u);
+        }
+    }
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_health_delta_has_hand_derived_mask_and_varint);
     RUN_TEST(aspect_malformed_delta_never_partially_mutates_remote);
@@ -1532,4 +1609,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_identity_migration_source_errors_are_atomic);
     RUN_TEST(aspect_identity_migration_unbound_and_disabled_stores_are_atomic);
     RUN_TEST(aspect_identity_migration_target_errors_and_id_conflict_are_atomic);
+    RUN_TEST(aspect_identity_migration_rejects_duplicates_in_both_slot_orders);
 TEST_MAIN_END()
