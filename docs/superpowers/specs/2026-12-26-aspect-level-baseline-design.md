@@ -1,0 +1,118 @@
+# Aspect 换级每连接 baseline 设计
+
+日期：2026-12-26
+
+## 背景与目标
+
+core_app 换级当前只 rebaseline World、projectile 和 combat，并使远端 Aspect 投影失效；权威与远端 `BreakAspectStore` 本身继续存在。Aspect replication 只有首次入 scope 的 baseline 和值变化后的 dirty 发送，没有“值不变也重发完整状态”的入口。
+
+本切片交付：权威 core_app 接受更高 `level_generation` 后，为当时已打开的每个 Aspect 连接请求一次完整 active baseline。即使 health/flags 等值完全不变，正式远端客户端也能通过既有 BRFG/BRA2/Session 路径重新收敛。
+
+普通换级不再与跨 Store handoff 混淆：Store、persistent id、完整 handle 和值 revision 保持不变；只有复制 record epoch 随实际新包推进。真正替换 Store、跨 World 持久化和共享 live World 不在本切片内。
+
+## 方案比较
+
+### 采用：每连接强制 baseline + core_app pending 接线
+
+新增窄复制 API，只修改指定连接的 ghost 发送状态。core_app 按连接保存换级请求，在下一次正常 AOI sync 消费。复用现有预算、分片、发送失败重试和 Session drain，不改变 wire。
+
+### 不采用：一次强制所有连接
+
+全局入口实现略少，但削弱单连接失败、迟到连接和“A 强制、B 不受影响”的独立验证，也不适合后续不同连接独立迁移。
+
+### 不采用：换级重建 Store 并迁移状态
+
+重建会额外重置 Session/encoder/record 生命周期并扩大旧包、清理和退休风险。当前 Store 本就能跨普通换级存活，为调用状态 handoff 而重建没有收益。
+
+## 公共复制 API
+
+```c
+BreakRuntimeError break_aspect_replication_force_baseline(
+    BreakAspectReplication *replication, u64 connection_id);
+```
+
+- NULL 或非 owner 调用返回 `BREAK_RUNTIME_REJECTED`；`connection_id=0` 返回 `INVALID`；未打开连接返回 `STALE`。
+- 完成校验后，仅把该连接全部 ghost 的 `baseline_sent` 置为 false。没有分配、回调、编码或立即发送。
+- `baseline_attempted`、dirty mask、pending leave、AOI scope、real object、authority Store 和其它连接不变。
+- 下一次 enter/stay sync 按既有规则发送完整 active mask 的 BASELINE；成功发送后沿用现有逻辑清 dirty 并记录 sent revision。预算不足或发送失败时仍为未送达状态，后续 sync 重试。
+- 在请求尚未完成时重复调用不增加队列或分配；一次已成功 baseline 后的新调用表示另一次显式请求。
+- 不提供 ACK、远端 apply 通知或自动跨 Store 迁移。
+
+## core_app 接线
+
+`CoreAppNetTransport` 保存最高已见 Aspect level 和每连接 pending level：
+
+1. 初次见到非零 level 只初始化跟踪，不额外强制；新连接仍由既有首次 baseline 覆盖。
+2. 更高 level 到达时，为当时每个 `aspect_open` slot 记录 pending level；未打开 slot 不记录，迟到连接仍走首次 baseline。
+3. 每个 slot 正常 Aspect sync 前，若 pending 非零则调用强制 API。调用成功才清 pending；失败保留到下一 tick，避免部分连接成功后重复请求。
+4. close 清 pending。更高 level 再次到来只更新尚未消费的 pending level；旧 level 或相等 level 不触发。
+5. 该接线由 transport tick 的 `level_generation` 驱动，同时覆盖是否启用 World replication 的 Aspect/combat 配置，不依赖 Runtime World adapter 是否已确认换代。
+
+```mermaid
+flowchart TD
+    L[Core tick 提供更高 level_generation] --> M[记录最高已见 level]
+    M --> P[为当前每个 open Aspect slot 写 pending level]
+    P --> S[下一次该连接正常 AOI sync]
+    S --> F[force_baseline: 仅清 baseline_sent]
+    F --> B[现有 publish 编码完整 active BRA2 baseline]
+    B --> R{预算与发送结果}
+    R -->|未发送或失败| S
+    R -->|全部发送| C[既有 ghost 提交 baseline_sent/dirty]
+    C --> D[远端 Session 到达并 drain 后重新投影]
+```
+
+## 到达、drain 与状态边界
+
+```mermaid
+sequenceDiagram
+    participant C as CoreAppThread
+    participant R as Aspect replication A
+    participant S as Snowflake/BRFG Session
+    participant V as Remote Aspect Store
+
+    C->>R: level N+1；A pending，B 不受影响（direct）
+    R->>R: force_baseline 仅重置 A ghost 发送状态
+    C->>R: 正常 sync(STAY, budget)
+    R->>S: 完整 active baseline，新的 record epoch
+    Note over V: 包到达但尚未 drain，不提前推进投影 record
+    S->>V: owner drain 原子 apply
+    V->>V: id/handle/值不变；record epoch 推进；投影重新 valid
+```
+
+- 权威值 revision 不因强制 baseline 增加；远端 record epoch 只在新包实际 apply 后推进。
+- 发送回调部分失败沿用既有 `baseline_attempted` 与退休语义，不把“已尝试”冒充“全部送达”。
+- 普通 dirty 包和换级 baseline 使用同一编码与分片路径，不新增消息 ID、schema hash 或 Snowflake 修改。
+
+## TDD 与验收
+
+### 复制器直接测试
+
+在 direct replication **26/26** 基线上先取得缺 API/C++20 签名编译 RED，再新增两组，预计 **28/28**：
+
+- 已完成初始 baseline 后，相同值 sync 无新包；强制 A 后发送完整 active baseline，值/id/handle/revision 不变，远端 apply 后 record epoch 增加；B 无包且无状态变化。
+- 首片失败和 post-delivery 失败仍按现有规则重试；强制请求不复活退休对象、不吞 pending leave，非法/未知连接的拒绝不改变既有发送序列。
+
+至少用“强制后仍走 dirty/不发送”和“错误清掉 baseline_attempted 或 pending leave”两类变异取得区分性 RED，并精确恢复。
+
+### 真实 core_app 回路
+
+新增独立生产服务端→正式远端客户端场景，沿用固定 Snowflake、TLS/AUTH、真实 socket 和既有 Aspect/World launcher：
+
+1. level N 收敛后记录 health、flags、source/target identity 和 record epoch。
+2. 推进 level N+1，不再制造伤害或其它 Aspect 值变化。
+3. 旧实现必须先证明远端投影失效且等待窗口内没有新 baseline，取得 RED。
+4. 修复后仅由换级 baseline 恢复相同 health/flags，identity/handle 不变，record epoch 增加，World 与 Aspect level 均为 N+1。
+5. 现有 remote Aspect/combat、普通换级、无 Aspect 配置和双连接用例保持通过；新增 CTest 预计 **1**。
+
+### 最终门禁与文档
+
+focused、ASan+UBSan+LSan、纯库 TSan、默认全部目标、30 个显式 fuzz targets、完整 CTest、独立 fuzz、七项合同、独立审查、无 `.git` archive 构建和同 SHA clean Git checkout。最终计数按新注册测试实际输出记录。
+
+新增“Aspect 换级每连接 baseline”交付行，预计 **72→73 delivered**；开放行改为“Aspect 自动跨 Store/跨 World 持久化与共享 live World 仍开放”，开放行数不变。设计、网络/AOI 文档和状态台账同步，普通推送后按实际记录远端结果。
+
+## 非目标
+
+- 普通换级时重建 Store、跨 Store 自动 handoff、跨进程持久化或 schema 转换；
+- 共享 live World、多写入者权威 simulation 合并、动态 persistent id 分配；
+- 新 wire、ACK/可靠传输协议、AOI 算法或 Snowflake 修改；
+- QNX、QNX present 日志 Minor、`#326` 和完整 CryENGINE parity。
