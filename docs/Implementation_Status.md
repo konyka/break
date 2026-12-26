@@ -1,3 +1,12 @@
+## Windows Vulkan present 丢失锁存与错误清理（2026-12-26）
+
+- **范围**：实现提交 `d973b429`，涉及 `engine/src/rhi/rhi_vk.c`、`engine/CMakeLists.txt` 和新增 `test_rhi_vk_device_lost`。设计与实施记录见 `docs/superpowers/specs/2026-12-26-vulkan-device-lost-wait-design.md`、`docs/superpowers/plans/2026-12-26-vulkan-device-lost-wait.md`。
+- **诊断**：先前 FS6 记录 `present_failure/ERROR`，core_app 在 staging 后的 fence 等待超时，销毁仍重复等待并重置 command buffer。Windows 在失败时段有 4 条 `nvlddmkm` 事件 153，但没有引擎内首次错误指令证据。最新基线和单变量还原 descriptor pool 旧容量的构建均通过原 Vulkan 用例，容量不是这次故障的已证实原因。
+- **修复**：`vkQueuePresentKHR` 的原始错误码现在可见，`VK_ERROR_DEVICE_LOST` 立即进入既有锁存；丢失后的 device/frame 等待、销毁中的 fence wait 与 command-buffer reset 直接短路，资源释放保持原顺序。发布后端不包含测试故障注入符号。
+- **回归**：新真实 Vulkan 测试先出现 `present DEVICE_LOST was not latched`、lost-device idle 误成功及销毁等待/reset 各增加 2 次，修复后 focused **4/4 PASS**，正常 Vulkan/Win32 focused **6/6 PASS**。首次全量中的两个 archive 失败来自新增源文件尚未进入提交的快照，实现提交后两个 archive 契约已在 MSVC、Clang 与 MinGW 下通过（MSVC 分别耗时 136.02 秒、481.54 秒）；完整矩阵见 `docs/testing/cross_platform_matrix.md`。
+- **剪贴板**：同机 ToDesk 仍在运行时 `test_platform_win32_runtime` 连续复测通过，旧文档的固定进程归因已改为检查 `GetLastError`、`GetOpenClipboardWindow` 和远程同步状态。真实系统剪贴板断言没有改成跳过。
+- **边界**：本修复覆盖已复现的错误传播和清理缺陷，GPU 首次报错的硬件/驱动原因仍未确定；原生 QNX readback 未在本轮运行。后端说明见 `docs/design/rhi_runtime_backend.md`，驱动事件与对照见 `docs/vulkan_support_matrix.md`。
+
 ## VFS 文件访问记录与按清单打包（2026-12-06）
 
 - **范围**：CrySystem 补齐的第 10 个子项目，对应 CryPak 的文件打开记录（关卡缓存 pak 的输入）。设计 `docs/superpowers/specs/2026-12-06-vfs-access-log-design.md`，说明 `docs/design/system_extensions.md` 第 11 节，分支 `vfs-access-log`。
@@ -116,6 +125,7 @@
 - **修复**：每 swapchain image 一个 readback-done semaphore，随交换链创建并经 `VK_RETIRE_PRESENT` 退役（原单个 binary semaphore 会被下一帧重复 signal，resize 时立即销毁）；Screen readback 与共享的 `rhi_screenshot` 拷贝后加 `TRANSFER_WRITE → HOST_READ` buffer 屏障；readback 布局屏障改为 `TRANSFER`、`srcAccessMask = 0`；只接受 8 位 RGBA/BGRA（UNORM/SRGB）swapchain；`screen_read_window` 失败（QNX 虚拟显示 ENOENT）只跳过首帧校验，字节不一致才 ERROR，最多 3 次；`SCREEN_DONT_BLOCK` dequeue `EWOULDBLOCK`/`EAGAIN` 跳过 post 且保留 damage；失败日志按状态变化打印、不再打印陈旧 errno；`test_rhi_vk_qnx_screen_compile` 与 `test_platform_wsi_compile_matrix` 共享 `RESOURCE_LOCK`。格式转换与等待信号量选择抽成纯函数并有测试。
 - **验证**：RED/GREEN 见 `docs/qnx_compat.md` §14.6；post 模块 29/29、纯逻辑 13/13；focused normal **39/39**，ASan/UBSan 各 **38/39** 无 sanitizer 报告（`test_rhi_vk_alloc_fault` 因 clang 23 对未改动的 `external/glad.c` 报错未构建，master 相同）；宿主真实 Vulkan `ctest -L graphics` **12/12**；normal 全量 `ctest -j12` **528/528**，4 个既有 SKIP，187.6 秒；`zig cc` Windows 编译 `rhi_vk.c`、`rhi_vk_screen_post.c`、`platform_vk_surface.c` 通过；naming 合同通过。
 - **边界**：Vulkan readback 侧（semaphore、屏障、fence 等待）只编译、从未运行；graphics 12/12 不覆盖 OUT_OF_DATE/重建失败，非 QNX 等价性来自代码分析；present 返回 DEVICE_LOST 未经 `vk_note_result` 锁存为既有缺口，未改。
+- **后续修正（2026-12-26，`d973b429`）**：上述 present 锁存缺口已补齐；丢失后的 device/frame 等待和销毁中的 fence wait、command-buffer reset 直接短路，资源释放继续。新增 `test_rhi_vk_device_lost` 的真实 Vulkan 故障注入，修复前锁存与调用计数断言失败，修复后通过。原生 QNX readback 的未运行边界不因该 Windows 回归而改变。
 
 ## P8 QNX 引擎侧 Vulkan CPU readback→Screen post 与 present 恢复（2026-12-05）
 
