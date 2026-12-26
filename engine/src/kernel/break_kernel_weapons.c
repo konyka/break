@@ -113,6 +113,9 @@ BreakKernelError break_kernel_weapon_define(BreakKernel *kernel, const BreakKern
         (!isfinite(desc->recoil_max_x) || !isfinite(desc->recoil_max_y))) {
         return BREAK_KERNEL_INVALID;
     }
+    if (!isfinite(desc->max_distance) || desc->max_distance < 0.0f) {
+        return BREAK_KERNEL_INVALID;
+    }
     kernel->weapons[desc->weapon_id] = *desc;
     return BREAK_KERNEL_OK;
 }
@@ -307,6 +310,23 @@ BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity enti
         return equipped;
     }
     *out_magazine = kernel->actors[slot].magazine;
+    return BREAK_KERNEL_OK;
+}
+
+BreakKernelError break_kernel_weapon_max_distance(const BreakKernel *kernel, Entity entity,
+                                                  f32 *out_max_distance) {
+    if (!kernel || !out_max_distance) {
+        return BREAK_KERNEL_INVALID;
+    }
+    if (!break_kernel_is_owner(kernel)) {
+        return BREAK_KERNEL_REJECTED;
+    }
+    u32 slot = 0;
+    BreakKernelError equipped = equipped_slot(kernel, entity, &slot);
+    if (equipped != BREAK_KERNEL_OK) {
+        return equipped;
+    }
+    *out_max_distance = kernel->weapons[kernel->actors[slot].weapon_id].max_distance;
     return BREAK_KERNEL_OK;
 }
 

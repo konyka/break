@@ -79,6 +79,7 @@ typedef struct BreakKernelWeaponDesc {
     f32 recoil_max_x;
     f32 recoil_max_y;
     bool has_recoil_max;
+    f32 max_distance;    /* finite and >= 0; 0 preserves unlimited range */
 } BreakKernelWeaponDesc;
 
 typedef struct BreakKernelFireIntent {
@@ -228,6 +229,8 @@ BreakKernelError break_kernel_weapon_fire(BreakKernel *kernel, Entity entity,
                                       BreakKernelFireIntent *out_intent);
 BreakKernelError break_kernel_weapon_ammo(const BreakKernel *kernel, Entity entity,
                                       u32 *out_magazine);
+BreakKernelError break_kernel_weapon_max_distance(const BreakKernel *kernel, Entity entity,
+                                                  f32 *out_max_distance);
 /* One CSingle::UpdateRecoil spread step: adds attack if the weapon fired
  * since the last step, subtracts frame_seconds*(max-min)/recoil_decay and
  * applies the reference CLAMP(x, min, max) order (min > max yields max);

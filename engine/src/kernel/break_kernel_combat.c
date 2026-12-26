@@ -111,6 +111,8 @@ BreakKernelError break_kernel_combat_fire(
     BreakKernelError result = break_kernel_weapon_fire(kernel, shooter, &shot.fire);
     if (result != BREAK_KERNEL_OK) return result;
 
+    f32 configured = kernel->weapons[shot.fire.weapon_id].max_distance;
+    if (configured > 0.0f && max_distance > configured) max_distance = configured;
     shot.hit_error = provider->raycast(provider->user, shooter, origin, direction,
                                        max_distance, view_tick, &shot.hit);
     if (shot.hit_error == BREAK_KERNEL_OK && entity_valid(shot.hit.target)) {

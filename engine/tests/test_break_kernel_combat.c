@@ -48,7 +48,7 @@ static void fixture_destroy(CombatFixture *fixture) {
 
 static bool equip_fixture_shooter(CombatFixture *fixture) {
     BreakKernelItemDesc ammo = {1u, 1000u};
-    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false};
+    BreakKernelWeaponDesc weapon = {1u, 1u, 7u, 32u, 0u, 1u, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false, 0.0f};
     return break_kernel_item_define(fixture->kernel, &ammo) == BREAK_KERNEL_OK &&
            break_kernel_weapon_define(fixture->kernel, &weapon) == BREAK_KERNEL_OK &&
            break_kernel_weapon_equip(fixture->kernel, fixture->shooter, 1u) == BREAK_KERNEL_OK &&
@@ -68,6 +68,7 @@ typedef struct {
     Entity target;
     u32 calls;
     u64 last_view_tick;
+    f32 last_max_distance;
 } FakeHitProvider;
 
 static BreakKernelError fake_raycast(void *user, Entity shooter, Vec3 origin,
@@ -77,9 +78,9 @@ static BreakKernelError fake_raycast(void *user, Entity shooter, Vec3 origin,
     (void)shooter;
     (void)origin;
     (void)direction;
-    (void)max_distance;
     provider->calls++;
     provider->last_view_tick = view_tick;
+    provider->last_max_distance = max_distance;
     if (provider->mode == FAKE_FAIL) return BREAK_KERNEL_FAILED;
     memset(out_hit, 0, sizeof(*out_hit));
     if (provider->mode == FAKE_HIT) {
@@ -137,7 +138,7 @@ TEST(fire_hit_consumes_ammo_and_applies_damage_once) {
     CombatFixture fixture;
     ASSERT_TRUE(fixture_init(&fixture));
     ASSERT_TRUE(equip_fixture_shooter(&fixture));
-    FakeHitProvider fake = {FAKE_HIT, fixture.target, 0u, 0u};
+    FakeHitProvider fake = {FAKE_HIT, fixture.target, 0u, 0u, 0.0f};
     BreakKernelCombatHitProvider provider = {&fake, fake_raycast};
     BreakKernelCombatShot shot;
     memset(&shot, 0, sizeof(shot));
@@ -158,11 +159,51 @@ TEST(fire_hit_consumes_ammo_and_applies_damage_once) {
     fixture_destroy(&fixture);
 }
 
+TEST(fire_clamps_only_to_authoritative_weapon_range) {
+    const struct {
+        f32 configured;
+        f32 request;
+        f32 expected;
+    } cases[3] = {
+        {5.0f, 100.0f, 5.0f},
+        {5.0f, 2.0f, 2.0f},
+        {0.0f, 100.0f, 100.0f}
+    };
+    for (u32 i = 0u; i < 3u; ++i) {
+        CombatFixture fixture;
+        ASSERT_TRUE(fixture_init(&fixture));
+        ASSERT_TRUE(equip_fixture_shooter(&fixture));
+        fixture.kernel->weapons[1].max_distance = cases[i].configured;
+        FakeHitProvider fake = {FAKE_HIT, fixture.target, 0u, 0u, -1.0f};
+        BreakKernelCombatHitProvider provider = {&fake, fake_raycast};
+        BreakKernelCombatShot shot;
+        memset(&shot, 0, sizeof(shot));
+        ASSERT_EQ(break_kernel_combat_fire(fixture.kernel, fixture.shooter,
+                                           vec3(0.0f, 0.0f, 0.0f),
+                                           vec3(0.0f, 0.0f, 1.0f), cases[i].request,
+                                           9u, &provider, &shot), BREAK_KERNEL_OK);
+        ASSERT_FLOAT_EQ(fake.last_max_distance, cases[i].expected, 0.0f);
+        ASSERT_TRUE(shot.has_hit);
+        ASSERT_EQ(shot.hit_error, BREAK_KERNEL_OK);
+        ASSERT_EQ(shot.hit.target.index, fixture.target.index);
+        ASSERT_EQ(shot.fire.sequence, 1u);
+        ASSERT_EQ(shot.damage.health, 93);
+        ASSERT_EQ(shot.damage.transaction, 1u);
+        ASSERT_EQ(fake.calls, 1u);
+        ASSERT_EQ(fake.last_view_tick, 9u);
+        u32 magazine = 0u;
+        ASSERT_EQ(break_kernel_weapon_ammo(fixture.kernel, fixture.shooter, &magazine),
+                  BREAK_KERNEL_OK);
+        ASSERT_EQ(magazine, 31u);
+        fixture_destroy(&fixture);
+    }
+}
+
 TEST(fire_miss_consumes_ammo_without_changing_health) {
     CombatFixture fixture;
     ASSERT_TRUE(fixture_init(&fixture));
     ASSERT_TRUE(equip_fixture_shooter(&fixture));
-    FakeHitProvider fake = {FAKE_MISS, fixture.target, 0u, 0u};
+    FakeHitProvider fake = {FAKE_MISS, fixture.target, 0u, 0u, 0.0f};
     BreakKernelCombatHitProvider provider = {&fake, fake_raycast};
     BreakKernelCombatShot shot;
     memset(&shot, 0, sizeof(shot));
@@ -184,7 +225,7 @@ TEST(provider_failure_keeps_the_accepted_fire_visible) {
     CombatFixture fixture;
     ASSERT_TRUE(fixture_init(&fixture));
     ASSERT_TRUE(equip_fixture_shooter(&fixture));
-    FakeHitProvider fake = {FAKE_FAIL, fixture.target, 0u, 0u};
+    FakeHitProvider fake = {FAKE_FAIL, fixture.target, 0u, 0u, 0.0f};
     BreakKernelCombatHitProvider provider = {&fake, fake_raycast};
     BreakKernelCombatShot shot;
     memset(&shot, 0, sizeof(shot));
@@ -207,7 +248,7 @@ TEST(invalid_fire_arguments_do_not_consume_ammo_or_change_output) {
     CombatFixture fixture;
     ASSERT_TRUE(fixture_init(&fixture));
     ASSERT_TRUE(equip_fixture_shooter(&fixture));
-    FakeHitProvider fake = {FAKE_HIT, fixture.target, 0u, 0u};
+    FakeHitProvider fake = {FAKE_HIT, fixture.target, 0u, 0u, 0.0f};
     BreakKernelCombatHitProvider provider = {&fake, fake_raycast};
     BreakKernelCombatShot shot;
     memset(&shot, 0x5a, sizeof(shot));
@@ -402,7 +443,7 @@ TEST(all_combat_entry_points_reject_non_owner_threads) {
     probe.hit.weapon_id = 1u;
     probe.hit.damage = 7u;
     probe.damage = sentinel_result();
-    FakeHitProvider fake = {FAKE_MISS, fixture.target, 0u, 0u};
+    FakeHitProvider fake = {FAKE_MISS, fixture.target, 0u, 0u, 0.0f};
     probe.provider.user = &fake;
     probe.provider.raycast = fake_raycast;
     memset(&probe.shot, 0x5a, sizeof(probe.shot));
@@ -426,6 +467,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(actor_starts_at_the_reference_health_and_damage_is_transactional);
     RUN_TEST(lethal_damage_stops_the_target_and_repeated_damage_does_not_rekill);
     RUN_TEST(fire_hit_consumes_ammo_and_applies_damage_once);
+    RUN_TEST(fire_clamps_only_to_authoritative_weapon_range);
     RUN_TEST(fire_miss_consumes_ammo_without_changing_health);
     RUN_TEST(provider_failure_keeps_the_accepted_fire_visible);
     RUN_TEST(invalid_fire_arguments_do_not_consume_ammo_or_change_output);
