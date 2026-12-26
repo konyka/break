@@ -1312,7 +1312,7 @@ TEST(aspect_replication_retire_multiple_reals_resume_after_budget)
     fixture_dispose(&fixture);
 }
 
-TEST(aspect_replication_retire_bra2_identity_survives_and_gen2_requires_adoption)
+TEST(aspect_replication_gen2_baseline_without_remote_cutover_is_stale)
 {
     const u64 identity = UINT64_C(0x2131415161718191);
     ReplFixture fixture;
@@ -1422,6 +1422,297 @@ TEST(aspect_replication_retire_bra2_identity_survives_and_gen2_requires_adoption
     fixture_dispose(&fixture);
 }
 
+TEST(aspect_replication_same_slot_explicit_cutover_applies_fresh_gen2)
+{
+    const u64 identity = UINT64_C(0x3141592653589793);
+    ReplFixture fixture;
+    BreakOnlineHandle object;
+    BreakOnlineHandle replacement;
+    BreakOnlineHandle found;
+    BreakAoIResult aoi = {0};
+    BreakAoIResult dirty = {0};
+    BreakAoIResult empty = {0};
+    BreakWitness witness;
+    BreakAoIEntityId id;
+    u8 old_baseline[256];
+    u8 old_dirty[256];
+    u8 old_destroy[256];
+    usize old_baseline_size;
+    usize old_dirty_size;
+    usize old_destroy_size;
+    usize offset;
+    u32 health = 0u;
+    u8 kind = 0u;
+    ASSERT_TRUE(fixture_init_mode(&fixture, true));
+    object = register_object(&fixture, 5u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_NEQ(object.index, UINT32_MAX);
+    ASSERT_EQ(object.generation, 1u);
+    ASSERT_EQ(break_aspect_object_bind_identity(fixture.store, object, identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(adopt_remote(fixture.remote_a, object));
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, object, 2u, 61u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(fixture.replication, 1u, 1024u, 512u),
+              BREAK_RUNTIME_OK);
+    memset(&witness, 0, sizeof(witness));
+    witness.radius = 10.0f;
+    witness.connection_id = 1u;
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, NULL, &aoi));
+    ASSERT_EQ(aoi.enter_count, 1u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    old_baseline_size = fixture.sink.records[0].meta.size;
+    ASSERT_TRUE(old_baseline_size <= sizeof(old_baseline));
+    memcpy(old_baseline, fixture.sink.records[0].bytes, old_baseline_size);
+    ASSERT_TRUE(old_baseline_size >= 4u && memcmp(old_baseline, "BRA2", 4u) == 0);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 61u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), 1u);
+    break_aoi_result_clear(&aoi);
+
+    id = break_aspect_aoi_id(object);
+    dirty.stay = &id;
+    dirty.stay_count = 1u;
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, object, 2u, 62u),
+              BREAK_RUNTIME_OK);
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &dirty, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    old_dirty_size = fixture.sink.records[0].meta.size;
+    ASSERT_TRUE(old_dirty_size <= sizeof(old_dirty));
+    memcpy(old_dirty, fixture.sink.records[0].bytes, old_dirty_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_DIRTY);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 62u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), 2u);
+
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_object_retire(fixture.replication, object), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture.replication, object));
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &empty, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    ASSERT_FALSE(break_aspect_object_retirement_pending(fixture.replication, object));
+    ASSERT_EQ(break_aspect_get_u32(fixture.store, object, 2u, &health),
+              BREAK_RUNTIME_STALE);
+    old_destroy_size = fixture.sink.records[0].meta.size;
+    ASSERT_TRUE(old_destroy_size <= sizeof(old_destroy));
+    memcpy(old_destroy, fixture.sink.records[0].bytes, old_destroy_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_DESTROY);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote_a, object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), 3u);
+
+    replacement = register_object(&fixture, 6u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_EQ(replacement.index, object.index);
+    ASSERT_EQ(replacement.generation, 2u);
+    ASSERT_EQ(break_aspect_object_bind_identity(fixture.store, replacement, identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, replacement, 2u, 63u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_migrate_identity(fixture.remote_a, object, replacement,
+                                                   identity), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, object), 0u);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, replacement), identity);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture.remote_a, identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == replacement.index &&
+                found.generation == replacement.generation);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote_a, replacement), 0u);
+    ASSERT_EQ(break_aspect_object_revision(fixture.remote_a, replacement), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, replacement), 0u);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, replacement, 2u, &health),
+              BREAK_RUNTIME_FAILED);
+
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, NULL, &aoi));
+    ASSERT_EQ(aoi.enter_count, 1u);
+    ASSERT_EQ(aoi.enter[0], break_aspect_aoi_id(replacement));
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    ASSERT_TRUE(fixture.sink.records[0].meta.size >= 4u &&
+                memcmp(fixture.sink.records[0].bytes, "BRA2", 4u) == 0);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(offset, fixture.sink.count);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, replacement, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 63u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, replacement), 1u);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture.remote_a, identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == replacement.index &&
+                found.generation == replacement.generation);
+
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_baseline, old_baseline_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_dirty, old_dirty_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_destroy, old_destroy_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, replacement, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 63u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, replacement), 1u);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture.remote_a, identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == replacement.index &&
+                found.generation == replacement.generation);
+    break_aoi_result_clear(&aoi);
+    fixture_dispose(&fixture);
+}
+
+TEST(aspect_replication_different_slot_explicit_cutover_applies_fresh_epoch)
+{
+    const u64 identity = UINT64_C(0x2718281828459045);
+    ReplFixture fixture;
+    BreakReplicationObject occupant_desc;
+    BreakOnlineHandle object;
+    BreakOnlineHandle occupant;
+    BreakOnlineHandle replacement;
+    BreakOnlineHandle found;
+    BreakAoIResult aoi = {0};
+    BreakAoIResult dirty = {0};
+    BreakAoIResult empty = {0};
+    BreakWitness witness;
+    BreakAoIEntityId id;
+    u8 old_baseline[256];
+    u8 old_dirty[256];
+    u8 old_destroy[256];
+    usize old_baseline_size;
+    usize old_dirty_size;
+    usize old_destroy_size;
+    usize offset;
+    u32 health = 0u;
+    u8 kind = 0u;
+    ASSERT_TRUE(fixture_init_mode(&fixture, true));
+    object = register_object(&fixture, 5u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_NEQ(object.index, UINT32_MAX);
+    ASSERT_EQ(object.generation, 1u);
+    ASSERT_EQ(break_aspect_object_bind_identity(fixture.store, object, identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(adopt_remote(fixture.remote_a, object));
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, object, 2u, 71u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(fixture.replication, 1u, 1024u, 512u),
+              BREAK_RUNTIME_OK);
+    memset(&witness, 0, sizeof(witness));
+    witness.radius = 10.0f;
+    witness.connection_id = 1u;
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, NULL, &aoi));
+    ASSERT_EQ(aoi.enter_count, 1u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    old_baseline_size = fixture.sink.records[0].meta.size;
+    ASSERT_TRUE(old_baseline_size <= sizeof(old_baseline));
+    memcpy(old_baseline, fixture.sink.records[0].bytes, old_baseline_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    break_aoi_result_clear(&aoi);
+
+    id = break_aspect_aoi_id(object);
+    dirty.stay = &id;
+    dirty.stay_count = 1u;
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, object, 2u, 72u),
+              BREAK_RUNTIME_OK);
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &dirty, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    old_dirty_size = fixture.sink.records[0].meta.size;
+    ASSERT_TRUE(old_dirty_size <= sizeof(old_dirty));
+    memcpy(old_dirty, fixture.sink.records[0].bytes, old_dirty_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_DIRTY);
+
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_object_retire(fixture.replication, object), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(break_aspect_object_retirement_pending(fixture.replication, object));
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &empty, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    ASSERT_FALSE(break_aspect_object_retirement_pending(fixture.replication, object));
+    old_destroy_size = fixture.sink.records[0].meta.size;
+    ASSERT_TRUE(old_destroy_size <= sizeof(old_destroy));
+    memcpy(old_destroy, fixture.sink.records[0].bytes, old_destroy_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_DESTROY);
+
+    memset(&occupant_desc, 0, sizeof(occupant_desc));
+    occupant_desc.position[0] = 100.0f;
+    occupant_desc.priority = 1u;
+    ASSERT_EQ(break_aspect_object_register(fixture.replication, &occupant_desc, &occupant),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(occupant.index, object.index);
+    ASSERT_EQ(occupant.generation, 2u);
+    replacement = register_object(&fixture, 6u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_NEQ(replacement.index, UINT32_MAX);
+    ASSERT_NEQ(replacement.index, object.index);
+    ASSERT_EQ(replacement.generation, 1u);
+    ASSERT_EQ(break_aspect_object_bind_identity(fixture.store, replacement, identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, replacement, 2u, 73u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_migrate_identity(fixture.remote_a, object, replacement,
+                                                   identity), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, object), 0u);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, replacement), identity);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture.remote_a, identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == replacement.index &&
+                found.generation == replacement.generation);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote_a, replacement), 0u);
+    ASSERT_EQ(break_aspect_object_revision(fixture.remote_a, replacement), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, replacement), 0u);
+
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, NULL, &aoi));
+    ASSERT_EQ(aoi.enter_count, 1u);
+    ASSERT_EQ(aoi.enter[0], break_aspect_aoi_id(replacement));
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(offset, fixture.sink.count);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, replacement, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 73u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, replacement), 1u);
+    ASSERT_EQ(break_aspect_object_find_identity(fixture.remote_a, identity, &found),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(found.index == replacement.index &&
+                found.generation == replacement.generation);
+
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_baseline, old_baseline_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_dirty, old_dirty_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_destroy, old_destroy_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, replacement, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 73u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, replacement), 1u);
+    break_aoi_result_clear(&aoi);
+    fixture_dispose(&fixture);
+}
+
 TEST(aspect_replication_fragment_size_is_brfg_v1_bounded)
 {
     ReplFixture fixture;
@@ -1445,7 +1736,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_replication_retire_disconnect_finalizes_without_control);
     RUN_TEST(aspect_replication_retire_disconnect_last_pending_connection_finalizes);
     RUN_TEST(aspect_replication_retire_multiple_reals_resume_after_budget);
-    RUN_TEST(aspect_replication_retire_bra2_identity_survives_and_gen2_requires_adoption);
+    RUN_TEST(aspect_replication_gen2_baseline_without_remote_cutover_is_stale);
+    RUN_TEST(aspect_replication_same_slot_explicit_cutover_applies_fresh_gen2);
+    RUN_TEST(aspect_replication_different_slot_explicit_cutover_applies_fresh_epoch);
     RUN_TEST(aspect_replication_fragment_size_is_brfg_v1_bounded);
     RUN_TEST(aspect_replication_identity_survives_baseline_dirty_and_leave);
     RUN_TEST(aspect_replication_baselines_and_per_connection_dirty_masks);
