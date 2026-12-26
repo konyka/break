@@ -2049,11 +2049,12 @@ TEST(aspect_session_real_socket_same_slot_gen2_migrate_arrival_drain_and_stale_r
     test_aspect_socket_dispose(&fixture);
 }
 
-TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_replay)
+static void test_aspect_socket_cross_store_handoff(bool copy_state)
 {
     AspectSocketFixture first;
     AspectSocketFixture second;
     BreakAspectSessionStats stats;
+    BreakRuntimeError migrate_result;
     BreakReplicationObject desc;
     BreakOnlineHandle replacement;
     BreakOnlineHandle found = {0u, 0u};
@@ -2067,6 +2068,10 @@ TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_repl
     test_aspect_socket_prepare_retired_bra2(&second);
     consumer_base = break_test_aspect_consumer_count;
     ASSERT_EQ(consumer_base, 2u);
+    if (copy_state) {
+        ASSERT_EQ(break_aspect_set_u32(first.remote, first.object, 2u, 63u), BREAK_RUNTIME_OK);
+        ASSERT_EQ(break_aspect_set_i32(first.remote, first.object, 3u, -63), BREAK_RUNTIME_OK);
+    }
 
     memset(&desc, 0, sizeof(desc));
     desc.flags = BREAK_AOI_OBJECT_ALWAYS_RELEVANT;
@@ -2082,9 +2087,14 @@ TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_repl
               BREAK_RUNTIME_OK);
     ASSERT_EQ(break_aspect_object_destroy(second.remote, second.object), BREAK_RUNTIME_OK);
 
-    ASSERT_EQ(break_aspect_object_migrate_identity_across_stores(
-                  first.remote, first.object, second.remote, replacement,
-                  TEST_ASPECT_IDENTITY), BREAK_RUNTIME_OK);
+    if (copy_state) {
+        migrate_result = break_aspect_object_migrate_state_across_stores(
+            first.remote, first.object, second.remote, replacement, TEST_ASPECT_IDENTITY);
+    } else {
+        migrate_result = break_aspect_object_migrate_identity_across_stores(
+            first.remote, first.object, second.remote, replacement, TEST_ASPECT_IDENTITY);
+    }
+    ASSERT_EQ(migrate_result, BREAK_RUNTIME_OK);
     ASSERT_EQ(break_aspect_object_identity(first.remote, first.object), 0u);
     ASSERT_EQ(break_aspect_object_find_identity(first.remote, TEST_ASPECT_IDENTITY, &found),
               BREAK_RUNTIME_STALE);
@@ -2094,13 +2104,18 @@ TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_repl
     ASSERT_EQ(break_aspect_object_find_identity(second.remote, TEST_ASPECT_IDENTITY, &found),
               BREAK_RUNTIME_OK);
     ASSERT_TRUE(found.index == replacement.index && found.generation == replacement.generation);
-    ASSERT_EQ(break_aspect_active_mask(second.remote, replacement), 0u);
+    ASSERT_EQ(break_aspect_active_mask(second.remote, replacement),
+              copy_state ? ((UINT64_C(1) << 1u) | (UINT64_C(1) << 2u)) : 0u);
     ASSERT_EQ(break_aspect_object_revision(second.remote, replacement), 0u);
     ASSERT_EQ(break_aspect_object_record_epoch(second.remote, replacement), 0u);
     ASSERT_EQ(break_aspect_get_u32(second.remote, replacement, 2u, &health),
-              BREAK_RUNTIME_FAILED);
+              copy_state ? BREAK_RUNTIME_OK : BREAK_RUNTIME_FAILED);
     ASSERT_EQ(break_aspect_get_i32(second.remote, replacement, 3u, &signed_value),
-              BREAK_RUNTIME_FAILED);
+              copy_state ? BREAK_RUNTIME_OK : BREAK_RUNTIME_FAILED);
+    if (copy_state) {
+        ASSERT_EQ(health, 63u);
+        ASSERT_EQ(signed_value, -63);
+    }
 
     memset(&witness, 0, sizeof(witness));
     witness.connection_id = second.connection;
@@ -2126,10 +2141,18 @@ TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_repl
     ASSERT_EQ(stats.rejected_packets, 0u);
     ASSERT_EQ(stats.drained_packets, 2u);
     ASSERT_EQ(break_test_aspect_consumer_count, consumer_base);
-    ASSERT_EQ(break_aspect_active_mask(second.remote, replacement), 0u);
+    ASSERT_EQ(break_aspect_active_mask(second.remote, replacement),
+              copy_state ? ((UINT64_C(1) << 1u) | (UINT64_C(1) << 2u)) : 0u);
+    ASSERT_EQ(break_aspect_object_revision(second.remote, replacement), 0u);
     ASSERT_EQ(break_aspect_object_record_epoch(second.remote, replacement), 0u);
     ASSERT_EQ(break_aspect_get_u32(second.remote, replacement, 2u, &health),
-              BREAK_RUNTIME_FAILED);
+              copy_state ? BREAK_RUNTIME_OK : BREAK_RUNTIME_FAILED);
+    ASSERT_EQ(break_aspect_get_i32(second.remote, replacement, 3u, &signed_value),
+              copy_state ? BREAK_RUNTIME_OK : BREAK_RUNTIME_FAILED);
+    if (copy_state) {
+        ASSERT_EQ(health, 63u);
+        ASSERT_EQ(signed_value, -63);
+    }
 
     ASSERT_EQ(test_aspect_socket_drain(&second, 1u), 1u);
     ASSERT_EQ(break_test_aspect_consumer_count, consumer_base + 1u);
@@ -2141,6 +2164,7 @@ TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_repl
     ASSERT_EQ(break_aspect_active_mask(second.remote, replacement),
               (UINT64_C(1) << 1u) | (UINT64_C(1) << 2u));
     ASSERT_EQ(break_aspect_object_record_epoch(second.remote, replacement), 1u);
+    ASSERT_EQ(break_aspect_object_revision(second.remote, replacement), 0u);
     ASSERT_EQ(break_aspect_object_find_identity(second.remote, TEST_ASPECT_IDENTITY, &found),
               BREAK_RUNTIME_OK);
     ASSERT_TRUE(found.index == replacement.index && found.generation == replacement.generation);
@@ -2199,6 +2223,16 @@ TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_repl
     test_aspect_socket_dispose(&first);
 }
 
+TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_replay)
+{
+    test_aspect_socket_cross_store_handoff(false);
+}
+
+TEST(aspect_session_real_socket_cross_store_state_handoff_preserves_values_through_baseline)
+{
+    test_aspect_socket_cross_store_handoff(true);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(aspect_session_create_validate_and_null_calls_are_safe);
     RUN_TEST(aspect_session_handler_queues_valid_bra1_without_mutating_store);
@@ -2219,4 +2253,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_session_real_socket_gen2_without_migrate_is_rejected);
     RUN_TEST(aspect_session_real_socket_same_slot_gen2_migrate_arrival_drain_and_stale_replay);
     RUN_TEST(aspect_session_real_socket_cross_store_handoff_arrival_drain_and_stale_replay);
+    RUN_TEST(aspect_session_real_socket_cross_store_state_handoff_preserves_values_through_baseline);
 TEST_MAIN_END()
