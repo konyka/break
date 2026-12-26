@@ -894,3 +894,10 @@ Task 1 先以缺少两个公开 API 的编译 RED 开始，再实现到 direct *
 两组 AOI 直接验收由 `d0fa9310` 交付，replication **25/25**。no-handoff fixture 独立拒绝 gen2 baseline；成功 fixture 先 handoff 再 sync，旧 BASELINE/DIRTY/DESTROY 在 A/B 两端都 STALE。初次“不退休 source”变异因旧 handle generation 已推进而未被旧 handle getter 捕获，补上 source Store `find_identity=STALE` 后精确得到 **24 PASS + 1 FAIL / 25**；恢复后 **25/25**。
 
 真实双 Session/socket 验收为 **19/19**，到达/drain、旧包拒绝和计数见 `online_session_network.md` 及状态文档。本项不是共享 live World、自动迁移或跨 World 状态持久化，多连接仍须应用分别显式编排。
+
+
+## 补充（2026-12-26）：退休 generation 与 baseline 交付边界
+
+同 Store 异槽和跨 Store 身份迁移都拒绝已退休的 max-generation target，返回 `OVERLOAD` 且不改变 source/target；不能借清空 record epoch 复活相同完整 handle，继而接受旧 BRA2。两个直接回归覆盖旧高 epoch 包与 fresh epoch 1 的冲突，最终 direct **37/37**。同槽合法下一代到 `UINT32_MAX` 不受限制。
+
+AOI 退休另区分 baseline attempted 与完整成功：任何基线分片进入发送回调即属于可能已交付，retire/leave 必须据此安排控制记录；只有全部回调成功才设置 baseline_sent 并结束重试。这样 post-delivery callback error 不再让远端残留 active 对象，退休最终化仍等待 DESTROY 成功或 disconnect。新增 post-delivery 退休回归后 direct **26/26**，既有部分发送、重试和真实 Session 合同保持。

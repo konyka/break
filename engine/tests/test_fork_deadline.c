@@ -392,22 +392,52 @@ TEST(tmp_rejects_truncated_path) {
 TEST(tmp_truncation_uses_distinct_compact_fallbacks) {
     char first[32];
     char second[32];
-    char expected[64];
+    char actual[512];
+    char expected[1024];
+    char saved_tmpdir[512];
+    const char *current_tmpdir = getenv("TMPDIR");
+    int had_tmpdir = current_tmpdir != NULL;
+    int distinct;
+    int first_matches;
+    int second_matches;
+    int short_matches;
+    if (had_tmpdir) {
+        ASSERT_TRUE(strlen(current_tmpdir) < sizeof(saved_tmpdir));
+        memcpy(saved_tmpdir, current_tmpdir, strlen(current_tmpdir) + 1u);
+    }
+    ASSERT_EQ(TEST_SETENV("TMPDIR", "/tmp"), 0);
     (void)test_tmp(first, sizeof(first),
                    "same_prefix_with_a_very_long_suffix_a");
     (void)test_tmp(second, sizeof(second),
                    "same_prefix_with_a_very_long_suffix_b");
-    ASSERT_TRUE(strcmp(first, second) != 0);
+    distinct = strcmp(first, second) != 0;
     snprintf(expected, sizeof(expected), "%s/break_8073d8d7_%d",
              test_tmp_root(), (int)TEST_GETPID());
-    ASSERT_TRUE(strcmp(first, expected) == 0);
+    first_matches = strcmp(first, expected) == 0;
     snprintf(expected, sizeof(expected), "%s/break_8173da6a_%d",
              test_tmp_root(), (int)TEST_GETPID());
-    ASSERT_TRUE(strcmp(second, expected) == 0);
+    second_matches = strcmp(second, expected) == 0;
     snprintf(expected, sizeof(expected), "%s/break_x_%d",
              test_tmp_root(), (int)TEST_GETPID());
     (void)test_tmp(first, sizeof(first), "x");
-    ASSERT_TRUE(strcmp(first, expected) == 0);
+    short_matches = strcmp(first, expected) == 0;
+    if (had_tmpdir) {
+        ASSERT_EQ(TEST_SETENV("TMPDIR", saved_tmpdir), 0);
+        ASSERT_TRUE(getenv("TMPDIR") != NULL &&
+                    strcmp(getenv("TMPDIR"), saved_tmpdir) == 0);
+    } else {
+        ASSERT_EQ(TEST_UNSETENV("TMPDIR"), 0);
+        ASSERT_TRUE(getenv("TMPDIR") == NULL);
+    }
+    snprintf(expected, sizeof(expected), "%s/break_x_%d",
+             had_tmpdir && saved_tmpdir[0] != '\0' ? saved_tmpdir : "/tmp",
+             (int)TEST_GETPID());
+    (void)test_tmp(actual, sizeof(actual), "x");
+    ASSERT_TRUE(distinct);
+    ASSERT_TRUE(first_matches);
+    ASSERT_TRUE(second_matches);
+    ASSERT_TRUE(short_matches);
+    ASSERT_TRUE(strcmp(actual, expected) == 0);
 }
 
 TEST(tmp_rejects_truncated_parent_path) {

@@ -69,7 +69,7 @@ TEST(load_binary_nonexistent_file)
 TEST(load_binary_bad_magic)
 {
     /* Write a file with wrong magic */
-    char path[64]; test_tmp(path, sizeof path, "test_bad_magic.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_bad_magic.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     {
         BscnHeader h = {0};
         h.magic = 0xDEADBEEF;
@@ -86,7 +86,7 @@ TEST(load_binary_bad_magic)
 TEST(load_binary_bad_version)
 {
     /* Write a file with wrong version */
-    char path[64]; test_tmp(path, sizeof path, "test_bad_version.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_bad_version.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     {
         BscnHeader h = {0};
         h.magic = BSCN_MAGIC;
@@ -103,7 +103,7 @@ TEST(load_binary_bad_version)
 TEST(load_binary_truncated)
 {
     /* Write a file smaller than header */
-    char path[64]; test_tmp(path, sizeof path, "test_truncated.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_truncated.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     {
         u8 data[4] = {0};
         FILE *fp = fopen(path, "wb");
@@ -117,7 +117,7 @@ TEST(load_binary_truncated)
 TEST(load_binary_too_many_chunks)
 {
     /* chunk_count > 64 should be rejected */
-    char path[64]; test_tmp(path, sizeof path, "test_many_chunks.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_many_chunks.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     {
         BscnHeader h = {0};
         h.magic = BSCN_MAGIC;
@@ -135,7 +135,7 @@ TEST(load_binary_too_many_chunks)
  * intentionally ignores for forward compatibility. */
 TEST(load_binary_rejects_chunk_overlapping_table)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_table_overlap.bscn");
     BscnHeader header = { .magic = BSCN_MAGIC, .version = BSCN_VERSION, .chunk_count = 1 };
     BscnChunkEntry entry = { .type = BSCN_CHUNK_HIERARCHY,
@@ -161,7 +161,7 @@ TEST(load_binary_rejects_chunk_overlapping_table)
  * is not a compatible extension of a known record. */
 TEST(load_binary_rejects_component_instance_without_entity)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_component_bad_entity.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 0u };
     const u32 component_chunk[] = { 1u, 1u, sizeof(u32), 1u, 1u, 0xA5A5A5A5u };
@@ -193,7 +193,7 @@ TEST(load_binary_rejects_component_instance_without_entity)
 /* The writer emits at most one instance of a component type per saved entity. */
 TEST(load_binary_rejects_excessive_component_instances)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_many_component_instances.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 0u };
     const u32 component_chunk[] = {
@@ -229,7 +229,7 @@ TEST(load_binary_rejects_excessive_component_instances)
  * records would otherwise make the final payload silently win by table order. */
 TEST(load_binary_rejects_duplicate_component_type)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_component_type.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 0u };
     const u32 component_chunk[] = {
@@ -266,7 +266,7 @@ TEST(load_binary_rejects_duplicate_component_type)
  * valid prefix and its bytes are silently ignored. */
 TEST(load_binary_rejects_known_chunk_trailing_bytes)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_known_chunk_trailer.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 0u, 0xDEADBEEFu };
     const u32 base = (u32)sizeof(BscnHeader) + (u32)sizeof(BscnChunkEntry);
@@ -292,7 +292,7 @@ TEST(load_binary_rejects_known_chunk_trailing_bytes)
  * writer and otherwise make the loader silently accept a malformed entity. */
 TEST(load_binary_rejects_duplicate_entity_component_type)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_entity_component.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 2u, 1u, 1u };
     const u32 base = (u32)sizeof(BscnHeader) + (u32)sizeof(BscnChunkEntry);
@@ -319,7 +319,7 @@ TEST(load_binary_rejects_duplicate_entity_component_type)
  * zero as the newly-created generation instead silently changes the identity. */
 TEST(load_binary_rejects_zero_entity_generation)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_zero_entity_generation.bscn");
     const u32 entity_chunk[] = { 1u, 0u, 0u };
     const u32 base = (u32)sizeof(BscnHeader) + (u32)sizeof(BscnChunkEntry);
@@ -344,7 +344,7 @@ TEST(load_binary_rejects_zero_entity_generation)
 /* COMPONENTS must agree with the archetype declared by ENTITIES. */
 TEST(load_binary_rejects_component_not_declared_by_entity)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_undeclared_component.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 0u };
     const u32 component_chunk[] = { 1u, 1u, sizeof(u32), 1u, 0u, 0x12345678u };
@@ -376,7 +376,7 @@ TEST(load_binary_rejects_component_not_declared_by_entity)
  * one matching COMPONENTS instance for every declared, compatible component. */
 TEST(load_binary_rejects_declared_component_without_instance)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_missing_component_instance.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 1u, 1u };
     const u32 component_chunk[] = { 1u, 1u, sizeof(u32), 0u };
@@ -406,7 +406,7 @@ TEST(load_binary_rejects_declared_component_without_instance)
 
 TEST(load_binary_rejects_declared_component_without_type_record)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_missing_component_record.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 1u, 1u };
     const u32 component_chunk[] = { 0u };
@@ -436,7 +436,7 @@ TEST(load_binary_rejects_declared_component_without_type_record)
 
 TEST(load_binary_rejects_duplicate_component_instance_owner)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_component_owner.bscn");
     const u32 entity_chunk[] = { 2u, 1u, 1u, 1u, 1u, 1u, 1u };
     const u32 component_chunk[] = {
@@ -470,7 +470,7 @@ TEST(load_binary_rejects_duplicate_component_instance_owner)
  * record shape.  Compatibility does not permit ambiguous duplicate owners. */
 TEST(load_binary_rejects_duplicate_unknown_component_instance_owner)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_unknown_component_owner.bscn");
     const u32 entity_chunk[] = { 2u, 1u, 0u, 1u, 0u };
     /* Two records fit the entity-count bound but both point at entity 0. */
@@ -505,7 +505,7 @@ TEST(load_binary_rejects_duplicate_unknown_component_instance_owner)
  * record even when this engine skips its payload for compatibility. */
 TEST(load_binary_rejects_duplicate_unknown_component_type)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_unknown_component_type.bscn");
     const u32 entity_chunk[] = { 1u, 1u, 0u };
     const u32 component_chunk[] = {
@@ -540,7 +540,7 @@ TEST(load_binary_rejects_duplicate_unknown_component_type)
  * final component state depend on table order. */
 TEST(load_binary_rejects_duplicate_components_chunk)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_components_chunk.bscn");
     const u32 empty_entities[] = { 0u };
     const u32 empty_components[] = { 0u };
@@ -574,7 +574,7 @@ TEST(load_binary_rejects_duplicate_components_chunk)
  * each.  Repeated payloads make the result depend on chunk-table ordering. */
 TEST(load_binary_rejects_duplicate_scene_nodes_chunk)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_scene_nodes.bscn");
     const u32 empty_nodes[] = { 0u };
     const u32 base = (u32)sizeof(BscnHeader) + 2u * (u32)sizeof(BscnChunkEntry);
@@ -604,7 +604,7 @@ TEST(load_binary_rejects_duplicate_scene_nodes_chunk)
  * bits cannot be produced by the writer and must not be silently discarded. */
 TEST(load_binary_rejects_unknown_node_flags)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_unknown_node_flags.bscn");
     const u32 base = (u32)sizeof(BscnHeader) + (u32)sizeof(BscnChunkEntry);
     const u32 count = 1u;
@@ -635,7 +635,7 @@ TEST(load_binary_rejects_unknown_node_flags)
 
 TEST(load_binary_rejects_duplicate_resources_chunk)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_duplicate_resources.bscn");
     const u32 empty_resources[] = { 0u };
     const u32 base = (u32)sizeof(BscnHeader) + 2u * (u32)sizeof(BscnChunkEntry);
@@ -664,7 +664,7 @@ TEST(load_binary_rejects_duplicate_resources_chunk)
 /* v1 resource flags only encode whether a descriptor is inlined (bit 0). */
 TEST(load_binary_rejects_unknown_resource_flags)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_unknown_resource_flags.bscn");
     const u32 base = (u32)sizeof(BscnHeader) + (u32)sizeof(BscnChunkEntry);
     const u32 count = 1u, type = BSCN_RES_MESH, ref_index = 0u;
@@ -701,7 +701,7 @@ TEST(load_binary_rejects_unknown_resource_flags)
  * byte range multiple logical meanings, even when both chunks are skipped. */
 TEST(load_binary_rejects_overlapping_chunk_payloads)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_overlapping_payloads.bscn");
     const u32 base = (u32)sizeof(BscnHeader) + 2u * (u32)sizeof(BscnChunkEntry);
     const u32 payload = 0u;
@@ -730,7 +730,7 @@ TEST(load_binary_rejects_overlapping_chunk_payloads)
  * larger count is malformed rather than a forward-compatible empty payload. */
 TEST(load_binary_rejects_excessive_component_type_count)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_bscn_many_component_types.bscn");
     const u32 type_count = ECS_MAX_COMPONENTS + 1u;
     const u32 chunk_size = sizeof(u32) + type_count * 3u * sizeof(u32);
@@ -867,7 +867,7 @@ TEST(load_json_empty_path)
 
 TEST(load_json_rejects_zero_entity_generation)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_zero_entity_generation.json");
     const char *doc = "{\"version\":1,\"entities\":[{\"gen\":0,\"components\":[]}]}";
     FILE *fp = fopen(path, "wb");
@@ -886,7 +886,7 @@ TEST(load_json_rejects_zero_entity_generation)
  * type objects otherwise make the final value depend on input order. */
 TEST(load_json_rejects_duplicate_component_type)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_duplicate_component_type.json");
     const char *doc =
         "{\"version\":1,\"entities\":[{\"gen\":1,\"components\":["
@@ -909,7 +909,7 @@ TEST(load_json_rejects_duplicate_component_type)
  * field lets key order select the resulting component definition. */
 TEST(load_json_rejects_duplicate_component_fields)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_duplicate_component_field.json");
     const char *docs[] = {
         "{\"version\":1,\"entities\":[{\"components\":[{\"type\":1,\"type\":2,\"size\":4,\"data\":\"01000000\"}]}]}",
@@ -942,7 +942,7 @@ TEST(load_json_rejects_duplicate_component_fields)
 
 TEST(load_json_rejects_component_data_before_size)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_component_data_before_size.json");
     const char *doc =
         "{\"version\":1,\"entities\":[{\"components\":[{"
@@ -962,7 +962,7 @@ TEST(load_json_rejects_component_data_before_size)
 
 TEST(load_json_rejects_incomplete_component_record)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_incomplete_component.json");
     const char *docs[] = {
         "{\"version\":1,\"entities\":[{\"components\":[{\"size\":4,\"data\":\"00000000\"}]}]}",
@@ -986,7 +986,7 @@ TEST(load_json_rejects_incomplete_component_record)
 
 TEST(load_json_rejects_component_when_archetypes_are_exhausted)
 {
-    char path[64], binary_path[64];
+    char path[512], binary_path[512];
     test_tmp(path, sizeof path, "test_json_component_archetype_limit.json");
     test_tmp(binary_path, sizeof binary_path, "test_bscn_component_archetype_limit.bscn");
     const char *doc =
@@ -1032,7 +1032,7 @@ TEST(load_json_rejects_component_when_archetypes_are_exhausted)
  * select the final unified ID instead of describing one canonical handle. */
 TEST(load_json_rejects_duplicate_entity_generation)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_duplicate_entity_generation.json");
     const char *doc =
         "{\"version\":1,\"entities\":[{\"gen\":1,\"gen\":2,\"components\":[]}]}";
@@ -1050,7 +1050,7 @@ TEST(load_json_rejects_duplicate_entity_generation)
 
 TEST(load_json_rejects_duplicate_entity_components)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_duplicate_entity_components.json");
     const char *doc =
         "{\"version\":1,\"entities\":[{\"gen\":1,\"components\":[],\"components\":[]}]}";
@@ -1070,7 +1070,7 @@ TEST(load_json_rejects_duplicate_entity_components)
  * batch of entities, making the loaded world depend on duplicate key order. */
 TEST(load_json_rejects_duplicate_entities_key)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_duplicate_entities_key.json");
     const char *doc =
         "{\"version\":1,\"entities\":[],\"entities\":[]}";
@@ -1088,7 +1088,7 @@ TEST(load_json_rejects_duplicate_entities_key)
 
 TEST(load_json_rejects_duplicate_nodes_key)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_duplicate_nodes_key.json");
     const char *doc =
         "{\"version\":1,\"entities\":[],\"nodes\":[],\"nodes\":[]}";
@@ -1110,7 +1110,7 @@ TEST(load_json_rejects_duplicate_nodes_key)
  * makes a valid prefix hide appended, unparsed scene data. */
 TEST(load_json_rejects_trailing_content)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_trailing_content.json");
     const char *doc = "{\"version\":1,\"entities\":[]}{}";
     FILE *fp = fopen(path, "wb");
@@ -1129,7 +1129,7 @@ TEST(load_json_rejects_trailing_content)
  * the closing brace.  The tailored parser must not accept malformed syntax. */
 TEST(load_json_rejects_invalid_object_member_separators)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_bad_object_separator.json");
     const char *docs[] = {
         "{\"version\":1 \"entities\":[]}",
@@ -1168,7 +1168,7 @@ TEST(load_json_rejects_invalid_object_member_separators)
 
 TEST(load_json_rejects_trailing_nodes_array_comma)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_trailing_nodes_comma.json");
     const char *doc = "{\"version\":1,\"nodes\":[{},]}";
     FILE *fp = fopen(path, "wb");
@@ -1189,7 +1189,7 @@ TEST(load_json_rejects_trailing_nodes_array_comma)
  * valid JSON values rather than arbitrary bare tokens. */
 TEST(load_json_rejects_invalid_unknown_primitive)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_invalid_unknown_primitive.json");
     const char *docs[] = {
         "{\"version\":1,\"future\":garbage}",
@@ -1218,7 +1218,7 @@ TEST(load_json_rejects_invalid_unknown_primitive)
  * object and array delimiters. */
 TEST(load_json_rejects_mismatched_unknown_compound_delimiters)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_bad_unknown_compound.json");
     const char *docs[] = {
         "{\"version\":1,\"future\":[}}",
@@ -1251,7 +1251,7 @@ TEST(load_json_rejects_mismatched_unknown_compound_delimiters)
  * not merely find matching delimiters. */
 TEST(load_json_rejects_invalid_unknown_compound_syntax)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_invalid_unknown_compound_syntax.json");
     const char *docs[] = {
         "{\"version\":1,\"future\":[garbage]}",
@@ -1276,7 +1276,7 @@ TEST(load_json_rejects_invalid_unknown_compound_syntax)
 
 TEST(load_json_rejects_invalid_unknown_strings)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_invalid_unknown_string.json");
     const char *docs[] = {
         "{\"version\":1,\"future\":\"\\q\"}",
@@ -1308,7 +1308,7 @@ TEST(save_json_empty_path)
 TEST(load_binary_zero_chunks)
 {
     /* Valid file with zero chunks */
-    char path[64]; test_tmp(path, sizeof path, "test_zero_chunks.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_zero_chunks.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     {
         BscnHeader h = {0};
         h.magic = BSCN_MAGIC;
@@ -1328,7 +1328,7 @@ TEST(load_binary_zero_chunks)
 TEST(load_binary_rollback_orphans_on_bad_components)
 {
     /* R353: ENTITIES succeed then COMPONENTS fail → destroy created entities. */
-    char path[64]; test_tmp(path, sizeof path, "test_rollback_orphans.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_rollback_orphans.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     {
         u32 ent_chunk[3] = {1u, 1u, 0u}; /* n, gen, comp_count */
         u32 comp_chunk[1] = {1u};        /* type_count only → truncated */
@@ -1495,7 +1495,7 @@ static bool patch_chunk_f32(const char *path, u32 chunk_type, u32 relative_offse
  * Reject NaN before committing the staged Scene so rendering never observes it. */
 TEST(load_binary_rejects_nonfinite_scene_values)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_bscn_nonfinite.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_bscn_nonfinite.bscn");
     World *src_world = world_create();
     ASSERT_NOT_NULL(src_world);
     Scene src; make_scene(&src);
@@ -1554,7 +1554,7 @@ TEST(load_binary_rejects_nonfinite_scene_values)
 
 TEST(save_rejects_nonfinite_scene_values)
 {
-    char binary_path[64], json_path[64];
+    char binary_path[512], json_path[512];
     test_tmp(binary_path, sizeof binary_path, "test_save_nonfinite.bscn");
     test_tmp(json_path, sizeof json_path, "test_save_nonfinite.json");
     World *w = world_create();
@@ -1578,7 +1578,7 @@ TEST(save_rejects_nonfinite_scene_values)
 
 TEST(save_rejects_nodes_above_load_limit)
 {
-    char binary_path[64], json_path[64];
+    char binary_path[512], json_path[512];
     test_tmp(binary_path, sizeof binary_path, "test_save_node_limit.bscn");
     test_tmp(json_path, sizeof json_path, "test_save_node_limit.json");
     World *w = world_create();
@@ -1599,7 +1599,7 @@ TEST(save_rejects_nodes_above_load_limit)
 
 TEST(save_rejects_missing_scene_node_storage)
 {
-    char binary_path[64], json_path[64];
+    char binary_path[512], json_path[512];
     test_tmp(binary_path, sizeof binary_path, "test_save_missing_nodes.bscn");
     test_tmp(json_path, sizeof json_path, "test_save_missing_nodes.json");
     World *w = world_create();
@@ -1617,7 +1617,7 @@ TEST(save_rejects_missing_scene_node_storage)
 
 TEST(save_binary_rejects_missing_resource_storage)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_save_missing_resources.bscn");
     World *w = world_create();
     Scene scene; memset(&scene, 0, sizeof(scene));
@@ -1657,7 +1657,7 @@ static bool set_first_entity_comp_count(const char *path, u32 value)
 
 TEST(resources_count_bounded_by_chunk_size)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_bscn_rescount.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_bscn_rescount.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     SerializeOptions opts = { .include_resources = true, .pretty_json = false };
     World *w = world_create();
     Scene src; make_scene(&src);
@@ -1678,7 +1678,7 @@ TEST(resources_count_bounded_by_chunk_size)
 
 TEST(entities_comp_count_bounded)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_bscn_compcount.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_bscn_compcount.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     World *w = world_create();
     world_register_component(w, 1, sizeof(u32));
     Entity e = world_create_entity(w);
@@ -1721,7 +1721,7 @@ static bool write_sparse_file(const char *path, long size)
 
 TEST(load_binary_rejects_oversized_file)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_bscn_huge.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_bscn_huge.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     ASSERT_TRUE(write_sparse_file(path, (long)BSCN_MAX_FILE_BYTES + 1));
 
     World *w = world_create();
@@ -1734,7 +1734,7 @@ TEST(load_binary_rejects_oversized_file)
 
 TEST(load_json_rejects_oversized_file)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_bscn_huge.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_bscn_huge.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     ASSERT_TRUE(write_sparse_file(path, (long)BSCN_MAX_FILE_BYTES + 1));
 
     World *w = world_create();
@@ -1748,7 +1748,7 @@ TEST(load_json_rejects_oversized_file)
  * overwriting (and leaking) the first allocation. */
 TEST(duplicate_entities_chunk_rejected)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_bscn_dupents.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_bscn_dupents.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     SerializeOptions opts = { .include_resources = true, .pretty_json = false };
     World *w = world_create();
     Scene src; make_scene(&src);
@@ -1826,7 +1826,7 @@ TEST(failed_load_keeps_previous_scene)
 
 TEST(resources_roundtrip_include)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_res_include.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_res_include.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     World *w = world_create();
     Scene src; make_scene(&src);
 
@@ -1884,7 +1884,7 @@ TEST(resources_roundtrip_include)
 
 TEST(resources_roundtrip_refs_only)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_res_refs.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_res_refs.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     World *w = world_create();
     Scene src; make_scene(&src);
 
@@ -1917,7 +1917,7 @@ TEST(resources_roundtrip_refs_only)
  * joins the texture-reference collection. */
 TEST(resources_material_extended_descriptor_roundtrip)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_res_mat_v2.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_res_mat_v2.bscn");
     World *w = world_create();
     Scene src; memset(&src, 0, sizeof(src));
     src.material_count = 1;
@@ -1998,7 +1998,7 @@ TEST(resources_material_extended_descriptor_roundtrip)
  * ("unknown"). */
 TEST(resources_texture_source_path_roundtrip)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_res_texpath.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_res_texpath.bscn");
     World *w = world_create();
     Scene src; memset(&src, 0, sizeof(src));
     src.material_count = 1;
@@ -2130,7 +2130,7 @@ TEST(resources_parse_chunk_rejects_bad_input)
  * still load — the reader back-fills the v2 fields with glTF defaults. */
 TEST(load_binary_v1_resources_defaults)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_res_v1_compat.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_res_v1_compat.bscn");
     /* Hand-craft a minimal v1 file: header(v1) + one RESOURCES chunk holding
      * a single material entry with the v1 wire layout (u0,u1,u2 + f[8]). */
     const f32 f8[8] = { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f, 0.7f, 0.8f };
@@ -2190,7 +2190,7 @@ TEST(load_binary_v1_resources_defaults)
  * populated slots carry the texture entries' ref_index, empty slots ~0u. */
 TEST(resources_material_partial_texture_links)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_res_links_v3.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_res_links_v3.bscn");
     World *w = world_create();
     Scene src; memset(&src, 0, sizeof(src));
     src.material_count = 1;
@@ -2236,7 +2236,7 @@ TEST(resources_material_partial_texture_links)
  * links back-fill "unknown" (~0u), descriptor content preserved. */
 TEST(load_binary_v2_resources_defaults)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_res_v2_compat.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_res_v2_compat.bscn");
     /* Hand-craft a minimal v2 file: header(v2) + one RESOURCES chunk holding
      * a single material entry with the v2 wire layout (u0,u1,u2 + f[12]). */
     const f32 f12[12] = { 0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f,
@@ -2293,7 +2293,7 @@ TEST(load_binary_v2_resources_defaults)
  * material factor field; textures stay invalid (GPU rebind is separate). */
 TEST(rebuild_materials_from_manifest_roundtrip)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rebuild_mats.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rebuild_mats.bscn");
     World *w = world_create();
     Scene src; memset(&src, 0, sizeof(src));
     src.material_count = 2;
@@ -2356,7 +2356,7 @@ TEST(rebuild_materials_from_manifest_roundtrip)
  * slots — rebuilt materials get glTF defaults. */
 TEST(rebuild_materials_refs_only_defaults)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rebuild_refs.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rebuild_refs.bscn");
     World *w = world_create();
     Scene src; make_scene(&src); /* 2 meshes + 2 materials */
 
@@ -2393,7 +2393,7 @@ TEST(rebuild_materials_refs_only_defaults)
  * than allocating file-controlled amounts. */
 TEST(rebuild_materials_rejects_out_of_range_ref)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rebuild_badref.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rebuild_badref.bscn");
     const f32 f12[12] = {0};
     const u32 slots[5] = { ~0u, ~0u, ~0u, ~0u, ~0u };
     {
@@ -2539,7 +2539,7 @@ static bool patch_chunk_declared_size(const char *path, u32 chunk_type,
 
 TEST(mesh_data_roundtrip_fake_reader)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_mesh_geom_rt.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_mesh_geom_rt.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_scene(&src);
@@ -2592,7 +2592,7 @@ TEST(mesh_data_roundtrip_fake_reader)
 
 TEST(mesh_data_omitted_without_reader)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_mesh_geom_none.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_mesh_geom_none.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_scene(&src);
@@ -2625,7 +2625,7 @@ TEST(mesh_data_omitted_without_reader)
 
 TEST(mesh_data_reader_failure_skips_mesh)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_mesh_geom_skip.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_mesh_geom_skip.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_scene(&src);
@@ -2662,7 +2662,7 @@ TEST(mesh_data_reader_failure_skips_mesh)
  * bytes, never trusted from the file). */
 TEST(mesh_data_rejects_corrupt_records)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_mesh_geom_corrupt.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_mesh_geom_corrupt.bscn");
     const struct { u32 record; u32 field; u32 value; } patches[] = {
         { 0u, 1u, 0u },          /* vertex_count 0 — records always carry verts */
         { 0u, 1u, 0x10000000u }, /* vertex bytes far past the chunk */
@@ -2724,7 +2724,7 @@ TEST(mesh_data_rejects_corrupt_records)
 /* A NULL Scene means parse-and-discard; validation must not weaken. */
 TEST(mesh_data_validates_with_null_scene)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_mesh_geom_null.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_mesh_geom_null.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_scene(&src);
@@ -2752,7 +2752,7 @@ TEST(mesh_data_validates_with_null_scene)
 
 TEST(mesh_data_rejects_duplicate_chunk)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_mesh_geom_dup.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_mesh_geom_dup.bscn");
     const u32 empty[] = { 0u };
     const u32 base = (u32)sizeof(BscnHeader) + 2u * (u32)sizeof(BscnChunkEntry);
     BscnHeader header = { .magic = BSCN_MAGIC, .version = BSCN_VERSION,
@@ -2830,7 +2830,7 @@ static u32 manifest_count_type(const Scene *s, u32 type) {
 
 TEST(skin_mesh_data_roundtrip_fake_reader)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_skin_geom_rt.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_skin_geom_rt.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_skinned_scene(&src);
@@ -2900,7 +2900,7 @@ TEST(skin_mesh_data_roundtrip_fake_reader)
 
 TEST(skin_mesh_data_omitted_without_reader)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_skin_geom_none.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_skin_geom_none.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_skinned_scene(&src);
@@ -2937,7 +2937,7 @@ TEST(skin_mesh_data_omitted_without_reader)
 
 TEST(skin_mesh_data_reader_failure_skips_mesh)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_skin_geom_skip.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_skin_geom_skip.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_skinned_scene(&src);
@@ -2977,7 +2977,7 @@ TEST(skin_mesh_data_reader_failure_skips_mesh)
  * emits any of them, so accepting one means the loader stopped validating. */
 TEST(skin_mesh_data_rejects_corrupt_records)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_skin_geom_corrupt.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_skin_geom_corrupt.bscn");
     const struct { u32 record; u32 field; u32 value; } patches[] = {
         { 0u, 1u, 0u },          /* vertex_count 0 — records always carry verts */
         { 0u, 1u, 0x10000000u }, /* vertex bytes far past the chunk */
@@ -3046,7 +3046,7 @@ TEST(skin_mesh_data_rejects_corrupt_records)
 /* A NULL Scene means parse-and-discard; validation must not weaken. */
 TEST(skin_mesh_data_validates_with_null_scene)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_skin_geom_null.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_skin_geom_null.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_skinned_scene(&src);
@@ -3078,7 +3078,7 @@ TEST(skin_mesh_data_validates_with_null_scene)
 
 TEST(skin_mesh_data_rejects_duplicate_chunk)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_skin_geom_dup.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_skin_geom_dup.bscn");
     const u32 empty[] = { 0u };
     const u32 base = (u32)sizeof(BscnHeader) + 2u * (u32)sizeof(BscnChunkEntry);
     BscnHeader header = { .magic = BSCN_MAGIC, .version = BSCN_VERSION,
@@ -3108,7 +3108,7 @@ TEST(skin_mesh_data_rejects_duplicate_chunk)
  * same save (7 chunks), each landing in its own store on load. */
 TEST(skin_mesh_data_combined_with_static_seven_chunks)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_skin_geom_both.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_skin_geom_both.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_scene(&src);
@@ -3280,7 +3280,7 @@ static u32 file_chunk_count(const char *path) {
 
 TEST(skeleton_anims_roundtrip)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_rt.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_rt.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_rig_scene(&src);
@@ -3305,7 +3305,7 @@ TEST(skeleton_anims_roundtrip)
 
 TEST(skeleton_omitted_without_rig)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_none.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_none.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_scene(&src); /* meshes/materials only */
@@ -3332,7 +3332,7 @@ TEST(skeleton_omitted_without_rig)
 
 TEST(skeleton_only_without_anims)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_skel.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_skel.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_rig_scene(&src);
@@ -3386,7 +3386,7 @@ static bool patch_chunk_bytes_at(const char *path, u32 chunk_type, u32 offset,
  * offset 0 = joint_count, 4..15 = parents, 16.. = inverse_bind floats. */
 TEST(skeleton_rejects_corrupt)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_corrupt.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_corrupt.bscn");
     const struct { u32 offset; u32 value; } patches[] = {
         { 0u, 129u },        /* joint_count past SKELETON_MAX_JOINTS */
         { 8u, 7u },          /* parents[1] >= joint_count (and != ~0u) */
@@ -3497,7 +3497,7 @@ static bool write_chunks_file(const char *path, const u32 *types,
 
 TEST(anims_rejects_corrupt)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_anim_corrupt.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_anim_corrupt.bscn");
     u8 skel[208], anim[88];
     const struct { u32 offset; u32 value; } patches[] = {
         { 12u, 65u },         /* channel_count past SKELETON_MAX_CHANNELS */
@@ -3553,7 +3553,7 @@ TEST(anims_rejects_corrupt)
  * a file carrying clips without a rig is corrupt. */
 TEST(anims_rejected_without_skeleton_chunk)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_orphan_anim.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_orphan_anim.bscn");
     u8 anim[88];
     u32 asz = (u32)build_anims_payload(anim);
     const u32 types[1] = { BSCN_CHUNK_ANIMS };
@@ -3572,7 +3572,7 @@ TEST(anims_rejected_without_skeleton_chunk)
 
 TEST(skeleton_anims_reject_duplicate_chunks)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_dup.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_dup.bscn");
     u8 skel[208], anim[88];
     u32 ssz = (u32)build_skel_payload(skel);
     u32 asz = (u32)build_anims_payload(anim);
@@ -3604,7 +3604,7 @@ TEST(skeleton_anims_reject_duplicate_chunks)
  * file still loads, instead of producing an unloadable file. */
 TEST(rig_writer_drops_chunks_loader_rejects)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_writer_rules.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_writer_rules.bscn");
     enum { BAD_IBM, BAD_KF_ZERO, BAD_TIME, BAD_VALUE, BAD_EVENT_TIME,
            BAD_PATH, BAD_INTERP, BAD_COUNT };
     for (u32 bad = 0; bad < (u32)BAD_COUNT; bad++) {
@@ -3647,7 +3647,7 @@ TEST(rig_writer_drops_chunks_loader_rejects)
 /* A NULL Scene means parse-and-discard; validation must not weaken. */
 TEST(skeleton_anims_validate_with_null_scene)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_null.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_null.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_rig_scene(&src);
@@ -3674,7 +3674,7 @@ TEST(skeleton_anims_validate_with_null_scene)
  * one save (9 chunks), each store landing on load. */
 TEST(rig_combined_with_geometry_chunks)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_rig_full.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_rig_full.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     Scene src; make_scene(&src);
@@ -3723,7 +3723,7 @@ TEST(rig_combined_with_geometry_chunks)
 
 TEST(save_binary_rejects_more_than_256_distinct_material_textures)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_res_texture_limit.bscn");
     World *w = world_create();
     Scene scene; memset(&scene, 0, sizeof(scene));
@@ -3745,7 +3745,7 @@ TEST(save_binary_rejects_more_than_256_distinct_material_textures)
 
 TEST(save_binary_rejects_files_above_load_limit)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_save_file_limit.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
@@ -3763,7 +3763,7 @@ TEST(save_binary_rejects_files_above_load_limit)
 
 TEST(save_prefab_rejects_files_above_load_limit)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_save_prefab_file_limit.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
@@ -3781,7 +3781,7 @@ TEST(save_prefab_rejects_files_above_load_limit)
 
 TEST(save_json_rejects_files_above_load_limit)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_save_file_limit.json");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
@@ -3799,8 +3799,8 @@ TEST(save_json_rejects_files_above_load_limit)
 
 TEST(resources_guid_deterministic)
 {
-    char p1[64]; test_tmp(p1, sizeof p1, "test_res_g1.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
-    char p2[64]; test_tmp(p2, sizeof p2, "test_res_g2.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char p1[512]; test_tmp(p1, sizeof p1, "test_res_g1.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char p2[512]; test_tmp(p2, sizeof p2, "test_res_g2.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     World *w = world_create();
     Scene src; make_scene(&src);
     SerializeOptions opts = { .include_resources = true, .pretty_json = false };
@@ -3826,7 +3826,7 @@ TEST(resources_guid_deterministic)
 
 TEST(generation_restore_roundtrip)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_gen_restore.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_gen_restore.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     World *w = world_create();
     world_register_component(w, 1, sizeof(u32));
 
@@ -3868,7 +3868,7 @@ TEST(generation_restore_roundtrip)
  * JSON round-trips. */
 TEST(generation_restore_roundtrip_json)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_gen_restore.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_gen_restore.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     World *w = world_create();
     world_register_component(w, 1, sizeof(u32));
 
@@ -3907,8 +3907,8 @@ TEST(generation_restore_roundtrip_json)
  * entity's stale handle resolve again. */
 TEST(generation_restore_never_revives_stale_handle)
 {
-    char bpath[64]; test_tmp(bpath, sizeof bpath, "test_gen_stale.bscn");
-    char jpath[64]; test_tmp(jpath, sizeof jpath, "test_gen_stale.json");
+    char bpath[512]; test_tmp(bpath, sizeof bpath, "test_gen_stale.bscn");
+    char jpath[512]; test_tmp(jpath, sizeof jpath, "test_gen_stale.json");
     World *src = world_create();
     ASSERT_NOT_NULL(src);
     world_register_component(src, 1, sizeof(u32));
@@ -3947,7 +3947,7 @@ TEST(generation_restore_never_revives_stale_handle)
 
 TEST(scene_node_indices_roundtrip_json)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_scene_node_indices.json");
     World *source_world = world_create();
     World *dest_world = world_create();
@@ -3983,7 +3983,7 @@ TEST(scene_node_indices_roundtrip_json)
 
 TEST(empty_scene_replaces_nodes_roundtrip_json)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_empty_scene.json");
     World *source_world = world_create();
     World *dest_world = world_create();
@@ -4012,7 +4012,7 @@ TEST(empty_scene_replaces_nodes_roundtrip_json)
  * address must load identically (UBSan flags misaligned table reads). */
 TEST(load_binary_memory_accepts_unaligned_buffer)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_unaligned_mem.bscn");
+    char path[512]; test_tmp(path, sizeof path, "test_unaligned_mem.bscn");
     World *w = world_create();
     ASSERT_NOT_NULL(w);
     world_register_component(w, 1, sizeof(u32));
@@ -4064,7 +4064,7 @@ TEST(instantiate_prefab_offsets_root_nodes_only)
      * R422: but only to ROOT nodes — children inherit the root's translation
      * through world-transform composition, so offsetting every node displaced
      * a depth-d node by (d+1)x the position. */
-    char path[64]; test_tmp(path, sizeof path, "test_prefab_offset.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_prefab_offset.bscn"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
 
     /* Prefab: depth-2 hierarchy — root at (1,0,0), child at (0,2,0),
      * grandchild at (0,0,3). */
@@ -4126,7 +4126,7 @@ TEST(instantiate_prefab_offsets_root_nodes_only)
  * pattern). */
 TEST(load_json_failure_preserves_old_graph)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_json_partial.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_json_partial.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
 
     World *w = world_create();
     Scene dst; memset(&dst, 0, sizeof(dst));
@@ -4180,7 +4180,7 @@ TEST(load_json_failure_preserves_old_graph)
  * The default is now UINT32_MAX, matching the binary/glTF paths. */
 TEST(load_json_node_without_parent_is_root)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_json_noparent.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_json_noparent.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     const char *doc =
         "{\"version\":1,"
         "\"nodes\":[{\"mesh\":0,\"flags\":0},"
@@ -4208,7 +4208,7 @@ TEST(load_json_node_without_parent_is_root)
  * duplicate field makes the final graph depend on key order. */
 TEST(load_json_rejects_duplicate_node_fields)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_json_duplicate_node_field.json");
+    char path[512]; test_tmp(path, sizeof path, "test_json_duplicate_node_field.json");
     const char *docs[] = {
         "{\"version\":1,\"entities\":[],\"nodes\":[{\"parent\":4294967295,\"parent\":0}]}",
         "{\"version\":1,\"entities\":[],\"nodes\":[{\"mesh\":0,\"mesh\":1}]}",
@@ -4253,7 +4253,7 @@ TEST(load_json_rejects_duplicate_node_fields)
 
 TEST(load_json_rejects_unknown_node_flags)
 {
-    char path[64];
+    char path[512];
     test_tmp(path, sizeof path, "test_json_unknown_node_flags.json");
     const char *doc = "{\"version\":1,\"nodes\":[{\"flags\":4}]}";
     FILE *fp = fopen(path, "wb");
@@ -4270,7 +4270,7 @@ TEST(load_json_rejects_unknown_node_flags)
 
 TEST(load_json_rejects_nonfinite_node_matrix)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_json_nonfinite_matrix.json");
+    char path[512]; test_tmp(path, sizeof path, "test_json_nonfinite_matrix.json");
     Mat4 matrix = mat4_identity();
     matrix.e[0][0] = NAN;
     char hex[sizeof(matrix) * 2u + 1u];
@@ -4311,7 +4311,7 @@ TEST(load_json_rejects_nonfinite_node_matrix)
  * compact nodes array must not make JSON grow an unbounded staging buffer. */
 TEST(load_json_rejects_too_many_nodes)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_json_nodecap.json");
+    char path[512]; test_tmp(path, sizeof path, "test_json_nodecap.json");
     FILE *fp = fopen(path, "wb");
     ASSERT_NOT_NULL(fp);
     ASSERT_TRUE(fputs("{\"version\":1,\"nodes\":[", fp) >= 0);
@@ -4337,7 +4337,7 @@ TEST(load_json_rejects_too_many_nodes)
  * now rejected, failing the whole parse instead of loading a wrapped value. */
 TEST(load_json_rejects_oversized_u32_literal)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_json_biglit.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_json_biglit.json"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     /* 4294967296 = UINT32_MAX + 1. */
     const char *doc = "{\"version\":4294967296,\"entities\":[]}";
     {

@@ -1744,7 +1744,7 @@ TEST(peer_load_rejects_port_overflow)
     NetReplicator rep = {0};
     ASSERT_TRUE(net_replicator_init(&rep, next_test_port()));
 
-    char path[64]; test_tmp(path, sizeof path, "test_netrep_badport.txt"); /* R444: per-pid path */
+    char path[512]; test_tmp(path, sizeof path, "test_netrep_badport.txt"); /* R444: per-pid path */
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
     fprintf(f, "# break netrep peers v1\n");
@@ -1769,7 +1769,7 @@ TEST(peer_load_rejects_nonfinite_rtt)
     NetReplicator rep = {0};
     ASSERT_TRUE(net_replicator_init(&rep, next_test_port()));
 
-    char path[64]; test_tmp(path, sizeof path, "test_netrep_bad_rtt.txt");
+    char path[512]; test_tmp(path, sizeof path, "test_netrep_bad_rtt.txt");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
     fprintf(f, "# break netrep peers v1\n");
@@ -1798,7 +1798,7 @@ TEST(peer_load_rejects_path_traversal_host)
     NetReplicator rep = {0};
     ASSERT_TRUE(net_replicator_init(&rep, next_test_port()));
 
-    char path[64]; test_tmp(path, sizeof path, "test_netrep_badhost.txt");
+    char path[512]; test_tmp(path, sizeof path, "test_netrep_badhost.txt");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
     fprintf(f, "# break netrep peers v1\n");

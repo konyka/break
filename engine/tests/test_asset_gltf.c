@@ -992,8 +992,8 @@ TEST(gltf_sparse_animation_output_applies_overrides)
  * successful load proves the buffer came through the VFS, not cgltf's fopen. */
 TEST(gltf_vfs_external_buffer_loads_via_vfs)
 {
-    char root[64];  test_tmp(root, sizeof root, "r426_vfs_root"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
-    char gltf_disk[128], bin_disk[128];
+    char root[512];  test_tmp(root, sizeof root, "r426_vfs_root"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char gltf_disk[1024], bin_disk[1024];
     snprintf(gltf_disk, sizeof(gltf_disk), "%s/scene.gltf", root);
     snprintf(bin_disk, sizeof(bin_disk), "%s/scene.bin", root);
     TEST_MKDIR(root);
@@ -1148,8 +1148,8 @@ TEST(gltf_multi_primitive_mesh_emits_node_per_primitive)
  * Windows. Backslash segments are now rejected too (mirrors gltf_uri_safe). */
 TEST(vfs_rejects_backslash_traversal)
 {
-    char root[64];  test_tmp(root, sizeof root, "r431_vfs_root"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
-    char disk[128];
+    char root[512];  test_tmp(root, sizeof root, "r431_vfs_root"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char disk[1024];
     snprintf(disk, sizeof(disk), "%s/ok.bin", root);
     TEST_MKDIR(root);
     u8 byte = 0x42;

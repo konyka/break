@@ -50,7 +50,7 @@ BreakRuntimeError break_aspect_object_migrate_identity(
 | 不同槽 target 当前已 used（包括空 placeholder） | REJECTED |
 | 不同槽 target generation 低于该槽已退休 generation | STALE |
 | 同槽 target generation 不等于 source 的唯一下一代 | STALE |
-| 同槽 source generation==UINT32_MAX，无法形成下一代 | OVERLOAD |
+| 同槽 source generation==UINT32_MAX，无法形成下一代；异槽已退休 target generation==UINT32_MAX，无法建立不复用完整 handle 的新生命周期 | OVERLOAD |
 
 同槽 target 不要求目标槽预先空闲，因为该槽当前就是 source；但必须严格是下一代。不同槽 target 必须是未使用槽，不能通过销毁空 placeholder 来绕过预校验。
 

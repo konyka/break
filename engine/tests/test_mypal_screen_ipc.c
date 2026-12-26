@@ -57,7 +57,7 @@ typedef struct ipc_fixture_t {
 } ipc_fixture_t;
 
 static const char* g_program_path;
-static char g_private_dir[64];
+static char g_private_dir[1024];
 
 static uint64_t now_ms(void) {
   struct timespec now;
@@ -255,7 +255,7 @@ static void remove_private_dir(void) {
                                     "screen_ipc_clobber_target",
                                     "screen_ipc_fake", "parent_link",
                                     "parent/s"};
-  char path[128];
+  char path[2048];
   size_t i;
   for (i = 0u; i < sizeof(leftovers) / sizeof(leftovers[0]); ++i) {
     (void)snprintf(path, sizeof(path), "%s/%s", g_private_dir, leftovers[i]);
@@ -272,7 +272,7 @@ static void remove_private_dir(void) {
 }
 
 static bool private_dir_create(void) {
-  char base[48];
+  char base[512];
   int written;
   test_tmp(base, sizeof(base), "ipc");
   written = snprintf(g_private_dir, sizeof(g_private_dir), "%s_XXXXXX", base);
@@ -347,7 +347,7 @@ TEST(socket_path_length_is_bounded_by_sun_path)
   struct sockaddr_un address;
   char longest[sizeof(address.sun_path)];
   char too_long[sizeof(address.sun_path) + 1u];
-  char prefix[64];
+  char prefix[512];
   my_pal_screen_ipc_server_t* server = NULL;
   my_pal_screen_ipc_client_t* client = NULL;
   size_t prefix_length;

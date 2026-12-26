@@ -736,3 +736,13 @@ direct **30/30**、focused **5/5** 在未改生产代码时通过；保留目标
 target 只继承 id，值、active/revision、record 与 automatic encoder 历史清零。应用必须先 handoff，再让目标 World 的 authority 经既有 AOI/BRFG/Session 发送 fresh BRA2 epoch 1 baseline。网络到达仍只进入 completion queue，owner drain 才 apply；旧 World 的包由不同 handle 和既有身份冲突检查隔离，不能改写 replacement。
 
 direct **35/35**、AOI **25/25**、真实双 socket Session **19/19**。真实路径最终 applied=3、rejected=2、drained=5，旧包到达但 drain 前不改变新值。该能力不修改 Snowflake，不提供自动/多连接协调、跨进程事务、状态/schema 转换、core_app 自动换 World 或共享 live World。
+
+
+## 补充（2026-12-26）：control-only 队列饱和的失败语义
+
+CLOSE/ERROR 到来且队列已满时，仍优先淘汰最老的 MESSAGE_RECEIVED 或 SEND_DRAINED 并释放载荷，OPENED/CLOSE/ERROR 不因该策略被替换。若 256 项全部为 control，已经无法同时保持有界容量和完整生命周期序列；此时 `break_net_event_push` 在释放 queue mutex 后使 reactor 进入 `FAILED` 并唤醒生命周期等待方，不再把丢弃 CLOSE/ERROR 当作正常运行。已排队的 control 保持原序可供 drain，普通消息饱和路径不变。新用例在旧实现上为 **64 PASS + 1 FAIL**，修复后 adapter **65/65**。
+
+
+## 补充（2026-12-26）：World Session OVERLOAD 公开注释校正
+
+`world_session.h` 现明确区分两类 OVERLOAD：attempt 创建后的传输背压保留不可变 attempt，下次续发未发送分片；clone、编码或分片构建失败发生在 attempt 创建前，不保留 attempt，可靠日志的 reader/epoch 不推进，下次重新构建。`out_epoch` 仅在 attempt 存在时报告发送或恢复的 epoch；构建失败时为 0。此次只纠正公开合同描述，未改变发布实现。

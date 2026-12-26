@@ -125,9 +125,11 @@ bool break_world_session_handle_control(BreakConnectionKey connection,
                                         void *user_data);
 /* Publishes a full packet until an ACK establishes a baseline. Delta chains
  * use the newest unacknowledged target. History or packet budget pressure and
- * NEED_FULL fall back to full with a fresh delta_id. An OVERLOAD leaves the
- * immutable attempt pending; the next call resumes unsent fragments without
- * reading the supplied World again. */
+ * NEED_FULL fall back to full with a fresh delta_id. Transport backpressure
+ * after attempt creation leaves the immutable attempt pending; the next call
+ * resumes unsent fragments without reading the supplied World again. An
+ * OVERLOAD while cloning, encoding or fragmenting creates no attempt, and the
+ * next call builds the same publication again. */
 BreakNetSendResult break_world_session_publish(BreakWorldSession *session,
                                                BreakConnectionKey connection,
                                                World *world, u64 tick);
@@ -182,8 +184,8 @@ BreakNetSendResult break_world_session_publish_snapshot_view_id(
  * `log` that `reader` has not read yet (ecs/world_snapshot_log.h), so every
  * epoch reaches the connection in order instead of only the latest one.
  *
- * - An active attempt (a previous OVERLOAD) is resumed first; no epoch is
- *   read until it finished, so an epoch is never skipped behind it.
+ * - An active attempt (a previous transport OVERLOAD) is resumed first; no
+ *   epoch is read until it finished, so an epoch is never skipped behind it.
  * - The next epoch goes through break_world_session_publish_snapshot_filtered_id
  *   (culled by `keep`, or unfiltered when it is NULL): full until an ACK
  *   establishes a baseline, then deltas.
@@ -192,16 +194,17 @@ BreakNetSendResult break_world_session_publish_snapshot_view_id(
  *   newest epoch; the older retained ones are skipped, since resuming from
  *   the oldest would leave the reader a whole log behind.
  * - The epoch is consumed (break_world_snapshot_log_advance) only once an
- *   attempt exists; when the packet cannot be built (INVALID) the same epoch
- *   is offered again on the next call.
+ *   attempt exists; INVALID or OVERLOAD before attempt creation leaves the
+ *   same epoch to be offered again on the next call.
  *
  * *out_epoch (may be NULL) gets the epoch sent or resumed on SENT and
- * OVERLOAD; 0 when the resumed attempt was started by another publish call.
- * Owner thread only, like the other publish calls. */
+ * OVERLOAD when an attempt exists; 0 when the resumed attempt was started by
+ * another publish call or no attempt was created. Owner thread only, like
+ * the other publish calls. */
 typedef enum {
     BREAK_WORLD_SESSION_LOG_SENT = 0,  /* one epoch fully sent */
     BREAK_WORLD_SESSION_LOG_IDLE,      /* the reader is up to date */
-    BREAK_WORLD_SESSION_LOG_OVERLOAD,  /* transport full; call again to resume */
+    BREAK_WORLD_SESSION_LOG_OVERLOAD,  /* transport backpressure or pre-attempt build failure */
     BREAK_WORLD_SESSION_LOG_CLOSED,    /* unknown connection or closed session */
     BREAK_WORLD_SESSION_LOG_INVALID    /* bad argument, reader or snapshot */
 } BreakWorldSessionLogResult;
@@ -212,8 +215,8 @@ BreakWorldSessionLogResult break_world_session_publish_from_log(
 /* As break_world_session_publish_from_log, but each epoch is culled by `keep`
  * (with `keep_user`) to this connection's view before it is sent; a NULL
  * `keep` sends the full epoch, exactly as break_world_session_publish_from_log.
- * A resumed attempt keeps the view it was built with. A view that cannot be
- * built or sent is INVALID and its epoch is offered again. */
+ * A resumed attempt keeps the view it was built with. INVALID, or OVERLOAD
+ * before attempt creation, leaves the epoch to be offered again. */
 BreakWorldSessionLogResult break_world_session_publish_from_log_filtered(
     BreakWorldSession *session, BreakConnectionKey connection, BreakWorldSnapshotLog *log,
     BreakWorldSnapshotReaderId reader, u64 level_generation,

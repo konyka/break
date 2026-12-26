@@ -1140,3 +1140,10 @@ AOI/Session 的调用顺序是旧 Real 退休并完成 DESTROY，authority 注�
 `d0fa9310` 用两组独立 scheduler/remote 验证 no-handoff 负例和 handoff 主路径：未切换时 gen2 baseline STALE；切换后 health=63、record epoch=1，旧 BASELINE/DIRTY/DESTROY 在两个 remote Store 都失效，后续 STAY 无重复发送。`6954240f` 使用两个独立真实 AUTH/BRFG/TCP Session/socket：replacement 到达未 drain 时值/epoch 不变，drain 后 health=63、signed=-63、epoch=1；第一条连接保存的旧 BASELINE/DESTROY 经第二条真实 socket 重放均被拒绝，最终 applied=3、rejected=2、drained=5。
 
 direct **35/35**、replication **25/25**、Session **19/19**、focused **5/5**。相同-handle 变异为 **34 PASS + 1 FAIL / 35**，Session 误计 applied 变异为 **16 PASS + 3 FAIL / 19**，均按原 SHA-256 恢复。本项只交付单 owner 应用显式编排的身份 handoff，不交付值/状态/schema 转换、自动/多连接协调、跨进程事务、core_app 自动换 World、共享 live World 或完整 CryENGINE parity。最终门禁和远端结果以状态文档实际收据为准。
+
+
+## 补充（2026-12-26）：迁移耗尽与退休交付复审
+
+两条身份迁移路径现在都拒绝已退休的 `generation=UINT32_MAX` target，返回 `OVERLOAD` 且在任何 source/target 写入前退出。普通 create 已禁止该槽复活；迁移也遵守同一边界，避免清空 epoch 后让相同 handle/id 的旧高 epoch BRA2 覆盖 replacement。同槽从 `UINT32_MAX-1` 到 `UINT32_MAX` 的合法下一代不受影响。两个新用例在旧实现上实际为 **35 PASS + 2 FAIL**，修复后 direct **37/37**，同时验证 target 槽快照、source 自动编码历史和旧包拒绝。
+
+退休调度新增独立的 baseline attempted 状态：每次发送回调前标记，只有完整成功才设置 baseline_sent。这样基线已交付但回调随后报错时，retire 仍会安排 DESTROY 并保持 pending，直到控制记录成功或连接断开；普通 baseline 重试不视为已确认成功，leave/reentry 也使用同一可能交付边界。新增用例先证明远端已应用 baseline，再验证 DESTROY 和最终退休；旧实现为 **25 PASS + 1 FAIL**，修复后 direct **26/26**，相关网络/Session focused **10/10 PASS**。
