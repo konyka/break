@@ -85,6 +85,7 @@ struct Fixture {
     f32 damage_drop_min_distance;
     bool velocity_fails;
     bool block_hit;
+    bool range_sensitive_hit;
     EmittedEvents emitted;
     EmittedProjectiles replicas;
     u8 trace[32];
@@ -171,6 +172,10 @@ static BreakKernelError projectile_scene_raycast(
     fixture->ray_origin = origin;
     fixture->ray_direction = direction;
     fixture->ray_max_distance = max_distance;
+    if (fixture->range_sensitive_hit && max_distance < 5.0f) {
+        memset(out_hit, 0, sizeof(*out_hit));
+        return BREAK_KERNEL_OK;
+    }
     if (fixture->block_hit) {
         memset(out_hit, 0, sizeof(*out_hit));
         out_hit->blocked = true;
@@ -3050,6 +3055,51 @@ TEST(server_weapon_range_caps_projectile_aim_while_lifetime_stays_authoritative)
     fixture_destroy(&fixture);
 }
 
+TEST(server_weapon_range_limits_projectile_flight_before_lifetime) {
+    Fixture fixture;
+    BreakCombatProjectileConfig projectile;
+    memset(&projectile, 0, sizeof(projectile));
+    projectile.speed = 10.0f;
+    projectile.speed_scale = 1.0f;
+    projectile.lifetime = 100.0f;
+    projectile.inherited_velocity = trusted_velocity;
+    projectile.velocity_user = &fixture;
+    if (!fixture_init_configured(&fixture, NULL, &projectile, 1u, 7u, 0.0f, 0.0f, true,
+                                 false, false, 0.05f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.range_sensitive_hit = true;
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u,
+                            vec3(0.0f, 0.0f, 0.0f), vec3(0.0f, 0.0f, 1.0f), 1000.0f));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 1u);
+    ASSERT_EQ(fixture.replicas.count, 1u);
+    ASSERT_EQ(fixture.replicas.values[0].kind, BREAK_PROJECTILE_REPLICA_SPAWN);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(fixture.emitted.values[0].kind, BREAK_COMBAT_EVENT_SHOT);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(fixture.ray_calls, 1u);
+    ASSERT_FLOAT_EQ(fixture.ray_max_distance, 0.05f, 1e-6f);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(stats.projectile_expired, 1u);
+    ASSERT_EQ(stats.projectile_impacts, 0u);
+    ASSERT_EQ(stats.projectile_errors, 0u);
+    ASSERT_EQ(fixture.replicas.count, 2u);
+    ASSERT_EQ(fixture.replicas.values[1].kind, BREAK_PROJECTILE_REPLICA_RETIRE);
+    ASSERT_EQ(fixture.replicas.values[1].retirement, BREAK_PROJECTILE_RETIRE_EXPIRED);
+    ASSERT_EQ(target_health(&fixture), 100);
+    ASSERT_EQ(fixture.emitted.count, 1u);
+    ASSERT_EQ(fixture.emitted.values[0].kind, BREAK_COMBAT_EVENT_SHOT);
+    u32 active = 99u;
+    ASSERT_EQ(break_kernel_projectile_active_count(fixture.projectiles, &active),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(active, 0u);
+    fixture_destroy(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(authenticated_open_connection_queues_fire_for_the_owner_pump);
     RUN_TEST(unopened_unauthenticated_and_old_level_requests_are_inert);
@@ -3110,4 +3160,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(projectile_completion_uses_server_launch_origin);
     RUN_TEST(server_weapon_range_caps_hitscan_with_and_without_origin);
     RUN_TEST(server_weapon_range_caps_projectile_aim_while_lifetime_stays_authoritative);
+    RUN_TEST(server_weapon_range_limits_projectile_flight_before_lifetime);
 TEST_MAIN_END()
