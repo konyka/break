@@ -56,6 +56,8 @@ BreakRuntimeError break_aspect_replication_set_bytes(
 BreakRuntimeError break_aspect_replication_set_flags(
     BreakAspectReplication *replication, BreakOnlineHandle object, u32 flags);
 
+BreakRuntimeError break_aspect_replication_force_baseline(
+    BreakAspectReplication *replication, u64 connection_id);
 BreakRuntimeError break_aspect_replication_sync(
     BreakAspectReplication *replication, u64 connection_id,
     const BreakAoIResult *aoi, usize bandwidth_budget);

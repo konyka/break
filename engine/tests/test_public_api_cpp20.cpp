@@ -66,6 +66,11 @@ concept BreakSized = requires(T t) { sizeof(t) >= 1u; };
 static_assert(BreakSized<BreakNetEnvelope>);
 static_assert(BreakSized<PhysicsReplayContextHeader>);
 static_assert(BreakSized<PhysicsReplayContextView>);
+using BreakAspectReplicationForceBaselineFn = BreakRuntimeError (*)(
+    BreakAspectReplication *, u64);
+static_assert(std::is_same_v<
+    decltype(&break_aspect_replication_force_baseline),
+    BreakAspectReplicationForceBaselineFn>);
 using BreakAspectMigrateIdentityFn = BreakRuntimeError (*)(
     BreakAspectStore *, BreakOnlineHandle, BreakOnlineHandle, u64);
 static_assert(std::is_same_v<decltype(&break_aspect_object_migrate_identity),

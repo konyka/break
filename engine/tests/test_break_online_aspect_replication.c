@@ -411,6 +411,245 @@ TEST(aspect_replication_baselines_and_per_connection_dirty_masks)
     fixture_dispose(&fixture);
 }
 
+TEST(aspect_replication_force_baseline_is_per_connection_and_preserves_state)
+{
+    const u64 identity = UINT64_C(0x1020304050607080);
+    ReplFixture fixture;
+    BreakOnlineHandle object;
+    BreakAoIResult aoi = {0};
+    BreakAoIScope scope = {0};
+    BreakWitness witness;
+    BreakAoIEntityId id;
+    usize offset;
+    u64 authority_revision;
+    u64 epoch_a;
+    u64 epoch_b;
+    u32 initial_health_a;
+    u32 initial_health_b;
+    u32 health_a = 0u;
+    u32 health_b = 0u;
+    u8 kind = 0u;
+    ASSERT_TRUE(fixture_init_mode(&fixture, true));
+    object = register_object(&fixture, 5u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_NEQ(object.index, UINT32_MAX);
+    ASSERT_EQ(break_aspect_object_bind_identity(fixture.store, object, identity),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(adopt_remote(fixture.remote_a, object));
+    ASSERT_TRUE(adopt_remote(fixture.remote_b, object));
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, object, 2u, 10u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(fixture.replication, 1u, 1024u, 512u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(fixture.replication, 2u, 1024u, 512u),
+              BREAK_RUNTIME_OK);
+    memset(&witness, 0, sizeof(witness));
+    witness.radius = 10.0f;
+    witness.connection_id = 1u;
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, NULL, &aoi));
+    ASSERT_EQ(aoi.enter_count, 1u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 2u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 2u);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    offset = 1u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 2u, &offset, fixture.remote_b, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health_a), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_b, object, 2u, &health_b), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health_a, 10u);
+    ASSERT_EQ(health_b, 10u);
+    initial_health_a = health_a;
+    initial_health_b = health_b;
+    epoch_a = break_aspect_object_record_epoch(fixture.remote_a, object);
+    epoch_b = break_aspect_object_record_epoch(fixture.remote_b, object);
+    ASSERT_EQ(epoch_a, 1u);
+    ASSERT_EQ(epoch_b, 2u);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, object), identity);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_b, object), identity);
+    authority_revision = break_aspect_object_revision(fixture.store, object);
+
+    id = break_aspect_aoi_id(object);
+    ASSERT_TRUE(break_aoi_scope_assign(&scope, &id, 1u));
+    break_aoi_result_clear(&aoi);
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, &scope, &aoi));
+    ASSERT_EQ(aoi.stay_count, 1u);
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 2u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    ASSERT_EQ(break_aspect_replication_force_baseline(NULL, 1u), BREAK_RUNTIME_REJECTED);
+    ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 0u),
+              BREAK_RUNTIME_INVALID);
+    ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 3u),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 1u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    ASSERT_EQ(fixture.sink.records[0].connection, 1u);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), epoch_b + 1u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_b, object), epoch_b);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health_a), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_b, object, 2u, &health_b), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health_a, initial_health_a);
+    ASSERT_EQ(health_b, initial_health_b);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, object), identity);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_b, object), identity);
+    ASSERT_EQ(break_aspect_object_revision(fixture.store, object), authority_revision);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 2u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+
+    ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 2u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 2u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 2u);
+    ASSERT_EQ(fixture.sink.records[1].connection, 2u);
+    offset = 1u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 2u, &offset, fixture.remote_b, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), epoch_b + 1u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_b, object), epoch_b + 2u);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health_a), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_b, object, 2u, &health_b), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health_a, initial_health_a);
+    ASSERT_EQ(health_b, initial_health_b);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, object), identity);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_b, object), identity);
+    ASSERT_EQ(break_aspect_object_revision(fixture.store, object), authority_revision);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 2u);
+    break_aoi_scope_clear(&scope);
+    break_aoi_result_clear(&aoi);
+    fixture_dispose(&fixture);
+}
+
+TEST(aspect_replication_force_baseline_retries_and_preserves_pending_leave)
+{
+    ReplFixture fixture;
+    BreakOnlineHandle object;
+    BreakAoIResult aoi = {0};
+    BreakAoIScope scope = {0};
+    BreakWitness witness;
+    BreakAoIEntityId id;
+    usize offset;
+    u64 authority_revision;
+    u64 retry_epoch;
+    u32 health = 0u;
+    u8 kind = 0u;
+    u8 old_baseline[SINK_MAX_FRAGMENT];
+    usize old_baseline_size;
+    ASSERT_TRUE(fixture_init(&fixture));
+    object = register_object(&fixture, 5u, BREAK_AOI_OBJECT_ALWAYS_RELEVANT);
+    ASSERT_NEQ(object.index, UINT32_MAX);
+    ASSERT_TRUE(adopt_remote(fixture.remote_a, object));
+    ASSERT_EQ(break_aspect_replication_set_u32(fixture.replication, object, 2u, 1u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_connection_open(fixture.replication, 1u, 1024u, 512u),
+              BREAK_RUNTIME_OK);
+    memset(&witness, 0, sizeof(witness));
+    witness.radius = 10.0f;
+    witness.connection_id = 1u;
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, NULL, &aoi));
+    ASSERT_EQ(aoi.enter_count, 1u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), 1u);
+    id = break_aspect_aoi_id(object);
+    ASSERT_TRUE(break_aoi_scope_assign(&scope, &id, 1u));
+    break_aoi_result_clear(&aoi);
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, &scope, &aoi));
+    ASSERT_EQ(aoi.stay_count, 1u);
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    authority_revision = break_aspect_object_revision(fixture.store, object);
+
+    ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 1u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    fixture.sink.fail_after_record_call = fixture.sink.calls + 1u;
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OVERLOAD);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    old_baseline_size = fixture.sink.records[0].meta.size;
+    ASSERT_TRUE(old_baseline_size <= sizeof(old_baseline));
+    memcpy(old_baseline, fixture.sink.records[0].bytes, old_baseline_size);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), 2u);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 1u);
+    ASSERT_EQ(break_aspect_object_revision(fixture.store, object), authority_revision);
+
+    fixture.sink.fail_after_record_call = 0u;
+    sink_reset(&fixture.sink);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_BASELINE);
+    retry_epoch = break_aspect_object_record_epoch(fixture.remote_a, object);
+    ASSERT_EQ(retry_epoch, 3u);
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_baseline, old_baseline_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), retry_epoch);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 1u);
+    ASSERT_EQ(break_aspect_object_revision(fixture.store, object), authority_revision);
+
+    ASSERT_EQ(break_aspect_replication_set_flags(fixture.replication, object,
+                                                 BREAK_AOI_OBJECT_ALWAYS_RELEVANT |
+                                                 BREAK_AOI_OBJECT_DORMANT), BREAK_RUNTIME_OK);
+    break_aoi_result_clear(&aoi);
+    ASSERT_TRUE(break_aoi_compute(fixture.index, &witness, 1u, &scope, &aoi));
+    ASSERT_EQ(aoi.leave_count, 1u);
+    sink_reset(&fixture.sink);
+    fixture.sink.fail_connection = 1u;
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OVERLOAD);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 1u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    break_aoi_result_clear(&aoi);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 1u);
+    offset = 0u;
+    ASSERT_TRUE(consume_one_packet(&fixture.sink, 1u, &offset, fixture.remote_a, &kind));
+    ASSERT_EQ(kind, BREAK_ASPECT_DORMANT);
+    ASSERT_EQ(break_aspect_active_mask(fixture.remote_a, object), 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), retry_epoch + 2u);
+    ASSERT_EQ(break_aspect_apply(fixture.remote_a, old_baseline, old_baseline_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_object_revision(fixture.store, object), authority_revision);
+    break_aoi_scope_clear(&scope);
+    fixture_dispose(&fixture);
+}
+
 TEST(aspect_replication_budget_priority_and_send_failure_retry)
 {
     ReplFixture fixture;
@@ -2026,6 +2265,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_replication_fragment_size_is_brfg_v1_bounded);
     RUN_TEST(aspect_replication_identity_survives_baseline_dirty_and_leave);
     RUN_TEST(aspect_replication_baselines_and_per_connection_dirty_masks);
+    RUN_TEST(aspect_replication_force_baseline_is_per_connection_and_preserves_state);
+    RUN_TEST(aspect_replication_force_baseline_retries_and_preserves_pending_leave);
     RUN_TEST(aspect_replication_budget_priority_and_send_failure_retry);
     RUN_TEST(aspect_replication_fragments_leave_and_disconnect);
     RUN_TEST(aspect_replication_second_fragment_failure_completes_persistent_reassembler);

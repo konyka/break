@@ -512,6 +512,21 @@ static BreakRuntimeError sync_record(BreakAspectReplication *replication,
     return BREAK_RUNTIME_OK;
 }
 
+BreakRuntimeError break_aspect_replication_force_baseline(
+    BreakAspectReplication *replication, u64 connection_id)
+{
+    u32 connection_index;
+    BreakRuntimeError result;
+    u32 i;
+    if (!replication_owner(replication)) return BREAK_RUNTIME_REJECTED;
+    result = find_connection(replication, connection_id, &connection_index, NULL);
+    if (result != BREAK_RUNTIME_OK) return result;
+    for (i = 0u; i < replication->max_objects; ++i) {
+        ghost_at(replication, connection_index, i)->baseline_sent = false;
+    }
+    return BREAK_RUNTIME_OK;
+}
+
 BreakRuntimeError break_aspect_replication_sync(
     BreakAspectReplication *replication, u64 connection_id,
     const BreakAoIResult *aoi, usize bandwidth_budget)
