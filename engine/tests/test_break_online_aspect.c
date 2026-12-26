@@ -3,6 +3,7 @@
 #include <network/break_online_aspect.h>
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -1778,6 +1779,7 @@ typedef struct AspectCrossStoreThreadProbe {
 
 typedef struct AspectStoreCreateThreadProbe {
     BreakAspectStore *store;
+    atomic_int state;
     bool ok;
 } AspectStoreCreateThreadProbe;
 
@@ -1940,6 +1942,11 @@ static PLATFORM_THREAD_RET aspect_store_create_off_owner(PLATFORM_THREAD_ARG use
     AspectStoreCreateThreadProbe *probe = (AspectStoreCreateThreadProbe *)user;
     probe->store = make_store_mode(3u, true);
     probe->ok = probe->store && register_defaults(probe->store);
+    atomic_store_explicit(&probe->state, 1, memory_order_release);
+    while (atomic_load_explicit(&probe->state, memory_order_acquire) != 2) {
+        platform_thread_yield();
+    }
+    break_aspect_store_destroy(probe->store);
     return PLATFORM_THREAD_RETURN;
 }
 
@@ -2097,6 +2104,7 @@ TEST(aspect_cross_store_handoff_target_errors_are_atomic)
     BreakOnlineHandle used_handle = {1u, 1u};
     BreakAspectStore *other;
     BreakAspectSchema changed_schema = {2u, 2u, BREAK_ASPECT_U32, 4u};
+    BreakRuntimeError off_owner_result;
     u32 health = 0u;
     ASSERT_TRUE(make_cross_store_probe(&probe, 0u, 1u));
     target = probe.retired_target;
@@ -2175,13 +2183,18 @@ TEST(aspect_cross_store_handoff_target_errors_are_atomic)
     assert_cross_store_source_and_unused_target(&probe);
 
     memset(&create_probe, 0, sizeof(create_probe));
+    atomic_init(&create_probe.state, 0);
     ASSERT_TRUE(platform_thread_create(&thread, aspect_store_create_off_owner, &create_probe));
+    while (atomic_load_explicit(&create_probe.state, memory_order_acquire) == 0) {
+        platform_thread_yield();
+    }
+    off_owner_result = break_aspect_object_migrate_identity_across_stores(
+        probe.source.remote, probe.source_handle, create_probe.store,
+        probe.retired_target, probe.source.source.identity);
+    atomic_store_explicit(&create_probe.state, 2, memory_order_release);
     platform_thread_join(thread);
     ASSERT_TRUE(create_probe.ok);
-    ASSERT_EQ(break_aspect_object_migrate_identity_across_stores(
-                  probe.source.remote, probe.source_handle, create_probe.store,
-                  probe.retired_target, probe.source.source.identity), BREAK_RUNTIME_REJECTED);
-    break_aspect_store_destroy(create_probe.store);
+    ASSERT_EQ(off_owner_result, BREAK_RUNTIME_REJECTED);
     assert_cross_store_source_and_unused_target(&probe);
     destroy_cross_store_probe(&probe);
 
