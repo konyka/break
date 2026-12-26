@@ -12,7 +12,7 @@
 
 - 规格：`docs/superpowers/specs/2026-12-26-combat-server-range-design.md`。
 - 工作树 `.worktrees/combat-server-range`，分支 `combat-server-range`。
-- 新字段精确为 `BreakKernelWeaponDesc.max_distance`，放在 `has_recoil_max` 之后；finite 且 >=0，0 保留旧无限行为，core_app 显式 **2000.0f**。
+- 新字段精确为 `BreakKernelWeaponDesc.max_distance`，放在 `has_recoil_max` 之后；finite 且 >=0，0 保留旧无限行为，core_app 显式 **2000.0f**。既有位置聚合必须显式补尾部 0 以满足 `-Werror=missing-field-initializers`，不得关闭警告。
 - 新查询精确为 `BreakKernelError break_kernel_weapon_max_distance(const BreakKernel *, Entity, f32 *)`，错误顺序与 `break_kernel_weapon_ammo` 一致，失败不改输出。
 - 客户端较小值不放大；较大值封顶而非协议拒绝。ammo/SHOT/replay/damage-drop/遮挡规则不新增失败分支。
 - Session 分支前收窄；有 server-origin 的 hitscan 还要封几何长度。kernel combat 在 provider 前独立封顶。
@@ -32,6 +32,7 @@
 - Test: `engine/tests/test_break_kernel_weapons.c`
 - Test: `engine/tests/test_break_kernel_combat.c`
 - Test: `engine/tests/test_public_api_cpp20.cpp`
+- Compatibility only: `engine/tests/test_break_combat_session.c`、`engine/tests/test_break_kernel_projectile.c`、`engine/tests/test_core_app_combat.c`、`engine/apps/core_app/core_app_combat.c`（仅既有位置聚合末尾追加 0.0f）
 
 **Interfaces:**
 - Produces: `BreakKernelWeaponDesc.max_distance` 和上述 `break_kernel_weapon_max_distance`。
@@ -114,14 +115,18 @@ if (configured > 0.0f && max_distance > configured) max_distance = configured;
 
 不得改变 weapon_fire、damage 或 provider 错误处理。
 
+为保持每个中间提交可构建，在 Compatibility only 列出的七处既有位置聚合末尾显式追加 `0.0f`：Session 测试 4 处、kernel projectile 测试 1 处、core_app 生产/测试各 1 处。不得调整其它字段、关闭 `missing-field-initializers` 警告或在此任务提前把 core_app 改成 2000。
+
 - [ ] **Step 4: GREEN、变异与提交**
 
-构建运行 weapons/combat/C++20，预期 **32/32、12/12**。临时禁用 combat 封顶，新 combat 测试的大值用例必须 RED；临时去掉描述符 finite/nonnegative 校验，新 weapons 测试必须 RED。精确恢复后重跑 32/12 和既有 Session57/core_app34。
+构建运行 weapons/combat/C++20，预期 **32/32、12/12**。临时禁用 combat 封顶，新 combat 测试的大值用例必须 RED；临时去掉描述符 finite/nonnegative 校验，新 weapons 测试必须 RED。精确恢复后重跑 32/12，并重新编译运行既有 Session **57/57**、kernel projectile 和 core_app combat **34/34**，不得沿用新增字段前的旧二进制。
 
 ```bash
 git add engine/src/kernel/break_kernel.h engine/src/kernel/break_kernel_weapons.c \
   engine/src/kernel/break_kernel_combat.c engine/tests/test_break_kernel_weapons.c \
-  engine/tests/test_break_kernel_combat.c engine/tests/test_public_api_cpp20.cpp
+  engine/tests/test_break_kernel_combat.c engine/tests/test_public_api_cpp20.cpp \
+  engine/tests/test_break_combat_session.c engine/tests/test_break_kernel_projectile.c \
+  engine/tests/test_core_app_combat.c engine/apps/core_app/core_app_combat.c
 git commit -m "feat: configure authoritative weapon range"
 ```
 

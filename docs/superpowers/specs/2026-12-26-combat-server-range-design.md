@@ -75,7 +75,7 @@ flowchart TD
 
 core_app 唯一武器显式设置 `max_distance=2000.0f`，与现有正式 remote input 的 2000 相同，因此诚实客户端行为不变。服务端仍忽略超过 2000 的篡改值。BRCF 字节、版本、消息 ID、BRPJ/BRCE、Snowflake 和网络 schema 不变。
 
-新增字段位于描述符末尾，现有零初始化/位置聚合初始化得到 0，保持既有单元与第三方旧配置行为。新查询进入 C++20 精确签名检查；没有新依赖或 CTest 注册。
+新增字段位于描述符末尾，现有零初始化得到 0，保持旧配置行为。项目使用 `-Werror=missing-field-initializers`，因此所有既有位置聚合初始化必须在 Task 1 机械追加尾部 `0.0f`，包括 Session、kernel projectile 和 core_app 夹具；不得关闭警告或留下不可构建的中间提交。core_app 生产描述符在 Task 1 同样先显式补 0，Task 2 再以行为测试改为 2000。新查询进入 C++20 精确签名检查；没有新依赖或 CTest 注册。
 
 ## TDD 与验收
 
