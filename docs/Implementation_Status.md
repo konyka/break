@@ -18093,3 +18093,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **独立 fuzz label**：**37/37 PASS（CTest 6.68 秒，墙钟 6.696 秒）**，包括实际执行的 `fuzz_editor_remote_smoke`，0 FAIL、0 Not Run。
 - **七项合同**：精确选择 **7/7 PASS（CTest 179.59 秒，墙钟 179.596 秒）**：CI execution/image/fix2/Windows launch 与 core_app target/compat/ctest-config 全部通过。最终提交后的 compat/config 必须再次归档最终 HEAD，结果只在实际执行后写入 Task 4 report，本段不预写。
 - **远端与开放边界**：按本任务明确约束未 fetch/push，远端 SHA、CI/Windows/Proton/QUIC/远端 Snowflake 工作流均 **NOT RUN**；本地 pinned-Snowflake 测试不冒充远端收据。跨 World/跨 handle 迁移、共享 live World、core_app 自动退休、QNX、`#326` 和完整 CryENGINE parity 保持开放，长期 goal 不 complete。
+
+
+### 最终独立审查、集成与远端收据
+
+- **文档修正与终审**：Task 4 独立审查发现新增退休行改变既有“同一交付行”说明的指代，`ab34ee7f` 将其显式改为 `core_app Aspect 持久身份生产启用交付行`，scoped 复审 ADDRESSED，两个台账半边均 **69 rows/0 findings**，文档 **4/4**，该修正 HEAD archive **2/2 PASS**。随后 whole-branch reviewer 对完整实现、直接/真实 socket、文档和延期项终审为 **Ready: Yes**，无 Critical/Important。stale AOI leave 直测与 Store-destroy 防御失败注入均判定为 **Minor、non-blocking**，未伪称已覆盖。
+- **最终本地核对与推送**：控制器在 `ab34ee7f` 再跑 direct/replication/session/link/public-api **5/5 PASS（0.05 秒）**，树/Git 台账均 0 findings。`33c30045..ab34ee7f` 普通 fast-forward 推送，本地与 `git ls-remote` 均为 `ab34ee7f641b2265514ba3fffe07c93d424bae31`，未强推。
+- **主 CI**：run `51870741670` 整体 `completed/failure`，逐项 **23 success + 3 skipped + 2 cancelled，0 个产品失败 job**。取消项为 macOS native Metal `160367094328` 和 Cocoa + MoltenVK `160367094516`，均零步骤。macOS Snowflake `160367094277` 虽 job success，但依赖 token 不可用，checkout/build/test 全 skipped，远端 Snowflake 实际验收仍 **NOT RUN**。
+- **其它工作流与边界**：Windows D3D12 `51870741663` 与 Proton `51873005517` 均 `completed/success`；该 SHA 未触发 QUIC，QUIC **NOT RUN**。跨 handle/World 迁移、共享 live World、core_app 自动退休、QNX、`#326` 和完整 CryENGINE parity 继续开放。本纯收据提交自身的工作流不循环追加。
