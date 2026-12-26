@@ -489,6 +489,20 @@ TEST(aspect_replication_force_baseline_is_per_connection_and_preserves_state)
     ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 3u),
               BREAK_RUNTIME_STALE);
     ASSERT_EQ(fixture.sink.count, 0u);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 1u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_replication_sync(fixture.replication, 2u, &aoi, 1024u),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(fixture.sink.count, 0u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_a, object), epoch_a);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture.remote_b, object), epoch_b);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_a, object, 2u, &health_a), BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_get_u32(fixture.remote_b, object, 2u, &health_b), BREAK_RUNTIME_OK);
+    ASSERT_EQ(health_a, initial_health_a);
+    ASSERT_EQ(health_b, initial_health_b);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_a, object), identity);
+    ASSERT_EQ(break_aspect_object_identity(fixture.remote_b, object), identity);
+    ASSERT_EQ(break_aspect_object_revision(fixture.store, object), authority_revision);
     ASSERT_EQ(break_aspect_replication_force_baseline(fixture.replication, 1u),
               BREAK_RUNTIME_OK);
     ASSERT_EQ(fixture.sink.count, 0u);
