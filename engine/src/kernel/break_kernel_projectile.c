@@ -12,6 +12,8 @@ typedef struct {
     Vec3 initial_direction;
     f32 damage_drop_per_meter;
     f32 damage_drop_min_distance_squared;
+    f32 max_distance;
+    f32 distance_traveled;
 } ProjectileSlot;
 
 struct BreakKernelProjectileSystem {
@@ -180,6 +182,8 @@ BreakKernelError break_kernel_projectile_fire(
     available->initial_position = launch->origin;
     available->initial_direction = launch->direction;
     const BreakKernelWeaponDesc *weapon = &system->kernel->weapons[shot.fire.weapon_id];
+    available->max_distance = weapon->max_distance;
+    available->distance_traveled = 0.0f;
     available->damage_drop_per_meter = weapon->damage_drop_per_meter;
     available->damage_drop_min_distance_squared =
         weapon->damage_drop_min_distance * weapon->damage_drop_min_distance;
@@ -264,6 +268,32 @@ BreakKernelError break_kernel_projectile_advance(
         }
         if (length == 0.0f) continue;
         Vec3 direction = vec3(delta.e[0] / length, delta.e[1] / length, delta.e[2] / length);
+        bool reaches_range = false;
+        if (slot->max_distance > 0.0f) {
+            f32 remaining = slot->max_distance - slot->distance_traveled;
+            if (!isfinite(remaining)) {
+                projectile_tick_error(&result, BREAK_KERNEL_INVALID);
+                continue;
+            }
+            if (remaining <= 0.0f) {
+                memset(slot, 0, sizeof(*slot));
+                result.expired++;
+                if (completion) {
+                    completion(completion_user, projectile_id,
+                               BREAK_KERNEL_PROJECTILE_EXPIRED, NULL);
+                }
+                continue;
+            }
+            if (length >= remaining) {
+                reaches_range = true;
+                length = remaining;
+                delta = vec3(direction.e[0] * length, direction.e[1] * length,
+                             direction.e[2] * length);
+                candidate = vec3(slot->view.position.e[0] + delta.e[0],
+                                 slot->view.position.e[1] + delta.e[1],
+                                 slot->view.position.e[2] + delta.e[2]);
+            }
+        }
         BreakKernelCombatHit hit;
         BreakKernelError raycast_result = provider->raycast(
             provider->user, slot->view.shooter, slot->view.position, direction, length,
@@ -313,6 +343,15 @@ BreakKernelError break_kernel_projectile_advance(
             continue;
         }
         slot->view.position = candidate;
+        if (slot->max_distance > 0.0f) slot->distance_traveled += length;
+        if (reaches_range) {
+            memset(slot, 0, sizeof(*slot));
+            result.expired++;
+            if (completion) {
+                completion(completion_user, projectile_id, BREAK_KERNEL_PROJECTILE_EXPIRED, NULL);
+            }
+            continue;
+        }
         result.advanced++;
     }
     system->busy = false;
