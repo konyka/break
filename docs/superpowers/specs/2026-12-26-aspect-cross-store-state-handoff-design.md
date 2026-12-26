@@ -90,10 +90,11 @@ API 不同步 authority，也不保证 baseline 等于已复制值。应用负�
 
 ### Store 直接测试
 
-在 direct **35/35** 基线上先取得缺 API/C++20 签名编译 RED，再新增三组测试，预期 **38/38**：
+在 direct **35/35** 基线上先取得缺 API/C++20 签名编译 RED，再新增四组测试，预期 **39/39**：
 
 - 四种类型 U32/I32/F32/BYTES 与 active mask 全复制，source 非零 record/encoder/revision 不转移；target revision/record/encoder 为 0，第一次自动 baseline 为 epoch 1，首个实际 setter 变化 revision=1，其它 live 对象不变；
 - active 零长度 BYTES 读取 OK/size 0；dormant source 的 active mask/dormant 在 handoff 后准确保留，空 baseline 后按现有规则推进 fresh record；
+- source `max_value_bytes=16`、target `max_value_bytes=32` 的不同 stride 组合仍逐 Aspect 正确复制 U32/BYTES，不读写越界，revision/record fresh；
 - 代表性拒绝保持 source 值/revision/record/encoder 和退休 target 完整快照不变；既有身份 API 的 35 项矩阵作为共享 helper 回归。
 
 变异至少覆盖“漏拷 active 值”和“误复制 source record/encoder 历史”，必须取得区分性 RED 并恢复。
