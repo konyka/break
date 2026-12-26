@@ -1273,6 +1273,16 @@ static void assert_migration_automatic_preserved(
     ASSERT_EQ(break_aspect_object_revision(fixture->remote, record->handle), 2u);
     ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, record->handle), 1u);
     ASSERT_EQ(break_aspect_schema_hash(fixture->remote), fixture->schema_hash);
+    ASSERT_EQ(break_aspect_apply(fixture->remote, record->replay, record->replay_size),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(break_aspect_apply(fixture->remote, record->conflict, record->conflict_size),
+              BREAK_RUNTIME_STALE);
+    ASSERT_EQ(break_aspect_get_u32(fixture->remote, record->handle, 2u, &health),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(health, 300u);
+    ASSERT_EQ(break_aspect_active_mask(fixture->remote, record->handle), UINT64_C(1) << 1u);
+    ASSERT_EQ(break_aspect_object_revision(fixture->remote, record->handle), 2u);
+    ASSERT_EQ(break_aspect_object_record_epoch(fixture->remote, record->handle), 1u);
 }
 
 TEST(aspect_identity_migration_resets_nonzero_automatic_encoder_history)
