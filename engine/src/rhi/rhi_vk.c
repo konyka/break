@@ -666,10 +666,46 @@ void rhi_vk_test_resource_counts(u64 *buffers, u64 *memories) {
     if (buffers) *buffers = g_vk_test_buffer_count;
     if (memories) *memories = g_vk_test_memory_count;
 }
+static VkResult g_vk_test_present_result = VK_SUCCESS;
+static u64 g_vk_test_device_idle_count;
+static u64 g_vk_test_fence_wait_count;
+static u64 g_vk_test_command_reset_count;
+void rhi_vk_set_present_result_for_test(i32 result) {
+    g_vk_test_present_result = (VkResult)result;
+}
+void rhi_vk_test_blocking_wait_counts(u64 *device_idle, u64 *fences,
+                                      u64 *command_resets) {
+    if (device_idle) *device_idle = g_vk_test_device_idle_count;
+    if (fences) *fences = g_vk_test_fence_wait_count;
+    if (command_resets) *command_resets = g_vk_test_command_reset_count;
+}
+static VkResult vk_test_queue_present(VkQueue queue, const VkPresentInfoKHR *info) {
+    if (g_vk_test_present_result != VK_SUCCESS) return g_vk_test_present_result;
+    return vkQueuePresentKHR(queue, info);
+}
+static VkResult vk_test_device_wait_idle(VkDevice device) {
+    ++g_vk_test_device_idle_count;
+    return vkDeviceWaitIdle(device);
+}
+static VkResult vk_test_wait_fences(VkDevice device, u32 count,
+                                    const VkFence *fences, VkBool32 wait_all,
+                                    u64 timeout) {
+    ++g_vk_test_fence_wait_count;
+    return vkWaitForFences(device, count, fences, wait_all, timeout);
+}
+static VkResult vk_test_reset_command_buffer(VkCommandBuffer buffer,
+                                             VkCommandBufferResetFlags flags) {
+    ++g_vk_test_command_reset_count;
+    return vkResetCommandBuffer(buffer, flags);
+}
 #define vkCreateBuffer vk_test_create_buffer
 #define vkDestroyBuffer vk_test_destroy_buffer
 #define vkFreeMemory vk_test_free_memory
 #define vkBindImageMemory vk_test_bind_image_memory
+#define vkQueuePresentKHR vk_test_queue_present
+#define vkDeviceWaitIdle vk_test_device_wait_idle
+#define vkWaitForFences vk_test_wait_fences
+#define vkResetCommandBuffer vk_test_reset_command_buffer
 #endif
 
 static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
@@ -800,6 +836,7 @@ RHIDevice *rhi_test_gl_cache_owner(void) {
 #endif
 
 static void vk_wait_frames(VKBackend *vk) {
+    if (vk->device_lost) return;
     /* R578: sequential bounded waits — never block forever on a dead device. */
     for (u32 i = 0; i < VK_MAX_FRAMES; i++) {
         /* R588: never wait on the fence of the frame that is currently being
@@ -827,6 +864,7 @@ static void vk_mark_all_complete(VKBackend *vk) {
 }
 
 static VkResult vk_device_wait_idle(VKBackend *vk) {
+    if (vk->device_lost) return VK_ERROR_DEVICE_LOST;
     vk->sync_counters.device_wait_idle++;
     VkResult r = vkDeviceWaitIdle(vk->device);
     vk_note_result(vk, r);
@@ -3446,23 +3484,20 @@ void rhi_device_destroy(RHIDevice *dev) {
     if (vk_device_wait_idle(vk) != VK_SUCCESS)
         LOG_WARN("VK: vkDeviceWaitIdle failed in device_destroy");
 
-    /* The queue is idle, but each per-frame command buffer still RETAINS its
-     * recorded resource bindings until reset, and this validation layer only
-     * clears the pending state after an explicit fence wait (queue-idle alone
-     * is insufficient). The NVIDIA layer (unlike AMD/Mesa) then rejects
-     * destroying pipeline/buffer objects those command buffers still
-     * reference, so wait each frame fence and reset every command buffer
-     * before the slot-cleanup loop below frees those objects. Fences are
-     * created signaled, and the device is already idle, so each wait returns
-     * immediately. */
-    for (u32 i = 0; i < vk->cmd_buffer_count && i < VK_MAX_FRAMES; i++) {
-        if (vk->fences[i] != VK_NULL_HANDLE &&
-            vkWaitForFences(vk->device, 1u, &vk->fences[i], VK_TRUE,
-                            UINT64_MAX) != VK_SUCCESS) {
-            LOG_WARN("VK: fence wait failed in device_destroy (frame %u)", i);
+    /* Healthy device: wait each frame fence and reset its command buffer so
+     * the validation layer releases recorded bindings before slot cleanup.
+     * Device idle above makes these waits immediate. A latched lost device
+     * skips both operations; resource destruction below still proceeds. */
+    if (!vk->device_lost) {
+        for (u32 i = 0; i < vk->cmd_buffer_count && i < VK_MAX_FRAMES; i++) {
+            if (vk->fences[i] != VK_NULL_HANDLE &&
+                vkWaitForFences(vk->device, 1u, &vk->fences[i], VK_TRUE,
+                                UINT64_MAX) != VK_SUCCESS) {
+                LOG_WARN("VK: fence wait failed in device_destroy (frame %u)", i);
+            }
+            if (vk->cmd_buffers[i] != VK_NULL_HANDLE)
+                vkResetCommandBuffer(vk->cmd_buffers[i], 0);
         }
-        if (vk->cmd_buffers[i] != VK_NULL_HANDLE)
-            vkResetCommandBuffer(vk->cmd_buffers[i], 0);
     }
 
     for (u32 i = 0; i < RHI_MAX_RESOURCES; i++) {
@@ -4253,6 +4288,10 @@ void rhi_present(RHIDevice *dev) {
 
     VkResult res = vk->device_lost ? VK_ERROR_DEVICE_LOST
                                    : vkQueuePresentKHR(vk->present_queue, &pi);
+    if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR &&
+        res != VK_ERROR_OUT_OF_DATE_KHR)
+        LOG_ERROR("VK: vkQueuePresentKHR failed (res=%d)", (int)res);
+    vk_note_result(vk, res);
     RHIResult result = rhi_vk_present_classify((i32)res);
     if (rhi_vk_present_needs_recreate((i32)res)) {
         RHIResult recreate_result = vk_recreate_swapchain(vk, dev->width, dev->height);

@@ -4615,9 +4615,9 @@ endif()
         LABELS "headless;platform_contract")
 
     if(ENGINE_VULKAN)
-        # The allocation-failure seam is compiled only into this test
-        # variant of the Vulkan backend (plain single-backend shape, no
-        # namespace), so the shipped engine_rhi_vulkan never carries it.
+        # Test-only failure seams are compiled only into this Vulkan backend
+        # variant (plain single-backend shape, no namespace), so the shipped
+        # engine_rhi_vulkan never carries them.
         add_library(engine_rhi_vulkan_alloc_fault STATIC EXCLUDE_FROM_ALL
             src/rhi/rhi_vk.c)
         target_include_directories(engine_rhi_vulkan_alloc_fault PRIVATE
@@ -4637,6 +4637,14 @@ endif()
             engine_rhi_vulkan_alloc_fault engine m)
         add_test(NAME test_rhi_vk_alloc_fault COMMAND test_rhi_vk_alloc_fault)
         set_tests_properties(test_rhi_vk_alloc_fault PROPERTIES
+            LABELS graphics SKIP_RETURN_CODE 77 TIMEOUT 60)
+        add_executable(test_rhi_vk_device_lost tests/test_rhi_vk_device_lost.c)
+        target_include_directories(test_rhi_vk_device_lost PRIVATE ${TEST_INCLUDE_DIRS})
+        target_compile_definitions(test_rhi_vk_device_lost PRIVATE ENGINE_VULKAN=1)
+        target_link_libraries(test_rhi_vk_device_lost PRIVATE
+            engine_rhi_vulkan_alloc_fault engine m Vulkan::Vulkan)
+        add_test(NAME test_rhi_vk_device_lost COMMAND test_rhi_vk_device_lost)
+        set_tests_properties(test_rhi_vk_device_lost PROPERTIES
             LABELS graphics SKIP_RETURN_CODE 77 TIMEOUT 60)
         # Plan C Task 11: golden dump of VK push-constant uniform byte
         # offsets (pasted into test_rhi_metal_resources.c).
