@@ -393,7 +393,7 @@ TEST(tmp_truncation_uses_distinct_compact_fallbacks) {
     char first[32];
     char second[32];
     char actual[512];
-    char expected[512];
+    char expected[1024];
     char saved_tmpdir[512];
     const char *current_tmpdir = getenv("TMPDIR");
     int had_tmpdir = current_tmpdir != NULL;

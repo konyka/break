@@ -18184,3 +18184,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **网络与 sanitizer 证据**：固定 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，源树保持干净。补全所有目标后 CI 精确选择 **80/80 PASS（169.63 秒）**；此前只构建聚焦目标时的 16 个 `Not Run` 不计为产品失败或通过。AppleClang ASan+UBSan 的 Aspect、临时路径与 fuzz 聚焦 **6/6 PASS（5.35 秒）**，九项路径回归 **9/9 PASS（15.89 秒）**，无地址或未定义行为诊断；`detect_leaks=0`，本平台没有 LSan 证据。
 - **最终平台门禁**：macOS Metal **562 registered = 557 PASS + 5 SKIP + 0 FAIL（557.24 秒）**；macOS MoltenVK **568 = 562 PASS + 6 SKIP + 0 FAIL（361.72 秒）**。Metal 的 SKIP 为 `test_d3d12_dependency_gate`、三个 core_app NM 能力合同和 `test_core_app_crash_context`；MoltenVK 另含 `test_mypal_screen_vulkan_sim`，均不计 PASS。初次两套全量各有同 9 项长路径失败，上述缓冲区修正后完整复跑才计为最终结果。静态调用顺序 **1125 files，0 findings**；状态账本树与 Git 均为 **71 delivered + 14 open + 32 kept，9 documents，0 findings**；`git diff --check` 通过。
 - **复审与未覆盖边界**：BRWD、max-target、退休交付、control 饱和及 TMPDIR 修复均完成独立 scoped 复审；最后的容量修正为 Ready。同槽 `UINT32_MAX-1→UINT32_MAX` 由控制流确认保留，未新增专门成功用例；部分分片失败和完全未调用回调后退休只做了静态核对，不宣称新增组合实测。任意超长 TMPDIR 下所有 96/128 字节派生缓冲、原生 Windows `shutdown(SD_SEND)`/Win32 实机、远端 Snowflake、真实独立显卡/音频设备、跨机和完整 CryENGINE parity 不在本轮本地证据内。提交后的 HEAD archive 与远端工作流结果按实际执行，不预写。
+
+
+### GCC format-truncation 远端反馈与派生缓冲修正（2026-12-26）
+
+- **初次提交与远端 RED**：`d3e54d4c` 已普通推送且远端 SHA 核对一致，但主 CI run `51915001191` 的 Clean-room、GCC ASan/TSan、Wayland OpenGL/Vulkan、arm64 和 Windows MinGW 共 **8 个作业构建失败**，不是 runner 容量取消。注解直接给出 `test_mypal_screen_ipc.c:261/264/268` 的 512 字节目录到 128 字节派生路径，以及 `test_fork_deadline.c:432` 的 512 字节根到 512 字节期望值，均为 `-Werror=format-truncation`。
+- **最小修正**：IPC 实际目录改为 **1024**、清理派生路径改为 **2048**；glTF 派生文件路径和 TMPDIR 期望值改为 **1024**。输入/输出声明上界均重新核对，原有返回长度检查、`sun_path` 和长路径断言不变，没有关闭警告、屏蔽错误或依赖截断路径。独立 scoped 复审确认直接 `snprintf` 调用链闭合，没有同类遗漏。
+- **复验**：相关 ASan+UBSan **10/10 PASS（15.96 秒）**，无地址或未定义行为诊断，`detect_leaks=0`，仍无 LSan 证据。macOS Metal **562 = 557 PASS + 5 SKIP + 0 FAIL（546.66 秒）**；MoltenVK **568 = 562 PASS + 6 SKIP + 0 FAIL（358.22 秒）**。SKIP 名称与上节相同。状态账本、静态调用顺序及 `git diff --check` 均通过。
+- **边界**：本机只有 AppleClang，未将其冒充上述 GCC 编译证据；后续提交的实际 GCC/Clean-room 验收以新提交远端 CI 为准。Build Guide 已补充扩大输入缓冲后必须同步核对派生 `snprintf` 输出上限。新提交 HEAD archive 和远端结果在实际执行后记录，不预写。

@@ -57,7 +57,7 @@ typedef struct ipc_fixture_t {
 } ipc_fixture_t;
 
 static const char* g_program_path;
-static char g_private_dir[512];
+static char g_private_dir[1024];
 
 static uint64_t now_ms(void) {
   struct timespec now;
@@ -255,7 +255,7 @@ static void remove_private_dir(void) {
                                     "screen_ipc_clobber_target",
                                     "screen_ipc_fake", "parent_link",
                                     "parent/s"};
-  char path[128];
+  char path[2048];
   size_t i;
   for (i = 0u; i < sizeof(leftovers) / sizeof(leftovers[0]); ++i) {
     (void)snprintf(path, sizeof(path), "%s/%s", g_private_dir, leftovers[i]);
