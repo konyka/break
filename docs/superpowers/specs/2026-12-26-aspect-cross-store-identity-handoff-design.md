@@ -49,7 +49,7 @@ BreakRuntimeError break_aspect_object_migrate_identity_across_stores(
 | source 未知、非 live 或 generation 过期 | STALE |
 | source 未绑定 id 或绑定 id 与参数不同 | REJECTED |
 | source Store 另一 live 对象或 target Store 任一 live 对象已占用 id | REJECTED |
-| source generation==UINT32_MAX，无法保证旧 source handle 退休 | OVERLOAD |
+| source generation==UINT32_MAX，无法保证旧 source handle 退休；已退休 target generation==UINT32_MAX，无法建立不复用完整 handle 的新生命周期 | OVERLOAD |
 | target 当前 used，包括空 placeholder | REJECTED |
 | target generation 低于 target Store 该槽的退休 generation | STALE |
 

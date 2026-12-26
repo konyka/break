@@ -335,7 +335,7 @@ TEST(engine_bindings_null_host_safe)
 
 TEST(hot_reload_runs_new_chunk)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_break_reload.lua"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_break_reload.lua"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
     fprintf(f, "version = 1\nfunction on_update(dt) result = 10 end\n");
@@ -367,7 +367,7 @@ TEST(hot_reload_runs_new_chunk)
 
 TEST(hot_reload_no_change_no_run)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_break_noreload.lua"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_break_noreload.lua"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
     fprintf(f, "counter = (counter or 0) + 1\n");
@@ -390,7 +390,7 @@ TEST(hot_reload_no_change_no_run)
  * same file later leaves the previous hooks active until another edit occurs. */
 TEST(hot_reload_retries_after_failed_candidate)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_break_retry.lua");
+    char path[512]; test_tmp(path, sizeof path, "test_break_retry.lua");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
     fprintf(f, "version = 1\nfunction on_update(dt) result = 10 end\n");
@@ -427,7 +427,7 @@ TEST(hot_reload_retries_after_failed_candidate)
  * partial hook replacement must not escape into the running script. */
 TEST(hot_reload_runtime_failure_preserves_previous_hooks)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_break_atomic_reload.lua");
+    char path[512]; test_tmp(path, sizeof path, "test_break_atomic_reload.lua");
     FILE *f = fopen(path, "w");
     ASSERT_NOT_NULL(f);
     fprintf(f, "version = 1\nfunction on_update(dt) result = 10 end\n");
@@ -458,7 +458,7 @@ TEST(hot_reload_runtime_failure_preserves_previous_hooks)
  * successfully loaded file as the hot-reload identity. */
 TEST(load_runtime_failure_preserves_previous_reload_identity)
 {
-    char old_path[64], bad_path[64];
+    char old_path[512], bad_path[512];
     test_tmp(old_path, sizeof old_path, "test_break_old_identity.lua");
     test_tmp(bad_path, sizeof bad_path, "test_break_bad_identity.lua");
     FILE *f = fopen(old_path, "w");
@@ -502,7 +502,7 @@ TEST(load_nonexistent_file)
 TEST(lua_load_rejects_path_truncation)
 {
     char dir[220];
-    char base[64];
+    char base[512];
     test_tmp(base, sizeof base, "lua_long");
     for (char *c = base; *c; c++) if (*c == '\\') *c = '/';
     int n = snprintf(dir, sizeof(dir), "%s_", base);
@@ -538,7 +538,7 @@ TEST(lua_load_rejects_path_truncation)
 /* R395: luaL_loadfile reads the whole file; cap size before calling it. */
 TEST(lua_load_rejects_oversized_file)
 {
-    char path[64]; test_tmp(path, sizeof path, "test_lua_huge.lua"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
+    char path[512]; test_tmp(path, sizeof path, "test_lua_huge.lua"); /* R444: per-pid path — parallel ctest trees raced on the fixed name */
     FILE *f = fopen(path, "wb");
     ASSERT_NOT_NULL(f);
 #if defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L
