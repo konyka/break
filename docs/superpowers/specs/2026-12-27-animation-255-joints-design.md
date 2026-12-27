@@ -89,17 +89,17 @@ flowchart LR
 
 ## TDD与验收
 
-### Task 1：CPU骨架、混合与LOD容量
+### Task 1：GPU 双姿态布局先行迁移
 
-先写高索引真实RED：65/128/254混合与逐层隔离、满容量255越界原子性、254父子链/socket/IK、LOD255/256及高索引clamp；保留旧golden。最小修改固定容量和依赖编译期断言，不新增分配或API。
+在不扩大CPU数组前，以临时 `SKELETON_GPU_MAX_JOINTS=255` 只扩GPU slot和previous上传基址，并把全部shader previous texel基址改为1020。用现有低关节current/previous GPU对照先取得旧512布局RED，再迁移GREEN；此提交不宣称支持高关节CPU。后续CPU任务移除临时常量并统一回 `SKELETON_MAX_JOINTS`。
 
-### Task 2：BANM/BSCN/glTF接受域
+### Task 2：CPU骨架、混合、LOD与资产接受域
 
-先更新负例到新边界并写254正例，观察旧128上限真实RED；实现各解析器上述接受/clamp策略。验证旧资产字节和旧损坏输入仍保持原结果，新255资产roundtrip及256/255索引失败原子性。
+一次写齐共享容量直接测试：65/128/254混合与逐层隔离、满容量255越界原子性、254父子链/socket/IK、LOD255/256及高索引clamp，以及BANM/BSCN/glTF的255/254正例和256/255负例。随后统一修改 `SKELETON_MAX_JOINTS`、LOD常量、隐藏关节上限并移除Task1临时GPU常量；保留旧golden和既有GPU低关节回归。共享常量决定的资产行为在同一任务验收，不伪称资产测试在生产变化前已单独RED。
 
-### Task 3：GPU buffer、全部shader与joint254对照
+### Task 3：joint254 GPU current/previous对照
 
-先把测试previous基址期望改为1020并新增joint254 current/previous对照，观察旧512布局RED；再同步buffer/shader。检查所有skinned shader不再有旧512/隐藏128关节常量，旧两关节GPU结果不变。不得只运行编译就声称GPU行为通过。
+在已统一255布局上新增真实高关节GPU/CPU对照，current和previous使用不同矩阵，四个权重覆盖高低关节及LOD fade。通过临时恢复512 previous基址或只上传前128个关节证明测试能RED，再精确恢复；不缩小buffer制造越界。这是已交付容量的GPU集成覆盖，不伪称生产前RED。检查所有skinned shader无旧512/隐藏128常量，旧两关节结果不变。
 
 ### Task 4：文档、审查与完整门禁
 
