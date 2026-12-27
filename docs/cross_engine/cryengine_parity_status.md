@@ -125,6 +125,8 @@
 
 证据补充（2026-12-28）：`b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333` 交付 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`。有效层 **0–15** 返回 `true`，0/1/2/3按最低位写为0/1/0/1；只写当前 `bone_count` 个关节，容量有效索引 **0–254**，空骨架成功且状态不变，较小状态尾部保留。NULL或非法层返回 `false` 且完整状态原子不变。公开struct布局不变，整层位与旧mask逻辑与并隔离其他层；真实姿态验证层15禁用后关节0/63/64/254为0/0/0/0，启用后为4/6/8/10，旧mask仅选bit 0时为4/0/8/10，层14关节1保持12。Task 1 focused **4/4**、direct **58/58**；Task 2六项安全变异均RED并精确恢复，恢复后再次为 **4/4** 与 **58/58**。合同-only RED实际exit 1，唯一finding为缺本交付行，输出 **81 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **82 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **82 rows + 0 findings**，`git diff --check` 通过。每层FIFO、多动画队列、额外Cry权重、动态参考差分和完整CryAnimation/CryENGINE parity继续开放。
 
+证据补充（2026-12-28）：Task 3本地验证使用Clang **23.1.6**。ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；默认全部目标构建成功（**82.50秒**），独立fuzz树含 `test_core_app_checkpoint_mutator` 的31个显式目标构建成功（**29.18秒**）。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（723.31秒）**，四个SKIP为D3D12依赖门及三个core_app NM能力合同，不计执行PASS。独立fuzz **37/37 PASS（7.36秒）**，七项合同 **7/7 PASS（201.57秒）**。完整命令、取消片段和最终HEAD archive/clean收据见本切片Task 3 report。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
