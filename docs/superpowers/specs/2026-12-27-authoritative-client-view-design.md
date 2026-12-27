@@ -116,7 +116,7 @@ event=network_authoritative_view slot=0 session=1 level=1 yaw=4294904776 pitch=3
 - 自己 slot 合法非零和全零视角成功，元数据、原始量化值、方向和单位长度正确；
 - 越界 pitch、他人 slot/组件拒绝后，当前代上一份快照不变；
 - close、重连和 level rebaseline 使旧值无效，新 merge 后才以新 session/level 恢复；
-- 变异“从 diagnostic inbound 取值”“把 0/0 当无效”“close/rebaseline 不失效”“不使用低16位 wrapping”分别产生区分性 RED，精确恢复后 GREEN。
+- 变异“查询直接读取变化后的 diagnostic inbound”“把 0/0 当无效”“close/rebaseline 不失效”“错误把 2^32 当成一圈量化分母”分别产生区分性 RED，精确恢复后 GREEN。
 
 ### Task 2：正式生产回路
 
