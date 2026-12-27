@@ -20,8 +20,8 @@ layout(push_constant) uniform PushConstants {
     mat4 u_view;        /*  64 — same offset as pbr_clustered_vk.frag */
 } pc;
 
-/* Current pose mat4s at [0, 512) vec4 slots, previous pose at [512, 1024)
- * (blinn skinned_vk texel contract — 128 joints x 4 columns each). */
+/* Current pose mat4s at [0, 1020) vec4 slots, previous pose at [1020, 2040)
+ * (blinn skinned_vk texel contract — 255 joints x 4 columns each). */
 layout(set = 2, binding = 0) readonly buffer ClusterJoints {
     vec4 data[];
 } joints;
@@ -65,8 +65,8 @@ void main() {
                           joints.data[j * 4 + 2], joints.data[j * 4 + 3]);
         skin += aWeights[i] * joint;
 #ifdef FORWARD_MRT
-        mat4 prev_joint = mat4(joints.data[512 + j * 4 + 0], joints.data[512 + j * 4 + 1],
-                               joints.data[512 + j * 4 + 2], joints.data[512 + j * 4 + 3]);
+        mat4 prev_joint = mat4(joints.data[1020 + j * 4 + 0], joints.data[1020 + j * 4 + 1],
+                               joints.data[1020 + j * 4 + 2], joints.data[1020 + j * 4 + 3]);
         prev_skin += aWeights[i] * prev_joint;
 #endif
     }

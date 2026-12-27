@@ -15,7 +15,7 @@
 // four matrices. deferred.c resolves u_vp for this pipeline too.
 //
 // Joints: rhi_cmd_bind_texel_buffers unit 5 -> t5, current pose at 0 and the
-// previous pose 512 float4 further in, column-major (hence the transpose,
+// previous pose 1020 float4 further in, column-major (hence the transpose,
 // as in skinned_mrt_hlsl.vert). The skinning attributes use the
 // BLENDINDICES / BLENDWEIGHT names the backend's 64-byte skinned input
 // layout declares.
@@ -62,7 +62,7 @@ VSOut main(float3 aPos : POSITION, float3 aNormal : NORMAL,
     for (int i = 0; i < 4; i++) {
         int j = (int)aJoints[i];
         skin += aWeights[i] * joint_at(j * 4);
-        prev_skin += aWeights[i] * joint_at(512 + j * 4);
+        prev_skin += aWeights[i] * joint_at(1020 + j * 4);
     }
     float4 world_pos = mul(g_push.u_model, mul(skin, float4(aPos, 1.0f)));
     o.world = world_pos.xyz;

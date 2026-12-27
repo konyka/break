@@ -50,10 +50,10 @@ void main() {
         skin += aWeights[i] * joint;
 #ifdef FORWARD_MRT
         mat4 prev_joint = mat4(
-            texelFetch(u_joints, 512 + j * 4 + 0),
-            texelFetch(u_joints, 512 + j * 4 + 1),
-            texelFetch(u_joints, 512 + j * 4 + 2),
-            texelFetch(u_joints, 512 + j * 4 + 3));
+            texelFetch(u_joints, 1020 + j * 4 + 0),
+            texelFetch(u_joints, 1020 + j * 4 + 1),
+            texelFetch(u_joints, 1020 + j * 4 + 2),
+            texelFetch(u_joints, 1020 + j * 4 + 3));
         prev_skin += aWeights[i] * prev_joint;
 #endif
     }

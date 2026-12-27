@@ -7,7 +7,7 @@
 //
 // Joints ride a structured buffer at t16 (the shared pixel stage owns
 // t0-t15; main.c binds them with rhi_cmd_bind_storage_buffer(cmd, buf, 16)).
-// Current pose at float4 slot 0, previous pose 512 slots further in, each
+// Current pose at float4 slot 0, previous pose 1020 slots further in, each
 // joint four COLUMNS (hence the transpose, as in gbuffer_skinned_hlsl.vert).
 // The skinning attributes use the BLENDINDICES / BLENDWEIGHT names of the
 // backend's 64-byte skinned input layout.
@@ -60,7 +60,7 @@ VSOut main(float3 aPos : POSITION, float3 aNormal : NORMAL,
     for (int i = 0; i < 4; i++) {
         int j = (int)aJoints[i];
         skin += aWeights[i] * joint_at(j * 4);
-        prev_skin += aWeights[i] * joint_at(512 + j * 4);
+        prev_skin += aWeights[i] * joint_at(1020 + j * 4);
     }
     float4 world_pos = mul(skin, float4(aPos, 1.0f));
     o.world = world_pos.xyz;

@@ -16,7 +16,7 @@
 //
 // Joint matrices come from rhi_cmd_bind_texel_buffers at unit 5 (R103-1, the
 // GL binding = 5), which the backend binds as an SRV at t5. The previous
-// joints sit 512 texels further in, exactly as the GLSL indexes them.
+// joints sit 1020 texels further in, exactly as the GLSL indexes them.
 struct PushConsts {
     float4x4 u_view;   //   0
     float4x4 u_proj;   //  64
@@ -71,8 +71,8 @@ VSOut main(float3 aPos : POSITION, float3 aNormal : NORMAL,
                                             g_joints[j * 4 + 2], g_joints[j * 4 + 3]));
         skin += aWeights[i] * joint;
         float4x4 prev_joint = transpose(
-            float4x4(g_joints[512 + j * 4 + 0], g_joints[512 + j * 4 + 1],
-                     g_joints[512 + j * 4 + 2], g_joints[512 + j * 4 + 3]));
+            float4x4(g_joints[1020 + j * 4 + 0], g_joints[1020 + j * 4 + 1],
+                     g_joints[1020 + j * 4 + 2], g_joints[1020 + j * 4 + 3]));
         prev_skin += aWeights[i] * prev_joint;
     }
 

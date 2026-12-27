@@ -4,6 +4,9 @@
 #include <rhi/rhi.h>
 
 #define SKELETON_MAX_JOINTS 128
+#define SKELETON_GPU_MAX_JOINTS 255u
+_Static_assert(SKELETON_GPU_MAX_JOINTS >= SKELETON_MAX_JOINTS,
+               "GPU joint layout must cover CPU joints");
 #define SKELETON_MAX_CHANNELS 64
 #define SKELETON_MAX_KEYFRAMES 256
 #define SKELETON_MAX_EVENTS 32

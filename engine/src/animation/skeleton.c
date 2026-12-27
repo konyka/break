@@ -35,7 +35,7 @@ void skeleton_set_joints(Skeleton *sk, u32 count, const u32 *parents, const Mat4
          * dual-slot joint buffer as a vertex SSBO (blinn path keeps the
          * texel view; lighting.c grid buffers use the same combo). */
         desc.usage = RHI_BUFFER_USAGE_TEXEL | RHI_BUFFER_USAGE_STORAGE;
-        desc.size = 2u * SKELETON_MAX_JOINTS * sizeof(Mat4);
+        desc.size = 2u * SKELETON_GPU_MAX_JOINTS * sizeof(Mat4);
         sk->joint_buf[0] = rhi_buffer_create(sk->device, &desc);
         sk->joint_buf[1] = rhi_buffer_create(sk->device, &desc);
     }
@@ -271,7 +271,7 @@ void skeleton_upload(Skeleton *sk) {
         memcpy(sk->previous_pose, sk->current_pose, pose_bytes);
     rhi_buffer_update_region(sk->device, slot, 0u, sk->current_pose, pose_bytes);
     rhi_buffer_update_region(sk->device, slot,
-        (usize)SKELETON_MAX_JOINTS * sizeof(Mat4), sk->previous_pose, pose_bytes);
+        (usize)SKELETON_GPU_MAX_JOINTS * sizeof(Mat4), sk->previous_pose, pose_bytes);
     memcpy(sk->previous_pose, sk->current_pose, pose_bytes);
     sk->history_valid = true;
 }

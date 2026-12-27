@@ -5,7 +5,7 @@
 
 /* R560: Deferred G-Buffer write pass -- skinned vertex stage (GL).
  * Same joint texel-buffer contract as skinned.vert (binding 5, current pose
- * at 0 and previous-frame pose at 512 Mat4s), but writes the four G-Buffer
+ * at 0 and previous-frame pose at texel 1020), but writes the four G-Buffer
  * varyings used by gbuffer.frag and computes per-object velocity from the
  * previous skin under u_prev_mvp. */
 
@@ -47,10 +47,10 @@ void main() {
         );
         skin += aWeights[i] * joint;
         mat4 prev_joint = mat4(
-            texelFetch(u_joints, 512 + j * 4 + 0),
-            texelFetch(u_joints, 512 + j * 4 + 1),
-            texelFetch(u_joints, 512 + j * 4 + 2),
-            texelFetch(u_joints, 512 + j * 4 + 3));
+            texelFetch(u_joints, 1020 + j * 4 + 0),
+            texelFetch(u_joints, 1020 + j * 4 + 1),
+            texelFetch(u_joints, 1020 + j * 4 + 2),
+            texelFetch(u_joints, 1020 + j * 4 + 3));
         prev_skin += aWeights[i] * prev_joint;
     }
 

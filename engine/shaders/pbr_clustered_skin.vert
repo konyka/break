@@ -15,7 +15,7 @@ layout(location = 4) in vec4 aWeights;
 uniform mat4 u_view;
 uniform mat4 u_proj;
 
-/* Current pose at [0, 512) vec4 slots, previous pose at [512, 1024). */
+/* Current pose at [0, 1020) vec4 slots, previous pose at [1020, 2040). */
 layout(std430, binding = 0) readonly buffer ClusterJoints {
     vec4 data[];
 } joints;
@@ -53,8 +53,8 @@ void main() {
                           joints.data[j * 4 + 2], joints.data[j * 4 + 3]);
         skin += aWeights[i] * joint;
 #ifdef FORWARD_MRT
-        mat4 prev_joint = mat4(joints.data[512 + j * 4 + 0], joints.data[512 + j * 4 + 1],
-                               joints.data[512 + j * 4 + 2], joints.data[512 + j * 4 + 3]);
+        mat4 prev_joint = mat4(joints.data[1020 + j * 4 + 0], joints.data[1020 + j * 4 + 1],
+                               joints.data[1020 + j * 4 + 2], joints.data[1020 + j * 4 + 3]);
         prev_skin += aWeights[i] * prev_joint;
 #endif
     }

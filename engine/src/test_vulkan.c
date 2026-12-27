@@ -16,6 +16,7 @@
 #include <renderer/indirect_draw.h> /* R437: TEST 10 grouped compact gate */
 #include <renderer/occlusion_cull.h> /* R436: TEST 9 Hi-Z occlusion assertions */
 #include <renderer/lod_skin.h> /* GPU skinning vs CPU reference */
+#include <animation/skeleton.h>
 #include <asset/asset.h>
 #include <scene/scene_serial.h> /* R607: rebuild + BSCN_RES_* for the rebind gate */
 #include <ecs/ecs.h>
@@ -2959,10 +2960,19 @@ static bool tv_test_scene_restore(RHIDevice *dev) {
  * CPU, and every column's covered rows must agree within one pixel. A
  * second draw with the weights swapped (joint 1 only on the left) must
  * slant the other way, so a shader that ignored the weights or the joint
- * buffer cannot pass. */
+ * buffer cannot pass. Current and previous poses match, so the MRT velocity
+ * readback must also be zero wherever the strip is covered. */
 #define TV_SKIN_W 64u
 #define TV_SKIN_H 64u
 #define TV_SKIN_QUADS 16u
+#define TV_GPU_PREVIOUS_TEXELS 1020u
+#define TV_GPU_PREVIOUS_BYTES 16320u
+#define TV_GPU_SLOT_BYTES 32640u
+
+_Static_assert(TV_GPU_PREVIOUS_TEXELS * 4u * sizeof(f32) == TV_GPU_PREVIOUS_BYTES,
+               "previous pose must begin at byte 16320");
+_Static_assert(TV_GPU_SLOT_BYTES == 2u * 255u * sizeof(Mat4),
+               "dual-pose GPU slot must be 32640 bytes");
 
 typedef struct { f32 pos[3]; f32 nrm[3]; f32 uv[2]; u32 joints[4]; f32 weights[4]; } TvSkinVert;
 
@@ -3004,18 +3014,54 @@ static bool tv_skin_column(const u8 *px, u32 col, i32 *lo, i32 *hi) {
     return *lo >= 0;
 }
 
+static bool tv_test_gpu_joint_layout(RHIDevice *dev) {
+    Skeleton sk;
+    u32 parents[2] = {UINT32_MAX, 0u};
+    Mat4 inv_bind[2] = {mat4_identity(), mat4_identity()};
+    Mat4 current[2] = {0};
+    Mat4 previous[2];
+    u8 last = 0u, beyond = 0u;
+    bool pass;
+
+    skeleton_init(&sk, dev);
+    skeleton_set_joints(&sk, 2u, parents, inv_bind);
+    sk.current_pose[0] = mat4_identity();
+    sk.current_pose[1] = mat4_identity();
+    sk.current_pose[1].e[3][1] = 0.4f;
+    skeleton_upload(&sk);
+
+    memset(previous, 0xA5, sizeof(previous));
+    RHIBuffer slot = skeleton_joint_slot(&sk);
+    pass = rhi_handle_valid(slot) &&
+           rhi_buffer_read(dev, slot, current, 0u, sizeof(current)) &&
+           memcmp(current, sk.current_pose, sizeof(current)) == 0 &&
+           rhi_buffer_read(dev, slot, previous, TV_GPU_PREVIOUS_BYTES,
+                           sizeof(previous)) &&
+           memcmp(previous, sk.current_pose, sizeof(previous)) == 0 &&
+           rhi_buffer_read(dev, slot, &last, TV_GPU_SLOT_BYTES - 1u, 1u) &&
+           !rhi_buffer_read(dev, slot, &beyond, TV_GPU_SLOT_BYTES, 1u);
+    if (!pass) {
+        LOG_ERROR("FAIL: GPU joint layout slot=32640 previous_byte_offset=16320");
+    } else {
+        LOG_INFO("GPU joint layout: slot=32640 previous_byte_offset=16320 readback OK");
+    }
+    skeleton_shutdown(&sk);
+    return pass;
+}
+
 static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 screen_w, u32 screen_h) {
     RHIDevice *dev = rs->device;
     RHICapabilities caps = {0};
     RHIShader vs = RHI_HANDLE_NULL, fs = RHI_HANDLE_NULL;
     RHIPipeline pipe = RHI_HANDLE_NULL;
     RHIPipelineBindings *bind = NULL;
-    RHIBuffer vbo = RHI_HANDLE_NULL, jbo = RHI_HANDLE_NULL;
+    RHIBuffer vbo = RHI_HANDLE_NULL, jbo = RHI_HANDLE_NULL, temporal = RHI_HANDLE_NULL;
     RHITexture white = RHI_HANDLE_NULL;
-    RHIOffscreenFBO fbo;
+    RHIMRTFBO fbo;
     static TvSkinVert verts[TV_SKIN_QUADS * 6u];
-    static f32 joints[(512u + 8u) * 4u];
+    static f32 joints[TV_GPU_SLOT_BYTES / sizeof(f32)];
     static u8 px[TV_SKIN_W * TV_SKIN_H * 4u];
+    static u16 velocity[TV_SKIN_W * TV_SKIN_H * 2u];
     static const u8 white_px[4] = {255, 255, 255, 255};
     char vp[128] = {0}, fp[128] = {0};
     bool pass = false;
@@ -3023,22 +3069,27 @@ static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 scre
     i32 slope[2] = {0, 0};
     memset(&fbo, 0, sizeof(fbo));
     if (!rhi_device_get_capabilities(dev, &caps)) return false;
+    if (!tv_test_gpu_joint_layout(dev)) return false;
 
     /* joint 0 identity, joint 1 = translate(0, 0.4, 0); previous poses equal */
     memset(joints, 0, sizeof(joints));
     for (u32 j = 0; j < 2u; j++)
         for (u32 c = 0; c < 4u; c++) joints[(j * 4u + c) * 4u + c] = 1.0f;
     joints[(1u * 4u + 3u) * 4u + 1u] = 0.4f;
-    memcpy(joints + 512u * 4u, joints, 8u * 4u * sizeof(f32));
+    memcpy(joints + TV_GPU_PREVIOUS_TEXELS * 4u, joints, 8u * 4u * sizeof(f32));
 
     if (shader_variant_path("shaders/skinned.vert", (RHIShaderVariant)caps.shader_variant, vp, sizeof(vp)) &&
         shader_variant_path("shaders/skinned.frag", (RHIShaderVariant)caps.shader_variant, fp, sizeof(fp))) {
-        usize vl = 0, fl = 0;
+        usize vl = 0, fl = 0, vml = 0, fml = 0;
         char *vsrc = shader_read_file(vp, &vl), *fsrc = shader_read_file(fp, &fl);
-        if (vsrc && fsrc) {
-            vs = rhi_shader_create(dev, vsrc, vl, false);
-            fs = rhi_shader_create(dev, fsrc, fl, true);
+        char *vm = vsrc ? tv_inject_define(vsrc, vl, "FORWARD_MRT", &vml) : NULL;
+        char *fm = fsrc ? tv_inject_define(fsrc, fl, "FORWARD_MRT", &fml) : NULL;
+        if (vm && fm) {
+            vs = rhi_shader_create(dev, vm, vml, false);
+            fs = rhi_shader_create(dev, fm, fml, true);
         }
+        free(vm);
+        free(fm);
         free(vsrc);
         free(fsrc);
     }
@@ -3056,13 +3107,18 @@ static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 scre
         d.disable_culling = true;
         d.depth_write_disable = true;
         d.color_format = RHI_FORMAT_R8G8B8A8_UNORM;
+        d.mrt_attachment_count = 2u;
+        d.mrt_formats[0] = RHI_FORMAT_R8G8B8A8_UNORM;
+        d.mrt_formats[1] = RHI_FORMAT_R16G16_SFLOAT;
         pipe = rhi_pipeline_create(dev, &d);
         bind = rhi_handle_valid(pipe) ? rhi_pipeline_bindings_create(dev, pipe) : NULL;
     }
     {
         RHIBufferDesc b;
         RHITextureDesc t;
-        RHIOffscreenFBODesc f;
+        const RHIFormat formats[2] = {RHI_FORMAT_R8G8B8A8_UNORM,
+                                      RHI_FORMAT_R16G16_SFLOAT};
+        Mat4 temporal_data[2] = {mat4_identity(), mat4_identity()};
         memset(&b, 0, sizeof(b));
         b.usage = RHI_BUFFER_USAGE_TEXEL | RHI_BUFFER_USAGE_STORAGE;
         b.size = sizeof(joints);
@@ -3072,19 +3128,21 @@ static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 scre
         b.usage = RHI_BUFFER_USAGE_VERTEX;
         b.size = sizeof(verts);
         vbo = rhi_buffer_create(dev, &b);
+        memset(&b, 0, sizeof(b));
+        b.usage = RHI_BUFFER_USAGE_UNIFORM;
+        b.size = sizeof(temporal_data);
+        b.initial_data = temporal_data;
+        temporal = rhi_buffer_create(dev, &b);
         memset(&t, 0, sizeof(t));
         t.width = 1u; t.height = 1u; t.mip_levels = 1u;
         t.format = RHI_FORMAT_R8G8B8A8_UNORM;
         t.data = white_px;
         white = rhi_texture_create(dev, &t);
-        memset(&f, 0, sizeof(f));
-        f.width = TV_SKIN_W; f.height = TV_SKIN_H;
-        f.color_format = RHI_FORMAT_R8G8B8A8_UNORM;
-        f.sample_count = 1u;
-        fbo = rhi_offscreen_fbo_create_desc(dev, &f);
+        fbo = rhi_mrt_fbo_create(dev, TV_SKIN_W, TV_SKIN_H, formats, 2u);
     }
     if (!rhi_handle_valid(pipe) || !bind || !rhi_handle_valid(jbo) || !rhi_handle_valid(vbo) ||
-        !rhi_handle_valid(white) || !rhi_handle_valid(fbo.fb)) {
+        !rhi_handle_valid(temporal) || !rhi_handle_valid(white) || !rhi_handle_valid(fbo.fb) ||
+        !rhi_handle_valid(fbo.color_tex[0]) || !rhi_handle_valid(fbo.color_tex[1])) {
         LOG_ERROR("FAIL: GPU skinning resource setup");
         goto done;
     }
@@ -3105,9 +3163,10 @@ static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 scre
         }
         RHICmdBuffer *cmd = rhi_frame_begin(dev);
         if (!cmd) { LOG_ERROR("FAIL: GPU skinning frame begin"); goto done; }
-        rhi_offscreen_fbo_bind(cmd, &fbo);
+        rhi_mrt_fbo_bind(cmd, &fbo);
         rhi_cmd_clear_color(cmd, 0.0f, 0.0f, 0.0f, 1.0f);
         rhi_cmd_bind_pipeline(cmd, pipe);
+        rhi_cmd_bind_uniform_buffer(cmd, temporal, 0u);
         rhi_cmd_set_uniform_mat4(cmd, rhi_pipeline_bindings_resolve(bind, "u_view"), &id.e[0][0]);
         rhi_cmd_set_uniform_mat4(cmd, rhi_pipeline_bindings_resolve(bind, "u_proj"), &id.e[0][0]);
         /* full ambient, no directional light: the band is flat white */
@@ -3119,11 +3178,12 @@ static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 scre
         rhi_cmd_bind_texel_buffers(cmd, jbo, RHI_HANDLE_NULL);
         rhi_cmd_bind_vertex_buffer(cmd, vbo, 0);
         rhi_cmd_draw(cmd, TV_SKIN_QUADS * 6u, 1u);
-        rhi_offscreen_fbo_unbind(cmd, screen_w, screen_h);
+        rhi_mrt_fbo_unbind(cmd, screen_w, screen_h);
         rhi_frame_end(dev);
         rhi_present(dev);
-        if (!rhi_texture_read_pixels(dev, fbo.color_tex, px, sizeof(px))) {
-            LOG_ERROR("FAIL: GPU skinning readback");
+        if (!rhi_texture_read_pixels(dev, fbo.color_tex[0], px, sizeof(px)) ||
+            !rhi_texture_read_pixels(dev, fbo.color_tex[1], velocity, sizeof(velocity))) {
+            LOG_ERROR("FAIL: GPU skinning current/previous readback");
             goto done;
         }
         /* For each column inside the strip, the CPU band at that x is
@@ -3156,6 +3216,13 @@ static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 scre
                           c, lo, hi, want_lo, want_hi, pass_i);
                 goto done;
             }
+            u32 mid = (u32)(lo + (hi - lo) / 2);
+            usize vi = ((usize)mid * TV_SKIN_W + c) * 2u;
+            if ((velocity[vi] & 0x7FFFu) != 0u || (velocity[vi + 1u] & 0x7FFFu) != 0u) {
+                LOG_ERROR("FAIL: GPU previous pose column %u velocity={0x%04x,0x%04x}, "
+                          "want zero (pass %u)", c, velocity[vi], velocity[vi + 1u], pass_i);
+                goto done;
+            }
             if (c == 8u) slope[pass_i] -= direct ? lo : flo;
             if (c == TV_SKIN_W - 9u) slope[pass_i] += direct ? lo : flo;
             checked++;
@@ -3170,8 +3237,9 @@ static bool tv_test_gpu_skinning_matches_cpu(const TestRenderState *rs, u32 scre
              checked, slope[0], slope[1]);
     pass = true;
 done:
-    if (rhi_handle_valid(fbo.fb)) rhi_offscreen_fbo_destroy(dev, &fbo);
+    if (rhi_handle_valid(fbo.fb)) rhi_mrt_fbo_destroy(dev, &fbo);
     if (rhi_handle_valid(white)) rhi_texture_destroy(dev, white);
+    if (rhi_handle_valid(temporal)) rhi_buffer_destroy(dev, temporal);
     if (rhi_handle_valid(vbo)) rhi_buffer_destroy(dev, vbo);
     if (rhi_handle_valid(jbo)) rhi_buffer_destroy(dev, jbo);
     if (bind) rhi_pipeline_bindings_destroy(dev, bind);
