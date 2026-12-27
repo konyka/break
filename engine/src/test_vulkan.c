@@ -3507,7 +3507,9 @@ static bool tv_test_gpu_skinning_joint254(const TestRenderState *rs,
         pass = false;
     }
     if (pass) {
-        LOG_INFO("GPU joint254: current=%u previous/MRT=%u LOD fade=%u components match; "
+        LOG_INFO("GPU joint254: current=%u pixel coverage checks, "
+                 "previous/MRT=%u pixels (2 velocity components checked each), "
+                 "LOD fade=%u pixel dither checks; all match; "
                  "joints={254,253,1,0} weights={0.5,0.25,0.125,0.125}",
                  current_checked, previous_checked, fade_checked);
     }
