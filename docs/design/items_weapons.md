@@ -623,3 +623,17 @@ advance 先执行既有 deadline 检查，再由包含继承速度的 `view.velo
 `max_distance=0` 完整保留旧配置的无限射程兼容；speed、speed_scale、lifetime、damage drop、继承速度和确定性顺序不变。Task 1 三组新用例在旧实现上为 **33 PASS + 3 FAIL / 36**，实现后 projectile **36/36**；不收窄段长、每 tick 清零累计、provider 前提前到期三种变异均 RED，精确恢复后 GREEN。Task 2 `59f714051e8e9d840666a37bd2da26dc2e6abbdb` 只增加真实 Session 覆盖：speed=10、lifetime=100、权威射程 0.05、客户端请求 1000、dt=0.5 时 raw length=5，provider 实际只看到 0.05，随后 RETIRE_EXPIRED、无 DAMAGE、仅 SHOT、active=0；既有 lifetime=0.001 用例继续区分寿命到期。最终 Session **60/60**、core_app combat **35/35**，七项组合首轮及变异恢复后分别 **7/7（26.57/23.73 秒）**，CTest 注册 **732**。
 
 本项只让既有服务端武器上限约束匀速点弹丸的累计实际段长，不新增重力、阻力、穿透、反弹或客户端预测等弹道模型，也不表示完整 BRCF parity 或完整 CryENGINE parity。共享 live World、跨 World 持久化、QNX、`#326` 和跨机/实体平台验收继续开放。Task 3 的实际 sanitizer、完整门禁、archive 与 clean 收据见 `.superpowers/sdd/2026-12-26-projectile-server-range/task-3-report.md`。
+
+## 补充（2026-12-27）：core_app 固定零冷却武器的显式自动开火
+
+Task 1 原始功能提交 `3ce681bc` 与最终修复 HEAD `5a68bb5c` 交付内部 `core_app_remote_input_set_automatic_fire`，默认 **off**。`core_app_actions_fire_down` 通过既有 `BreakKernelActionMap` 的 `CORE_APP_ACTION_FIRE.down` 更新 held；自动开关切换期间的 press/release 也刷新 held。自动模式把物理按下留到 `core_app_remote_input_accept_snapshot` 的全部同快照事件应用后提交：每个新接受快照最多一个 slot，physical edge 优先且只计一次；没有 edge 时，只有 held 且未 quit 才追加一个 repeat。release 或 quit 不生成新 repeat，stale/重复 snapshot 不调度。
+
+edge 与 repeat 复用既有 `RemoteFireSlot`、FIFO sequence、prepare/mark_sent、sent-unacknowledged 上限、SHOT ACK、prefix compaction 和 pending/done。repeat 遇本地 slot 满是非致命 backpressure，不覆盖旧请求，后续快照有空位再试；physical edge 仍保留 OVERLOAD。Task 1 实现者最终直接测试 **36/36**，三项原始调度变异及两项跨开关 held 回归均先 RED 后恢复 GREEN。
+
+Task 2 `5ae7bb32` 增加 `--auto-fire`，只对正式 `core_app --connect` 且提供输入 scenario 的路径有效；缺 connect 或 scenario 均为 exit 2。生产 fixture 保留 tick 55 瞄准、tick 400 quit，只设 tick 60 press、tick 65 release；实际接受 tick 60–64 快照，生成 **edge=1 + repeat=4**。真实动态 World、固定零冷却 hitscan 服务端与正式 remote 的 auto 组精确为 **5 SHOT/5 DAMAGE、sent=ACK=5、pending=0、backpressure=0**，默认 off 对照为 **1 SHOT/1 DAMAGE、edge=1、repeat=0、sent=ACK=1**。服务端零冷却、ammo、伤害和 BRCF/BRCE/BRPJ 不变。
+
+动态 World 的 presented tick 与最新 core snapshot 对齐后才 prepare/send，因此已排队 slot 可以在 release 后发送；同一 presented-view 批次可包含多个 slot 并共享 `view_tick`，跨批只能向前且不得回退。release 的停止含义是没有新 repeat，不是丢弃已排队请求。Task 2 实现者 focused **5/5 PASS**、CTest 注册 **733**；主会话交接前另复跑 focused **5/5** 和总数 **733**。
+
+Task 3 实测：ASan+UBSan+LSan 的注册 CTest 选择器为 **1/1 PASS**，另有 driver 三项直接自检通过，均无 sanitizer/leak 诊断；brief 同时列出的 `test_core_app_remote_driver` 只有 executable、没有 `add_test`，不能记成 CTest 2/2。纯库 TSan **1/1 PASS**。默认全部目标与 **30** 个显式 fuzz targets 构建成功；完整 **733 = 729 PASS + 4 既有 SKIP + 0 FAIL**，独立 fuzz **37/37**，七项合同 **7/7**。本轮真实 auto/default 仍为 **5/1**，auto 五个 send 同批 `view_tick=75`、sequence=1..5。详细命令与偏差见本切片 Task 3 report。
+
+这里只交付当前固定零冷却配置的显式自动重复。通用非零冷却自动武器、武器模式协商、可靠拒绝回执、新 hold wire、完整 ActionMap activation/修饰键、真实 muzzle、共享 live World、QNX、`#326` 和完整 CryENGINE parity 继续开放。
