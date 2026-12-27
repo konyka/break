@@ -3658,7 +3658,7 @@ Task 3 `a12e50d8` 使用真实 core_app server、正式 remote、TLS/AUTH-v2 和
 
 ## 补充（2026-12-27）：远端载具视线段/AABB fallback
 
-Task 1 `576f0ed7` 交付两个纯几何接口。`vehicle_chassis_world_aabb` 使用 chassis 的完整 position、half extent 和 orientation，将三个旋转局部轴投影到世界轴，得到旋转后的紧致世界 AABB；零四元数沿用 identity 约定，非法、负尺寸、溢出和非有限结果均失败并清零输出。`core_app_level_user_view_segment_aabb_allows` 使用眼位到 `eye + view_direction * 3 m` 的线段和六轴 SAT（生产 applied intent 已另行验证为近似单位向量）：三个盒轴及三个 `t×ld` 叉积轴都以严格 `>` 判定分离，无 epsilon、无除法。面/边/角接触与盒内起点算相交；三轴同时精确 `min==max` 的点盒、反向 bounds、NaN/Inf、非法 reach/方向和非有限中间值均拒绝，平面或线形退化盒仍走 SAT。
+Task 1 `576f0ed7` 交付两个纯几何接口。`vehicle_chassis_world_aabb` 使用 chassis 的完整 position、half extent 和 orientation，将三个旋转局部轴投影到世界轴，得到旋转后的紧致世界 AABB；零四元数沿用 identity 约定，非法、负尺寸、溢出和非有限结果均失败并清零输出。`core_app_level_user_view_segment_aabb_allows` 使用眼位到 `eye + normalize(view_direction) * CORE_APP_VEHICLE_REACH` 的线段（生产为 3 m）和六轴 SAT。方向单位化在线段构造前完成；无除法约束仅指后续 SAT 计算。三个盒轴及三个 `t×ld` 叉积轴都以严格 `>` 判定分离，无 epsilon。面/边/角接触与盒内起点算相交；三轴同时精确 `min==max` 的点盒、反向 bounds、NaN/Inf、非法 reach/方向和非有限中间值均拒绝，平面或线形退化盒仍走 SAT。
 
 真实生产 Task 2 `8f8a4270` 只接现有唯一 chassis 的 remote enter，顺序固定为 **reach → 中心 dot → box**。原 3 m 水平 reach 先短路；严格中心 `dot > 0.8` 成功立即允许，不再被 AABB 否决。只有 dot 失败且 applied intent 精确为 REQUIRED|VALID 时才计算世界 AABB 并测试线段；任一步失败都 fail-closed。legacy 已由原 dot helper 放行，REQUIRED/no-VALID 和缺 applied intent 不进入 fallback。local enter、所有 exit、驾驶、session leave、车辆物理和原 12 字段 record/replay 均不变。
 
