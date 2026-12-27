@@ -2138,3 +2138,11 @@ BANM/BSCN接受255/254并严格拒绝256/255；glTF对更多源关节继续保�
 公开 `AnimBlendState` 含16个定长 `AnimationLayer`，调用方必须整体重编译，无动态分配。测试覆盖高层override顺序、层15 additive和关节254禁用、单槽crossfade、高层事件及locomotion层14/15；从层15开始因需要层16而原子失败。Task 1五个新用例在旧8层实现上全部RED，Task 2五项独立生产变异均RED并恢复；最终直接animation **56/56**、locomotion **8/8**，两项CTest **2/2 PASS**、四项focused **4/4 PASS**。
 
 仍开放的是**每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节和完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭Cry兼容整层关节遮罩缺口
+
+最终生产 `b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333` 新增 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`，只关闭逐关节设置之外缺少整层开关的窄缺口。对非NULL状态及层 **0–15** 返回 `true`，0/1/2/3按最低位写为0/1/0/1；当前 `bone_count` 决定写入长度，关节容量仍为 **0–254**，较小状态的容量尾部不变。空骨架成功且不改变状态；NULL和层16及更大索引返回 `false` 且完整状态不变。
+
+公开struct布局不变，旧逐关节API与64位mask继续组合，目标层之外的启用位保持隔离。真实姿态验证整层禁用后关节0/63/64/254为0/0/0/0，启用后为4/6/8/10，旧mask只选bit 0时为4/0/8/10，相邻层14关节1保持12。Task 2六项安全变异均RED并恢复，最终focused **4/4 PASS**、直接animation **58/58**。
+
+仍开放的是**每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节和完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

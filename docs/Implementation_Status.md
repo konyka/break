@@ -18460,3 +18460,20 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **主CI实际终态**：run `52160200149` 为 `completed/failure`，28个job精确为 **22 success + 3 skipped + 3 cancelled + 0 failure job**，不能记为全绿。Windows Clang headless `161291098071` 的checkout、configure、build、demo及Win32 runtime等前置步骤成功，但 `Test (headless suite)` 在约14分钟后cancelled，完整该lane不计PASS；macOS Snowflake `161291098124` 与native Metal `161291098159` 均 **0 steps**，相关验收 **NOT RUN**。取消原因未归因。三个条件skipped lane为Steam Deck `161291099022`、Windows D3D12 GPU-runtime `161291099215` 和Proton reference `161291100193`，不计PASS。
 - **Windows与Proton**：Windows D3D12 run `52160200334` 的WARP/debug-layer job `161291097769` 为 `completed/success`，headless/合同、WARP floor及部署检查实际成功。`workflow_run` 触发的Proton run `52162617958` 中，`proton-compat` job `161298844840` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。它们是工作流兼容证据，不冒充16层D3D12实机或Metal验收。
 - **持续开放**：macOS Snowflake零步骤取消，该SHA未触发QUIC Weak Network，二者均 **NOT RUN**。本CPU切片没有新增GPU行为或实机验收。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、255以上关节、完整CryAnimation、多平台真实GPU、QNX、`#326` 和完整CryENGINE parity继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。
+
+## Cry兼容整层关节遮罩（2026-12-28）
+
+- **范围与提交**：BASE及Task 1生产HEAD均为 `b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333`，独立审查无问题；新增 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`。Task 2只执行六项安全变异、合同和第82行文档同步，最终不保留生产或Task 1测试差异。
+- **API与原子性**：非NULL状态和有效层 **0–15** 返回 `true`，0/1/2/3经 `value & 1u` 写为0/1/0/1；只写当前 `bone_count` 个关节，容量索引 **0–254**，较小状态的0xa7尾部保留。空骨架成功且完整状态不变。NULL、层16/17/`UINT32_MAX` 返回 `false`，完整前后状态逐字节相同。复用既有 `joint_enabled`，公开struct布局不变。
+- **mask组合与真实姿态**：整层调用只改目标层，求值继续把启用位与旧64位mask逻辑与。层15禁用后关节0/63/64/254的X位移为 **0/0/0/0**，启用后为 **4/6/8/10**；旧mask仅选bit 0时为 **4/0/8/10**，相邻层14关节1保持 **12**。直接测试也覆盖重复调用和2/3再次禁用/启用。
+- **Task 1 RED/GREEN**：两个新用例先在缺API时得到隐式声明编译RED；最小声明与 `memset` 实现后四项focused **4/4 PASS**、直接animation **58/58**。既有跨架构golden与Two-Bone IK golden保持通过。
+- **变异1——值归一化**：仅把 `value & 1u` 改为 `value != 0`。构建成功，CTest exit 8，直接 **56/58**；新值/边界用例在 `test_animation.c:1527` 的0/2/1/3期望处RED，真实姿态在 `:1611` RED。恢复原表达式后生产/测试diff为0。
+- **变异2——末关节遗漏**：仅以 `joint + 1u < state->bone_count` 循环替换 `memset`，空骨架不进入循环。CTest exit 8，直接 **56/58**；`:1527` 的关节254位图断言和 `:1592` 的关节254姿态断言RED。恢复原 `memset` 后diff为0。
+- **变异3——容量长度**：仅把写入长度改为 `ANIM_BLEND_MAX_BONES`。CTest exit 8，直接 **57/58**；较小 `bone_count=4` 用例在 `:1549` 检出0xa7容量尾部被覆盖。恢复当前数量长度后diff为0。
+- **变异4——全部16层写入**：仅对全部16层执行同一目标长度 `memset`。CTest exit 8，直接 **56/58**；`:1528` 检出层14关节64被启用，`:1593` 检出层14关节1姿态从12变为0，跨层隔离RED。恢复只写目标层后diff为0。
+- **变异5——层16错误成功**：函数入口仅增加 `if (layer == ANIM_MAX_LAYERS) return true;`，在写越界数据前返回。CTest exit 8，直接 **57/58**；`:1535` 的原子边界断言检出层16返回true。删除临时提前返回后diff为0。
+- **变异6——求值忽略整层位**：仅从 `layer_includes_bone` 删除 `!layer->joint_enabled[bone]`。CTest exit 8，直接 **51/58**；新整层姿态及 `layer_15_additive_and_joint_254_mask`、`joint_enable_covers_255_joint_capacity`、`skeleton_255_joint_parent_socket_and_ik` 和三个旧逐关节mask用例共七项RED。恢复条件后diff为0。
+- **恢复后GREEN**：六项各自恢复均通过 `git diff --exit-code` 核对 `animation.c`、`animation.h` 和 `test_animation.c`。随后构建 `test_animation`、`test_anim_locomotion`、`test_public_api_cpp20`、`core_app`，focused **4/4 PASS**，直接animation **58 passed, 0 failed, 58 total**；仅见既有Lua `tmpnam` 链接警告。
+- **Step 2合同-only RED**：按brief的 `git log -G` 命令从实际API引入提交得到 `b89a83e5`。只给 `test_status_ledger.py` 增加 `('b89a83e5', 'Cry兼容整层关节遮罩')` 后，直接运行实际exit 1，唯一finding为缺该交付行；输出 **81 delivered + 14 open + 32 kept + 9 documents + 1 finding**。
+- **Step 3合同GREEN**：同步八份当前文档后，树半实际 **82 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半实际 **82 rows + 0 findings**；`git diff --check` 通过，生产与Task 1测试diff为0。
+- **持续开放**：本项只交付整层关节遮罩；每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。

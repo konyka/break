@@ -173,3 +173,13 @@ GPU每slot为 **32640 bytes**，current从byte 0开始，previous byte offset为
 Task 1在生产宏仍为8时观察到四个新animation用例和新locomotion用例全部RED（animation **52 PASS + 4 FAIL / 56**，locomotion **7 PASS + 1 FAIL / 8**）；唯一生产改动是上述共享常量，修正测试规格中位于半开事件区间端点的时间戳后取得最终GREEN。Task 2分别把宏改回8、初始化循环限为8、求值循环限为8、删除逐关节启用条件、把locomotion层检查限为8，五项均实际RED并逐项精确恢复。恢复后两项CTest **2/2 PASS**，四项focused **4/4 PASS**，直接animation **56/56**、locomotion **8/8**。
 
 本项只交付固定16层CPU混合容量。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分和完整CryAnimation/CryENGINE parity仍开放；255以上关节也不因此交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容整层关节遮罩
+
+最终生产 `b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333` 新增 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`。非NULL状态且层索引在 **0–15** 时返回 `true`，把该层当前 `bone_count` 个 `joint_enabled` 项写为 `value & 1u`：输入 **0/1/2/3** 分别得到 **0/1/0/1**。当前255关节容量的有效索引仍为 **0–254**；只写当前数量，较小状态的容量尾部保持不变。空骨架 `bone_count=0` 成功且完整状态不变。
+
+NULL或层16及更大索引返回 `false`，在写入前拒绝并保持整个 `AnimBlendState` 原子不变。本项复用既有 `AnimationLayer.joint_enabled`，不改变公开struct布局；旧逐关节API与64位 `bone_mask` 保持兼容，最终包含条件仍为启用位与旧mask的逻辑与，其他层不被整层调用改写。
+
+真实混合测试在层15整层禁用后验证关节0/63/64/254的X位移均为 **0**，重新启用后分别为 **4/6/8/10**，相邻层14的关节1保持 **12**。旧mask只选择bit 0时，上述四个关节为 **4/0/8/10**，证明低位旧mask筛选、高关节直通和整层开关组合生效。Task 1缺符号编译RED后取得focused **4/4 PASS**、直接animation **58/58**；Task 2六项安全变异均分别RED并精确恢复，恢复后再次为 **4/4** 与 **58/58**。
+
+本项只交付整层关节遮罩，不交付每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分或完整CryAnimation/CryENGINE parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

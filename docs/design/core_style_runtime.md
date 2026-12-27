@@ -249,3 +249,11 @@ Windows 执行已于 2026-11-02 验证：Clang/OpenGL、Vulkan、D3D12、ASan+UB
 16个 `AnimationLayer` 直接嵌入公开 `AnimBlendState`，没有动态分配；公开布局变化要求所有调用方整体重编译。高层override顺序、层15 additive与关节254逐层禁用、单槽crossfade及高层事件均有直接测试。locomotion可使用层14/15，姿态结果为 `2.625`；从层15开始会因需要层16而原子失败。
 
 Task 1五个新用例在旧8层实现上全部RED，最终直接animation **56/56**、locomotion **8/8**。Task 2五项独立生产变异均RED并精确恢复，随后两项CTest **2/2 PASS**、四项focused **4/4 PASS**。当前交付仅是固定16层CPU混合容量；每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分及完整CryAnimation/CryENGINE parity继续开放。
+
+## 补充（2026-12-28）：阶段C的整层关节遮罩
+
+`b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333` 在既有16层、255关节状态上新增 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`。有效层为 **0–15**、有效关节为 **0–254**；成功返回 `true`，按 `value & 1u` 将0/2写为禁用、1/3写为启用，仅覆盖当前 `bone_count` 项并保留容量尾部。空骨架成功且状态不变；NULL或越界层返回 `false`，拒绝发生在任何写入之前，完整状态保持原子性。
+
+该入口复用既有逐层启用数组，公开struct布局不变，也不改变旧逐关节API。整层启用位继续与旧64位 `bone_mask` 逻辑与，且只修改目标层。直接姿态断言覆盖关节0/63/64/254的禁用后 **0/0/0/0**、启用后 **4/6/8/10**、旧mask仅选bit 0时 **4/0/8/10**，并验证相邻层14的关节1保持 **12**。六项安全变异均RED后恢复，最终focused **4/4 PASS**、直接animation **58/58**。
+
+每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分及完整CryAnimation/CryENGINE parity继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

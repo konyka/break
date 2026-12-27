@@ -89,6 +89,7 @@
 | 远端载具视线段/AABB fallback | `8f8a4270` | `engine/apps/core_app/core_app.c` | `core_app_level_user_view_segment_aabb_allows(` | `test_core_app_level_users_vehicle` |
 | Cry兼容255关节容量 | `467bfb17` | `engine/src/animation/skeleton.h` | `#define SKELETON_MAX_JOINTS 255u` | `test_animation` |
 | Cry兼容16层CPU动画混合容量 | `7f2f1c39` | `engine/src/animation/animation.h` | `#define ANIM_MAX_LAYERS        16` | `test_animation` |
+| Cry兼容整层关节遮罩 | `b89a83e5` | `engine/src/animation/animation.h` | `anim_layer_set_all_joints_enabled` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -121,6 +122,8 @@
 证据补充（2026-12-28）：`7f2f1c39` 的16层CPU混合容量完成Task 3本地门禁。Clang **23.1.6** ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；默认全部目标和原30个 `fuzz_` 目标构建成功。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（720.14秒）**，新增注册 **0**；四个SKIP为D3D12依赖门及三个core_app NM能力合同。独立fuzz首轮因 `test_core_app_checkpoint_mutator` 有 `fuzz` 标签但未列入显式构建清单，实际为 **36 PASS + 1 Not Run / 37（6.71秒）**，未写成37/37。`43c7d09064f89b148da89dd8d49968f36b832581` 仅修正plan/brief清单，补建该目标后完整fuzz复跑 **37/37 PASS（6.65秒）**，七项合同 **7/7 PASS（199.43秒）**。每层FIFO/多动画队列、完整virtual-layer调度、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。
 
 推送与远端证据补充（2026-12-28）：最终HEAD `aed5126858cce3d62ebb1958301965f3caac09c4` 普通推送并与 `ls-remote` 核对一致，合并结果focused+七项合同 **11/11 PASS（203.39秒）**；最终HEAD archive `core_app` 构建成功、所选合同注册0，clean clone compat/config **2/2 PASS（196.77秒）**。主CI `52160200149` 为 `completed/failure`，精确 **22 success + 3 skipped + 3 cancelled + 0 failure job**；Windows Clang headless `161291098071` 的测试步骤中途取消，macOS Snowflake `161291098124` 与Metal `161291098159` 零步骤取消，相关完整验收不得计PASS。Windows D3D12 `52160200334` 和Proton `52162617958` 成功，实际合同/收据步骤完成，但不冒充16层实机GPU验收；该SHA未触发QUIC。FIFO、多动画队列、完整virtual-layer调度、QNX、`#326` 和完整CryENGINE parity保持开放。
+
+证据补充（2026-12-28）：`b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333` 交付 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`。有效层 **0–15** 返回 `true`，0/1/2/3按最低位写为0/1/0/1；只写当前 `bone_count` 个关节，容量有效索引 **0–254**，空骨架成功且状态不变，较小状态尾部保留。NULL或非法层返回 `false` 且完整状态原子不变。公开struct布局不变，整层位与旧mask逻辑与并隔离其他层；真实姿态验证层15禁用后关节0/63/64/254为0/0/0/0，启用后为4/6/8/10，旧mask仅选bit 0时为4/0/8/10，层14关节1保持12。Task 1 focused **4/4**、direct **58/58**；Task 2六项安全变异均RED并精确恢复，恢复后再次为 **4/4** 与 **58/58**。合同-only RED实际exit 1，唯一finding为缺本交付行，输出 **81 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **82 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **82 rows + 0 findings**，`git diff --check` 通过。每层FIFO、多动画队列、额外Cry权重、动态参考差分和完整CryAnimation/CryENGINE parity继续开放。
 
 ## 仍开放
 

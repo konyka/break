@@ -3681,3 +3681,11 @@ BANM/BSCN分别接受255/254并拒绝256/255；glTF保留源Scene、告警、Ske
 `AnimBlendState` 公开定长布局现包含16个 `AnimationLayer`，core_app及所有树内/外部调用方必须整体重编译；没有新增动态分配、core_app CLI或资产配置。直接测试覆盖高层override顺序、additive、单槽crossfade、事件及locomotion层14/15；从层15启动locomotion需要层16，因而原子失败。该容量交付不表示正式core_app关卡已经使用16层或包含新动画资产。
 
 恢复五项独立生产变异后，animation/locomotion两项CTest **2/2 PASS**，加入 `test_public_api_cpp20` 与 `test_core_app_lifecycle_locomotion` 的focused **4/4 PASS**；直接animation **56/56**、locomotion **8/8**。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分和完整CryAnimation/CryENGINE parity仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：整层关节遮罩的core_app兼容边界
+
+最终生产 `b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333` 新增 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`，复用16层各自的既有 `joint_enabled[255]`。非NULL状态的层 **0–15** 调用（含空骨架）均返回 `true`；0/1/2/3经低位归一化为0/1/0/1，只写当前 `bone_count` 个关节（容量索引 **0–254**），空骨架和较小状态的未用容量尾部不变。NULL或层16及更大索引原子失败并返回 `false`。
+
+本切片不改变 `AnimationLayer`/`AnimBlendState` 的公开struct布局，也不新增core_app CLI、资产配置或动态分配。旧mask与整层位逻辑与，其他层隔离；真实求值验证层15禁用后关节0/63/64/254均为0，启用后为4/6/8/10，旧mask仅选bit 0时为4/0/8/10，层14关节1始终为12。六项安全变异均RED并精确恢复，随后包含core_app生命周期与公共C++20的focused **4/4 PASS**、直接animation **58/58**。
+
+该CPU动画API交付不表示正式core_app关卡新增资产或改用整层遮罩。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分和完整CryAnimation/CryENGINE parity仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

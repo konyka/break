@@ -137,6 +137,7 @@ DELIVERED = (
     ('8f8a4270', '远端载具视线段/AABB fallback'),
     ('467bfb17', 'Cry兼容255关节容量'),
     ('7f2f1c39', 'Cry兼容16层CPU动画混合容量'),
+    ('b89a83e5', 'Cry兼容整层关节遮罩'),
 )
 OPEN = (
     'editor 的 aspect 接线',
