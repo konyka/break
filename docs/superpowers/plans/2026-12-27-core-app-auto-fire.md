@@ -214,6 +214,14 @@ cmake --build build-core-app-auto-fire-asan -j2 --target \
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 TMPDIR=/dev/shm \
   ctest --test-dir build-core-app-auto-fire-asan --output-on-failure --no-tests=error -j2 \
   -R '^(test_core_app_remote_input|test_core_app_remote_driver)$'
+report=$(mktemp /dev/shm/core-app-auto-fire-asan-report.XXXXXX)
+trap 'rm -f "$report"' EXIT
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 TMPDIR=/dev/shm \
+  ./build-core-app-auto-fire-asan/test_core_app_remote_driver --self-test "$report"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 TMPDIR=/dev/shm \
+  ./build-core-app-auto-fire-asan/test_core_app_remote_driver --prediction-view-self-test
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 TMPDIR=/dev/shm \
+  ./build-core-app-auto-fire-asan/test_core_app_remote_driver --prediction-context-self-test
 CC=clang CXX=clang++ cmake -S engine -B build-core-app-auto-fire-tsan \
   -DCMAKE_BUILD_TYPE=Debug -DBREAK_ENABLE_SNOWFLAKE=OFF \
   -DCORE_APP_ENABLE_NETWORK=OFF -DENGINE_RHI_BACKEND=opengl -DENGINE_USE_TSAN=ON
@@ -222,7 +230,7 @@ TSAN_OPTIONS=halt_on_error=1 ctest --test-dir build-core-app-auto-fire-tsan \
   --output-on-failure --no-tests=error -R '^test_core_app_remote_input$'
 ```
 
-ASan **2/2**、TSan **1/1**，无诊断。默认树构建全部目标和 30 个显式 fuzz targets，运行完整 CTest、独立 fuzz、七项合同：
+ASan+UBSan+LSan 的实际验收是 **remote_input CTest 1/1 + 三个 driver 直接自检各 exit 0**，TSan **1/1**，均无诊断。保留上述 driver 目标构建和原 CTest 选择器；该选择器及 `ctest -N` 只匹配 remote_input、`Total Tests: 1`，因为 `test_core_app_remote_driver` 在 CMake 中只有 `add_executable`、没有 `add_test`。不得写成 **2/2 CTest**，也不得为凑数新增注册而改变完整 **733** 总数。默认树构建全部目标和 30 个显式 fuzz targets，运行完整 CTest、独立 fuzz、七项合同：
 
 ```bash
 cmake --build build-core-app-auto-fire -j2

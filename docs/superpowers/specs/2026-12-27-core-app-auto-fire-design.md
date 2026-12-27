@@ -98,7 +98,22 @@ flowchart TD
 
 ### 最终门禁与文档
 
-focused、ASan+UBSan+LSan、纯库适用 TSan、默认全部目标、733 项完整 CTest、独立 fuzz、七项合同、独立审查、archive/clean Git checkout。台账预计 **75→76 delivered**，开放行数不变；通用非零冷却自动武器仍明确开放。普通推送后按实际记录远端结果。
+focused、纯库适用 TSan、默认全部目标、733 项完整 CTest、独立 fuzz、七项合同、独立审查、archive/clean Git checkout 均按既定范围执行。ASan+UBSan+LSan 保留 `test_core_app_remote_input test_core_app_remote_driver` 两目标构建及原 CTest 选择器 `^(test_core_app_remote_input|test_core_app_remote_driver)$`。`test_core_app_remote_driver` 在 CMake 中只有 `add_executable`、没有 `add_test`，所以该选择器的实际合同是 **remote_input CTest 1/1**，不是 2/2；不得为凑数新增 CTest 注册而改变 733 总数。
+
+driver 的 sanitizer 验收由以下三个既有直接自检补足，三条命令均须 exit 0，`--self-test` 使用临时 report 并在结束时删除：
+
+```bash
+report=$(mktemp /dev/shm/core-app-auto-fire-asan-report.XXXXXX)
+trap 'rm -f "$report"' EXIT
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 TMPDIR=/dev/shm \
+  ./build-core-app-auto-fire-asan/test_core_app_remote_driver --self-test "$report"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 TMPDIR=/dev/shm \
+  ./build-core-app-auto-fire-asan/test_core_app_remote_driver --prediction-view-self-test
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1 TMPDIR=/dev/shm \
+  ./build-core-app-auto-fire-asan/test_core_app_remote_driver --prediction-context-self-test
+```
+
+ASan+UBSan+LSan 的 remote_input **1/1** 与三个直接自检均无诊断，纯库 TSan **1/1**。台账预计 **75→76 delivered**，开放行数不变；通用非零冷却自动武器仍明确开放。普通推送后按实际记录远端结果。
 
 ## 非目标
 
