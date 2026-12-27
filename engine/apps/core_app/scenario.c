@@ -392,6 +392,26 @@ static bool level_user_buttons(const char *token, u32 *out) {
     return true;
 }
 
+static bool level_user_view(const char *flags_token, const char *x_token, const char *y_token,
+                            const char *z_token, CoreAppLevelUserIntent *intent) {
+    u64 flags = 0u;
+    const char *const direction_tokens[3] = {x_token, y_token, z_token};
+    if (!decimal_u64(flags_token, UINT32_MAX, &flags) ||
+        (flags != 0u && flags != CORE_APP_LEVEL_USER_VIEW_REQUIRED &&
+         flags != (CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID))) {
+        return false;
+    }
+    intent->view_flags = (u32)flags;
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        u64 value = 0u;
+        u32 bits;
+        if (!decimal_u64(direction_tokens[axis], UINT32_MAX, &value)) return false;
+        bits = (u32)value;
+        memcpy(&intent->view_direction[axis], &bits, sizeof(bits));
+    }
+    return true;
+}
+
 /* One line without its newline, bytes counted rather than strlen'd so an
  * embedded NUL is a hard error. False means malformed input (overlong line,
  * NUL) or a read error; *out_eof is set only when the file ended before any
@@ -455,7 +475,7 @@ static CoreAppScenarioStatus level_user_stream_next_inner(CoreAppLevelUserLogStr
     if (stream->eof) return CORE_APP_SCENARIO_OK;
     for (;;) {
         char buffer[CORE_APP_SCENARIO_MAX_LINE + 2u];
-        char *tokens[8];
+        char *tokens[12];
         char *token;
         u32 token_count = 0u;
         u64 generation = 0u;
@@ -487,14 +507,14 @@ static CoreAppScenarioStatus level_user_stream_next_inner(CoreAppLevelUserLogStr
         token = buffer;
         for (;;) {
             char *space = strchr(token, ' ');
-            if (token_count == 8u) return CORE_APP_SCENARIO_INVALID;
+            if (token_count == 12u) return CORE_APP_SCENARIO_INVALID;
             tokens[token_count++] = token;
             if (!space) break;
             *space = '\0';
             token = space + 1;
         }
         memset(&entry, 0, sizeof(entry));
-        if ((token_count != 7u && token_count != 8u) ||
+        if ((token_count != 7u && token_count != 8u && token_count != 12u) ||
             !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
             generation == 0u || !decimal_u64(tokens[1], UINT32_MAX, &tick) || tick == 0u ||
             !decimal_u64(tokens[2], CORE_APP_LEVEL_USERS_MAX - 1u, &slot) ||
@@ -502,8 +522,9 @@ static CoreAppScenarioStatus level_user_stream_next_inner(CoreAppLevelUserLogStr
             entry.intent.session == 0u || !decimal_u64(tokens[4], 1u, &has_input) ||
             !level_user_accel(tokens[5], &entry.intent.ax) ||
             !level_user_accel(tokens[6], &entry.intent.ay) ||
-            (token_count == 8u &&
-             !level_user_buttons(tokens[7], &entry.intent.buttons))) {
+            (token_count >= 8u && !level_user_buttons(tokens[7], &entry.intent.buttons)) ||
+            (token_count == 12u &&
+             !level_user_view(tokens[8], tokens[9], tokens[10], tokens[11], &entry.intent))) {
             return CORE_APP_SCENARIO_INVALID;
         }
         if (stream->entry_count > 0u &&
@@ -589,7 +610,7 @@ CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size
         const char *newline = memchr(cursor, '\n', (usize)(end - cursor));
         usize length;
         char buffer[CORE_APP_SCENARIO_MAX_LINE + 1u];
-        char *tokens[8];
+        char *tokens[12];
         char *token;
         u32 token_count = 0u;
         u64 generation = 0u;
@@ -616,14 +637,14 @@ CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size
         token = buffer;
         for (;;) {
             char *space = strchr(token, ' ');
-            if (token_count == 8u) goto invalid;
+            if (token_count == 12u) goto invalid;
             tokens[token_count++] = token;
             if (!space) break;
             *space = '\0';
             token = space + 1;
         }
         memset(&entry, 0, sizeof(entry));
-        if ((token_count != 7u && token_count != 8u) ||
+        if ((token_count != 7u && token_count != 8u && token_count != 12u) ||
             !decimal_u64(tokens[0], UINT64_MAX, &generation) ||
             generation == 0u || !decimal_u64(tokens[1], UINT32_MAX, &tick) || tick == 0u ||
             !decimal_u64(tokens[2], CORE_APP_LEVEL_USERS_MAX - 1u, &slot) ||
@@ -631,8 +652,9 @@ CoreAppScenarioStatus core_app_level_user_log_parse(const char *text, usize size
             entry.intent.session == 0u || !decimal_u64(tokens[4], 1u, &has_input) ||
             !level_user_accel(tokens[5], &entry.intent.ax) ||
             !level_user_accel(tokens[6], &entry.intent.ay) ||
-            (token_count == 8u &&
-             !level_user_buttons(tokens[7], &entry.intent.buttons))) {
+            (token_count >= 8u && !level_user_buttons(tokens[7], &entry.intent.buttons)) ||
+            (token_count == 12u &&
+             !level_user_view(tokens[8], tokens[9], tokens[10], tokens[11], &entry.intent))) {
             goto invalid;
         }
         if (parsed.entry_count > 0u &&

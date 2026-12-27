@@ -5610,6 +5610,15 @@ static u32 net_level_user_intents(void *user, u32 tick, CoreAppLevelUserIntent *
         intent->slot = i;
         intent->flags = CORE_APP_LEVEL_USER_PRESENT;
         intent->session = t->session_ids[i];
+        if (t->world_client_view) {
+            CoreAppNetClientViewSnapshot snapshot;
+            intent->view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED;
+            if (core_app_net_transport_client_view_snapshot(t, i, &snapshot) == BREAK_RUNTIME_OK &&
+                snapshot.valid) {
+                intent->view_flags |= CORE_APP_LEVEL_USER_VIEW_VALID;
+                memcpy(intent->view_direction, snapshot.direction, sizeof(intent->view_direction));
+            }
+        }
         if (t->level_user_count[i] != 0u) {
             const u8 *input = t->level_user_inputs[i][t->level_user_head[i]];
             intent->flags |= CORE_APP_LEVEL_USER_HAS_INPUT;

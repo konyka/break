@@ -9405,6 +9405,150 @@ static bool deliver_level_user_input(AspectTransportFixture *fixture, BreakConne
     return deliver_level_user_input_axes(fixture, key, tick, sequence, 1, 0, 0);
 }
 
+TEST(level_user_intents_carry_current_authoritative_view) {
+    AspectTransportFixture disabled;
+    AspectTransportFixture fixture;
+    CoreAppLevelUserIntent intent;
+    CoreAppNetClientViewSnapshot snapshot;
+    const BreakConnectionKey key_a = 0x6e91u;
+    const BreakConnectionKey key_b = 0x6e92u;
+    f32 previous[3];
+    int slot_a;
+    int slot_b;
+
+    ASSERT_TRUE(level_users_start(&disabled, "core_app_level_user_view_disabled.port") &&
+                world_fixture_open(&disabled, key_a) && world_fixture_welcome(&disabled, key_a) &&
+                core_app_net_transport_prediction_open_for_test(disabled.transport, key_a));
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(disabled.hooks.level_user_intents(disabled.hooks.user, 1u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags, 0u);
+    ASSERT_EQ(intent.view_direction[0], 0.0f);
+    ASSERT_EQ(intent.view_direction[1], 0.0f);
+    ASSERT_EQ(intent.view_direction[2], 0.0f);
+    ASSERT_TRUE(transport_fixture_destroy(&disabled));
+    aspect_fixture_dispose(&disabled);
+
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.level_users = true;
+    fixture.config.world_client_view = true;
+    ASSERT_TRUE(world_fixture_start_with(&fixture, "core_app_level_user_view.port", true, false) &&
+                world_fixture_open(&fixture, key_a) && world_fixture_welcome(&fixture, key_a) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_a));
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(slot_a >= 0);
+
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 1u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags, CORE_APP_LEVEL_USER_VIEW_REQUIRED);
+    ASSERT_EQ(intent.view_direction[0], 0.0f);
+    ASSERT_EQ(intent.view_direction[1], 0.0f);
+    ASSERT_EQ(intent.view_direction[2], 0.0f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 0u));
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 2u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags, CORE_APP_LEVEL_USER_VIEW_REQUIRED);
+    ASSERT_EQ(intent.view_direction[0], 0.0f);
+    ASSERT_EQ(intent.view_direction[1], 0.0f);
+    ASSERT_EQ(intent.view_direction[2], 0.0f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, (u32)(i32)-8192));
+    ASSERT_TRUE(deliver_level_user_input_axes(&fixture, key_a, 1u, 1u, 3, -2, 0));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 3u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.flags, CORE_APP_LEVEL_USER_PRESENT | CORE_APP_LEVEL_USER_HAS_INPUT);
+    ASSERT_EQ(intent.ax, 3);
+    ASSERT_EQ(intent.ay, -2);
+    ASSERT_EQ(intent.view_flags,
+              CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID);
+    ASSERT_EQ(intent.view_direction[0], snapshot.direction[0]);
+    ASSERT_EQ(intent.view_direction[1], snapshot.direction[1]);
+    ASSERT_EQ(intent.view_direction[2], snapshot.direction[2]);
+    memcpy(previous, intent.view_direction, sizeof(previous));
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 14565u));
+    world_fixture_tick(&fixture);
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 4u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags,
+              CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID);
+    ASSERT_EQ(intent.view_direction[0], previous[0]);
+    ASSERT_EQ(intent.view_direction[1], previous[1]);
+    ASSERT_EQ(intent.view_direction[2], previous[2]);
+
+    core_app_net_transport_world_close_for_test(fixture.transport, key_a);
+    world_fixture_tick(&fixture);
+    core_app_net_transport_world_disconnect_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(world_fixture_open(&fixture, key_b) && world_fixture_welcome(&fixture, key_b) &&
+                core_app_net_transport_prediction_open_for_test(fixture.transport, key_b));
+    slot_b = core_app_net_transport_world_slot_for_test(fixture.transport, key_b);
+    ASSERT_EQ(slot_b, slot_a);
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 5u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags, CORE_APP_LEVEL_USER_VIEW_REQUIRED);
+    ASSERT_EQ(intent.view_direction[0], 0.0f);
+    ASSERT_EQ(intent.view_direction[1], 0.0f);
+    ASSERT_EQ(intent.view_direction[2], 0.0f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 19u, 49152u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_b, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 6u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags,
+              CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID);
+    ASSERT_EQ(intent.view_direction[0], snapshot.direction[0]);
+    ASSERT_EQ(intent.view_direction[1], snapshot.direction[1]);
+    ASSERT_EQ(intent.view_direction[2], snapshot.direction[2]);
+
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 7u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags, CORE_APP_LEVEL_USER_VIEW_REQUIRED);
+    ASSERT_EQ(intent.view_direction[0], 0.0f);
+    ASSERT_EQ(intent.view_direction[1], 0.0f);
+    ASSERT_EQ(intent.view_direction[2], 0.0f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 19u, 0u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 20u, (u32)(i32)-8192));
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_b, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.level_generation, 10u);
+    memset(&intent, 0xa5, sizeof(intent));
+    ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 8u, &intent, 1u), 1u);
+    ASSERT_EQ(intent.view_flags,
+              CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID);
+    ASSERT_EQ(intent.view_direction[0], snapshot.direction[0]);
+    ASSERT_EQ(intent.view_direction[1], snapshot.direction[1]);
+    ASSERT_EQ(intent.view_direction[2], snapshot.direction[2]);
+
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 TEST(level_users_queue_drops_the_newest_input) {
     AspectTransportFixture fixture;
     const BreakConnectionKey key_a = 0x6f01u;
@@ -13246,6 +13390,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_states_fill_the_slot_components);
     RUN_TEST(level_users_disabled_keeps_the_slot_schema);
     RUN_TEST(level_users_character_snapshots_follow_committed_ticks);
+    RUN_TEST(level_user_intents_carry_current_authoritative_view);
     RUN_TEST(level_users_queue_drops_the_newest_input);
     RUN_TEST(level_users_invalid_input_cannot_be_committed);
     RUN_TEST(level_users_third_axis_carries_the_interact_button);

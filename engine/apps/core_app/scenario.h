@@ -96,11 +96,16 @@ CoreAppScenarioStatus core_app_scenario_load(const char *path,
 /* Level user input log (--level-users-record / --level-users-replay). Text:
  * the first line is exactly "core-app-level-users 1", then one line per
  * present slot per tick, "<generation> <tick> <slot> <session> <has_input>
- * <ax> <ay>", single spaces, optional CR before LF, no blank or comment
- * lines. generation and session are non-zero u64, tick is a non-zero u32,
- * slot is below CORE_APP_LEVEL_USERS_MAX, has_input is 0 or 1 and ax, ay are
- * within +-CORE_APP_PREDICTION_MAX_ACCEL. (generation, tick) never decreases
- * and slots strictly ascend within one (generation, tick). */
+ * <ax> <ay> [<buttons> [<view_flags> <view_x_bits> <view_y_bits>
+ * <view_z_bits>]]", with exactly 7, 8 or 12 fields, single spaces, optional
+ * CR before LF, no blank or comment lines. generation and session are
+ * non-zero u64, tick is a non-zero u32, slot is below
+ * CORE_APP_LEVEL_USERS_MAX, has_input is 0 or 1 and ax, ay are within
+ * +-CORE_APP_PREDICTION_MAX_ACCEL. buttons is 0 or 1. view_flags is 0, 1 or
+ * 3 and each direction component is its f32 bit pattern as a decimal u32;
+ * legacy 7/8-field lines have zero view flags and direction. (generation,
+ * tick) never decreases and slots strictly ascend within one (generation,
+ * tick). */
 #define CORE_APP_LEVEL_USER_LOG_MAX_BYTES (64u * 1024u)
 #define CORE_APP_LEVEL_USER_LOG_MAX_ENTRIES 4096u
 

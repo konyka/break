@@ -3429,7 +3429,7 @@ TEST(level_users_record_replays_to_the_same_trace) {
     ASSERT_NOT_NULL(fgets(line, (int)sizeof(line), record));
     ASSERT_STR_EQ(line, "core-app-level-users 1\n");
     ASSERT_NOT_NULL(fgets(line, (int)sizeof(line), record));
-    ASSERT_TRUE(strstr(line, " 1 2 5 1 3 8 0\n") != NULL);
+    ASSERT_TRUE(strstr(line, " 1 2 5 1 3 8 0 0 0 0 0\n") != NULL);
     fclose(record);
     memset(&probe, 0, sizeof(probe));
     memset(&run, 0, sizeof(run));
@@ -5274,6 +5274,169 @@ static const char *level_stream_file(const char *name, const void *bytes, usize 
     }
     if (fclose(file) != 0) return NULL;
     return path;
+}
+
+static u32 level_user_view_test_bits(f32 value) {
+    u32 bits = 0u;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+static void level_user_view_assert_rejected_in_both(const char *text) {
+    char path[512];
+    CoreAppLevelUserLog log;
+    CoreAppLevelUserLogStream stream;
+    CoreAppLevelUserLogEntry entry;
+    bool has = false;
+    memset(&log, 0, sizeof(log));
+    ASSERT_EQ(parse_level_log(text, &log), CORE_APP_SCENARIO_INVALID);
+    ASSERT_EQ(log.entry_count, 0u);
+    ASSERT_TRUE(log.entries == NULL);
+    ASSERT_NOT_NULL(level_stream_file("core_app_level_view_rejected", text, strlen(text), path,
+                                      sizeof(path)));
+    ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
+    {
+        CoreAppScenarioStatus status;
+        do {
+            status = core_app_level_user_log_stream_next(&stream, &entry, &has);
+        } while (status == CORE_APP_SCENARIO_OK && has);
+        ASSERT_EQ(status, CORE_APP_SCENARIO_INVALID);
+    }
+    ASSERT_FALSE(has);
+    core_app_level_user_log_stream_close(&stream);
+    (void)remove(path);
+}
+
+TEST(level_user_view_log_roundtrip_preserves_bits_and_legacy) {
+    static const char text[] =
+        "core-app-level-users 1\n"
+        "1 5 0 77 1 -8 8\n"
+        "1 5 1 78 0 0 0 1\n"
+        "1 5 2 79 1 2 -3 1 3 3204448256 1056964608 3207922931\n";
+    static const u32 expected_bits[3] = {0xbf000000u, 0x3f000000u, 0xbf3504f3u};
+    char path[512];
+    CoreAppLevelUserLog log;
+    CoreAppLevelUserLogStream stream;
+    CoreAppLevelUserLogEntry entry;
+    bool has = false;
+    memset(&log, 0, sizeof(log));
+    ASSERT_EQ(parse_level_log(text, &log), CORE_APP_SCENARIO_OK);
+    ASSERT_EQ(log.entry_count, 3u);
+    for (u32 i = 0u; i < 2u; ++i) {
+        ASSERT_EQ(log.entries[i].intent.view_flags, 0u);
+        ASSERT_EQ(log.entries[i].intent.view_direction[0], 0.0f);
+        ASSERT_EQ(log.entries[i].intent.view_direction[1], 0.0f);
+        ASSERT_EQ(log.entries[i].intent.view_direction[2], 0.0f);
+    }
+    ASSERT_EQ(log.entries[2].intent.view_flags,
+              CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID);
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_EQ(level_user_view_test_bits(log.entries[2].intent.view_direction[axis]),
+                  expected_bits[axis]);
+    }
+
+    ASSERT_NOT_NULL(level_stream_file("core_app_level_view_roundtrip", text, strlen(text), path,
+                                      sizeof(path)));
+    ASSERT_EQ(core_app_level_user_log_stream_open(path, &stream), CORE_APP_SCENARIO_OK);
+    for (u32 i = 0u; i < 3u; ++i) {
+        const CoreAppLevelUserLogEntry *whole = &log.entries[i];
+        ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has),
+                  CORE_APP_SCENARIO_OK);
+        ASSERT_TRUE(has);
+        ASSERT_EQ(entry.generation, whole->generation);
+        ASSERT_EQ(entry.tick, whole->tick);
+        ASSERT_EQ(entry.intent.slot, whole->intent.slot);
+        ASSERT_EQ(entry.intent.flags, whole->intent.flags);
+        ASSERT_EQ(entry.intent.session, whole->intent.session);
+        ASSERT_EQ(entry.intent.ax, whole->intent.ax);
+        ASSERT_EQ(entry.intent.ay, whole->intent.ay);
+        ASSERT_EQ(entry.intent.buttons, whole->intent.buttons);
+        ASSERT_EQ(entry.intent.view_flags, whole->intent.view_flags);
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            ASSERT_EQ(level_user_view_test_bits(entry.intent.view_direction[axis]),
+                      level_user_view_test_bits(whole->intent.view_direction[axis]));
+        }
+    }
+    ASSERT_EQ(core_app_level_user_log_stream_next(&stream, &entry, &has), CORE_APP_SCENARIO_OK);
+    ASSERT_FALSE(has);
+    core_app_level_user_log_stream_close(&stream);
+    (void)remove(path);
+    core_app_level_user_log_clear(&log);
+}
+
+TEST(level_user_view_intent_validation_rejects_malformed) {
+    static const char *const rejected_logs[] = {
+        "core-app-level-users 1\n1 1 0 1 1 0 0 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 0 0 3 0 0\n",
+        "core-app-level-users 1\n"
+        "1 1 0 1 1 0 0 0 3 3204448256 1056964608 3207922931 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 0 0 2 0 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 0 0 4 0 0 0\n",
+        "core-app-level-users 1\n1 1 0 1 1 0 0 0 4294967296 0 0 0\n",
+        "core-app-level-users 1\n"
+        "1 1 1 1 0 0 0 0 0 0 0 0\n"
+        "1 1 0 2 0 0 0 0 0 0 0 0\n"
+    };
+    SimFixture fixture;
+    CoreAppLevelUsers users;
+    CoreAppLevelUserEvents events;
+    CoreAppLevelUserIntent accepted[5];
+    CoreAppLevelUserIntent malformed[9];
+    ASSERT_TRUE(level_users_fixture(&fixture, &users));
+    for (u32 i = 0u; i < 5u; ++i) accepted[i] = level_intent(i, i + 1u, 0, 0);
+    accepted[1].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED;
+    accepted[2].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    accepted[2].view_direction[0] = -0.5f;
+    accepted[2].view_direction[1] = 0.5f;
+    accepted[2].view_direction[2] = -0.707106781f;
+    accepted[3].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    accepted[3].view_direction[0] = 1.00005f;
+    accepted[4].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    accepted[4].view_direction[0] = 0.99995f;
+    ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, accepted, 5u, &events),
+              BREAK_RUNTIME_OK);
+    ASSERT_EQ(events.rejected, 0u);
+    ASSERT_EQ(events.applied_count, 5u);
+    ASSERT_EQ(events.join_count, 5u);
+    for (u32 i = 0u; i < 5u; ++i) {
+        ASSERT_EQ(events.applied[i].view_flags, accepted[i].view_flags);
+        for (u32 axis = 0u; axis < 3u; ++axis) {
+            ASSERT_EQ(level_user_view_test_bits(events.applied[i].view_direction[axis]),
+                      level_user_view_test_bits(accepted[i].view_direction[axis]));
+        }
+    }
+
+    for (u32 i = 0u; i < 9u; ++i) malformed[i] = level_intent(0u, 9u, 0, 0);
+    malformed[0].view_flags = CORE_APP_LEVEL_USER_VIEW_VALID;
+    malformed[1].view_flags = 4u;
+    malformed[2].view_direction[0] = 1.0f;
+    malformed[3].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED;
+    malformed[3].view_direction[1] = -0.5f;
+    malformed[4].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    malformed[4].view_direction[0] = NAN;
+    malformed[5].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    malformed[5].view_direction[1] = INFINITY;
+    malformed[6].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    malformed[6].view_direction[2] = -INFINITY;
+    malformed[7].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    malformed[7].view_direction[0] = 1.0f;
+    malformed[7].view_direction[1] = 1.0f;
+    malformed[8].view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    malformed[8].view_direction[0] = 1.0002f;
+    for (u32 i = 0u; i < 9u; ++i) {
+        ASSERT_EQ(core_app_level_users_reset(&users, vec3(0.0f, 0.5f, 0.0f)), BREAK_RUNTIME_OK);
+        ASSERT_EQ(core_app_level_users_apply(&users, fixture.physics, &malformed[i], 1u, &events),
+                  BREAK_RUNTIME_OK);
+        ASSERT_EQ(events.rejected, 1u);
+        ASSERT_EQ(events.applied_count, 0u);
+        ASSERT_EQ(events.join_count, 0u);
+        ASSERT_EQ(events.state_count, 0u);
+        ASSERT_FALSE(users.slots[0].live);
+    }
+    for (u32 i = 0u; i < sizeof(rejected_logs) / sizeof(rejected_logs[0]); ++i) {
+        level_user_view_assert_rejected_in_both(rejected_logs[i]);
+    }
+    sim_fixture_dispose(&fixture);
 }
 
 TEST(level_user_log_stream_validates_lines_and_latches_failures) {
@@ -7279,6 +7442,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(level_users_replay_rejects_stale_entries);
     RUN_TEST(level_users_replay_rejects_unconsumed_entries);
     RUN_TEST(level_users_replay_streams_beyond_the_whole_file_cap);
+    RUN_TEST(level_user_view_log_roundtrip_preserves_bits_and_legacy);
+    RUN_TEST(level_user_view_intent_validation_rejects_malformed);
     RUN_TEST(level_user_log_stream_validates_lines_and_latches_failures);
     RUN_TEST(bad_input_bindings_keep_an_existing_level_user_record);
     RUN_TEST(simulation_bindings_asset_replaces_the_named_action);

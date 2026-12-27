@@ -4124,6 +4124,12 @@ static BreakRuntimeError app_trace_level_user_items(CoreApp *app, u32 tick) {
     return BREAK_RUNTIME_OK;
 }
 
+static u32 app_level_user_view_bits(f32 value) {
+    u32 bits = 0u;
+    memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
 /* Gathers this tick's intents from the network hook or the replay log,
  * applies them and records exactly the ones the table kept. */
 static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
@@ -4177,10 +4183,15 @@ static BreakRuntimeError app_tick_level_users(CoreApp *app, u32 tick) {
         bool written = true;
         for (u32 i = 0u; i < events->applied_count; ++i) {
             const CoreAppLevelUserIntent *intent = &events->applied[i];
-            if (fprintf(app->level_users_record, "%" PRIu64 " %u %u %" PRIu64 " %u %d %d %u\n",
+            if (fprintf(app->level_users_record,
+                        "%" PRIu64 " %u %u %" PRIu64 " %u %d %d %u %u %u %u %u\n",
                         level->generation, tick, intent->slot, intent->session,
                         (intent->flags & CORE_APP_LEVEL_USER_HAS_INPUT) != 0u ? 1u : 0u,
-                        (int)intent->ax, (int)intent->ay, (unsigned)intent->buttons) < 0) {
+                        (int)intent->ax, (int)intent->ay, (unsigned)intent->buttons,
+                        (unsigned)intent->view_flags,
+                        (unsigned)app_level_user_view_bits(intent->view_direction[0]),
+                        (unsigned)app_level_user_view_bits(intent->view_direction[1]),
+                        (unsigned)app_level_user_view_bits(intent->view_direction[2])) < 0) {
                 written = false;
             }
         }

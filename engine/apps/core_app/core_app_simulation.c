@@ -274,6 +274,22 @@ static bool level_user_accel_valid(i32 value) {
     return value >= -CORE_APP_PREDICTION_MAX_ACCEL && value <= CORE_APP_PREDICTION_MAX_ACCEL;
 }
 
+static bool level_user_view_valid(const CoreAppLevelUserIntent *intent) {
+    const u32 flags = intent->view_flags;
+    const f32 x = intent->view_direction[0];
+    const f32 y = intent->view_direction[1];
+    const f32 z = intent->view_direction[2];
+    if (flags != 0u && flags != CORE_APP_LEVEL_USER_VIEW_REQUIRED &&
+        flags != (CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID)) {
+        return false;
+    }
+    if ((flags & CORE_APP_LEVEL_USER_VIEW_VALID) == 0u) {
+        return x == 0.0f && y == 0.0f && z == 0.0f;
+    }
+    return isfinite(x) && isfinite(y) && isfinite(z) &&
+           fabsf(sqrtf(x * x + y * y + z * z) - 1.0f) <= 1e-4f;
+}
+
 BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,
                                              const CoreAppLevelUserIntent *intents, u32 count,
                                              CoreAppLevelUserEvents *events) {
@@ -293,7 +309,8 @@ BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWo
         if (intent->slot >= CORE_APP_LEVEL_USERS_MAX || (have_slot && intent->slot <= last_slot) ||
             (present && intent->session == 0u) || !level_user_accel_valid(intent->ax) ||
             !level_user_accel_valid(intent->ay) ||
-            (intent->buttons & ~CORE_APP_LEVEL_USER_BUTTON_INTERACT) != 0u) {
+            (intent->buttons & ~CORE_APP_LEVEL_USER_BUTTON_INTERACT) != 0u ||
+            !level_user_view_valid(intent)) {
             events->rejected++;
             continue;
         }
