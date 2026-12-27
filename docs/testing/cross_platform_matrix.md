@@ -831,3 +831,19 @@ identity-directory 测试证书现在 30 天有效，每次构建都会检查一
 | MinGW GCC Debug / OpenGL | **583 项 = 577 PASS + 6 条件 SKIP + 0 FAIL（1373.38 秒）** | 串行构建、完整 CTest；包含 Win32 剪贴板、OpenGL core_app、两个 archive 契约和 32 项 fuzz smoke |
 | 根项目 / Clang Ninja | `test_framework_runtime_build_contract` **1/1 PASS（83.41 秒）** | 新建 `build-framework-contract` 配置并实际构建、运行，不以根目录未配置时的 No tests 充当通过 |
 | 合并 `9487a0da` 后的增量（merge `3f708c49`） | Clang、MSVC、MinGW 受影响交集各 **14/14 PASS**；根契约 **1/1（79.32 秒）**；原 Vulkan/Win32 场景 **7/7（21.92 秒）** | 覆盖 Aspect、网络生命周期、路径变更、原 GPU 失败与新设备丢失回归。`test_break_net_adapter` 因 `BREAK_ENABLE_SNOWFLAKE=OFF` 未注册；`test_fork_deadline`、`test_mypal_screen_ipc` 是 POSIX 专用，未把这些未执行项计为通过 |
+
+## 2026-12-27：`3afd88ef` Windows 增量复核
+
+从 `61dc2084` 快进同步 45 个提交至 `3afd88efea7c08318eb6f29b87b8343a0797aa76`，所有远程分支均已 fetch。改动审查范围为武器/弹丸射程、Aspect 基线和跨 Store 状态，以及对应测试。
+
+| 验证 | 实际结果 |
+|---|---|
+| Clang 受影响构建与测试 | **9/9 PASS**：武器、战斗、弹丸、Aspect、core_app 网络、公开 C++ API、状态文档 |
+| MSVC 受影响构建与测试 | **9/9 PASS**，同上；覆盖新增武器描述字段的初始化兼容性 |
+| MinGW 受影响构建与测试 | **9/9 PASS**，同上；无新的 GCC 编译或路径错误 |
+| Clang/Vulkan 完整 CTest | **553 项 = 546 PASS + 7 条件 SKIP + 0 FAIL（630.11 秒）**；含 Vulkan FS6、core_app、swapchain bench 和设备丢失回归 |
+| 根框架构建契约 | **1/1 PASS（56.22 秒）** |
+
+`test_break_combat_session`、`test_core_app_net_transport`、`test_core_app_network_remote_aspect_level` 因本机 `BREAK_ENABLE_SNOWFLAKE=OFF` 未注册，不将这些真实会话场景计为通过。
+
+基线主 CI [run 51974046995](https://github.com/konyka/break/actions/runs/51974046995) 为 **22 success + 3 skipped + 3 cancelled + 0 failure**。取消项为 macOS Redis、macOS Cocoa+MoltenVK、iOS Simulator，均 `steps=[]`，未进入编译或测试。Windows D3D12 [run 51974046975](https://github.com/konyka/break/actions/runs/51974046975) 和 Proton [run 51976560275](https://github.com/konyka/break/actions/runs/51976560275) 均成功。本记录提交后的工作流结果以实际执行状态为准。
