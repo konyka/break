@@ -112,7 +112,7 @@ flowchart TD
 - 原超距 tick1=0、enter60=1、exit70=1、enter80=0、enter90=1、100 行和 101 quit 全部不变；旧 legacy 五事件不变。
 - 新增直接几何断言使用与录像完全相同的 eye/chassis/direction bits，证明这是 box fallback 而非伪装的 dot 成功。
 - 同一既有 CTest 运行 legacy+view，不新增 CTest，注册总数保持 **734**；既有正式 remote vehicle-view 回路继续通过。
-- 变异“不接 fallback”“fallback 允许 invalid”“dot 失败后直接允许”“用未旋转 AABB”“reach 后移”分别 RED 并恢复。
+- 变异“不接 fallback”“fallback 允许 invalid”“dot 失败后直接允许”“用未旋转 AABB”“删除 reach 条件”分别 RED 并恢复。
 
 ### Task 3：文档、审查与完整门禁
 
