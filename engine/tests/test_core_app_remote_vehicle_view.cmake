@@ -1,4 +1,4 @@
-foreach(var CORE_APP ASSET_DIR SERVER_SCENARIO SCENARIO WORK_DIR TLS_CERT TLS_KEY)
+foreach(var CORE_APP ASSET_DIR SERVER_SCENARIO SCENARIO WORK_DIR TLS_CERT TLS_KEY PYTHON SUPERVISOR)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "${var} is required")
     endif()
@@ -7,23 +7,13 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
 # Keep the short fixed-step server alive until the production remote drains.
-find_program(CORE_APP_REMOTE_VEHICLE_SH sh REQUIRED)
-set(server_pacing_script "${WORK_DIR}/pace_server.sh")
-file(WRITE "${server_pacing_script}" [=[
-#!/bin/sh
-"$@" &
-child=$!
-trap 'kill -KILL "$child" 2>/dev/null; wait "$child" 2>/dev/null; exit 1' HUP INT TERM
-while kill -STOP "$child" 2>/dev/null; do
-    sleep 0.001
-    if ! kill -CONT "$child" 2>/dev/null; then
-        break
-    fi
-    sleep 0.00005
-done
-wait "$child"
-]=])
-set(server_launch_prefix "${CORE_APP_REMOTE_VEHICLE_SH}" "${server_pacing_script}")
+if(NOT DEFINED REMOTE_VEHICLE_SUPERVISOR_TIMEOUT_MS)
+    set(REMOTE_VEHICLE_SUPERVISOR_TIMEOUT_MS 120000)
+endif()
+if(NOT "${REMOTE_VEHICLE_SUPERVISOR_TIMEOUT_MS}" MATCHES "^[1-9][0-9]*$" OR
+   REMOTE_VEHICLE_SUPERVISOR_TIMEOUT_MS GREATER 120000)
+    message(FATAL_ERROR "REMOTE_VEHICLE_SUPERVISOR_TIMEOUT_MS must be 1..120000")
+endif()
 set(client_runner "${CORE_APP_RUNNER}")
 
 function(run_remote_group name with_view out_trace)
@@ -37,7 +27,10 @@ function(run_remote_group name with_view out_trace)
         set(client_view 1)
     endif()
     execute_process(
-        COMMAND ${server_launch_prefix} ${CORE_APP_RUNNER} "${CORE_APP}" --render=record --audio=record --fixed-step
+        COMMAND "${PYTHON}" "${SUPERVISOR}"
+            --pid-prefix "${group_dir}/process"
+            --timeout-ms "${REMOTE_VEHICLE_SUPERVISOR_TIMEOUT_MS}" --
+            ${CORE_APP_RUNNER} "${CORE_APP}" --render=record --audio=record --fixed-step
             --assets "${ASSET_DIR}" --scenario "${SERVER_SCENARIO}"
             --trace "${group_dir}/server.trace"
             --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
@@ -49,7 +42,7 @@ function(run_remote_group name with_view out_trace)
             -DCLIENT_SCENARIO=${SCENARIO} -DCLIENT_LEVEL_USERS=1
             -DCLIENT_WORLD_CLIENT_VIEW=${client_view}
             -P ${CMAKE_CURRENT_LIST_DIR}/test_core_app_remote_launch.cmake
-        RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 180)
+        RESULTS_VARIABLE results OUTPUT_VARIABLE out ERROR_VARIABLE err TIMEOUT 150)
     list(LENGTH results result_count)
     if(NOT result_count EQUAL 2)
         message(FATAL_ERROR "${name}: missing server/client results: ${results}\n${out}\n${err}")

@@ -7123,6 +7123,8 @@ endif()
                 -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_vehicle_view
                 -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
                 -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -DPYTHON=${Python3_EXECUTABLE}
+                -DSUPERVISOR=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_vehicle_view_supervisor.py
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_vehicle_view.cmake)
         set_tests_properties(test_core_app_network_remote_vehicle_view PROPERTIES
             LABELS "network;snowflake;core_app;prediction" TIMEOUT 180)
