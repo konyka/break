@@ -3655,3 +3655,13 @@ Task 3 `a12e50d8` 使用真实 core_app server、正式 remote、TLS/AUTH-v2 和
 两处 fixture 证据修正均不放宽事件期望：离线 tick 60 的 +X 在实际几何下 dot 约 **-0.332**，改为 +Z 后约 **0.913**；正式 remote 首次鼠标改为 **0.1**，保留后续转向及 enter/exit 期望。完整 CInteractor、多候选、世界 AABB/AABB fallback、物理 LOS、BRCF 视角约束和共享 live World 不在本项；原“交互与视线”开放行保留。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：远端载具视线段/AABB fallback
+
+Task 1 `576f0ed7` 交付两个纯几何接口。`vehicle_chassis_world_aabb` 使用 chassis 的完整 position、half extent 和 orientation，将三个旋转局部轴投影到世界轴，得到旋转后的紧致世界 AABB；零四元数沿用 identity 约定，非法、负尺寸、溢出和非有限结果均失败并清零输出。`core_app_level_user_view_segment_aabb_allows` 使用眼位到 `eye + view_direction * 3 m` 的线段和六轴 SAT（生产 applied intent 已另行验证为近似单位向量）：三个盒轴及三个 `t×ld` 叉积轴都以严格 `>` 判定分离，无 epsilon、无除法。面/边/角接触与盒内起点算相交；三轴同时精确 `min==max` 的点盒、反向 bounds、NaN/Inf、非法 reach/方向和非有限中间值均拒绝，平面或线形退化盒仍走 SAT。
+
+真实生产 Task 2 `8f8a4270` 只接现有唯一 chassis 的 remote enter，顺序固定为 **reach → 中心 dot → box**。原 3 m 水平 reach 先短路；严格中心 `dot > 0.8` 成功立即允许，不再被 AABB 否决。只有 dot 失败且 applied intent 精确为 REQUIRED|VALID 时才计算世界 AABB 并测试线段；任一步失败都 fail-closed。legacy 已由原 dot helper 放行，REQUIRED/no-VALID 和缺 applied intent 不进入 fallback。local enter、所有 exit、驾驶、session leave、车辆物理和原 12 字段 record/replay 均不变。
+
+录像 fixture 只把 tick60–69 的方向改为 bits **3210656048 1050693244 1052966569**；相同 eye/chassis 下目标在盒内但非中心，目标距离 **1.837998**，中心 dot **0.710799**，所以旧 dot helper 为 false 而新 segment helper 为 true。原 tick1=0、enter60=1、exit70=1、enter80=0、enter90=1、100 条数据记录及 101 quit 全部不变，legacy 五事件也不变。
+
+本项不交付完整 Interactor、多候选排序、物理遮挡 LOS、OBB/render bounds、BRCF 视角约束或共享 live World；原“交互与视线”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

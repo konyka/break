@@ -943,3 +943,11 @@ AOI 退休另区分 baseline attempted 与完整成功：任何基线分片进�
 Cry 参考仅用于当前窄门：`CInteractor` 的 `"p"` 邻近查询与 `dotToItem > bestDotResult`。这不交付完整 Interactor、多候选优先级、世界 AABB/AABB fallback 或物理 LOS，也不把合并视角接入 BRCF。离线 fixture tick 60 从 +X（dot 约 -0.332）修为 +Z（约 0.913），正式 remote 首次鼠标为 0.1，原 enter/exit 与 replay 一致断言均保留。
 
 因此原“服务端读取合并的视角组件 19/20（交互与视线）”开放行继续代表通用交互/视线能力；共享 live World、跨机和完整 CryENGINE parity 仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：权威视角的单载具视线段/AABB fallback
+
+`576f0ed7` 与 `8f8a4270` 扩展前述每连接权威视角的现有玩法消费者。remote enter 仍先过 3 m 水平 reach 和严格中心 dot；仅 dot 失败时，当前 intent 必须精确为 REQUIRED|VALID，才以同一 eye/view/reach 构造线段，对完整旋转后的权威 chassis 世界 AABB 做六轴 SAT。缺 applied intent、REQUIRED/no-VALID、非法方向或几何失败均 fail-closed，旧 session/level 的无效快照不会经 box 路径复活。legacy 和既有 dot winner 不被新盒测试否决。
+
+SAT 保留参考边界：面/边/角接触和内部起点相交，三轴同时精确 `min==max` 的点盒、反向 bounds 与 NaN/Inf 拒绝；平面退化盒仍按 SAT。fixture bits **3210656048 1050693244 1052966569** 对应中心 dot **0.710799**、盒内目标距离 **1.837998**，所以 tick60 是真实 box fallback。tick80 仍同时背向并离开 AABB，tick90 仍走原 dot winner；tick1、exit70、legacy 五事件、100 条数据及 101 quit 不变。
+
+本项不修改权威 World、组件 19/20、transport 快照生命周期、BRPI/BRWD/BRCF、wire/schema 或录像字段，也不把合并视角用于开火。local enter、exit、驾驶和 session leave 不变；完整 Interactor、多候选、物理 LOS、OBB/render bounds、共享 live World 与完整 CryENGINE parity 仍开放，原“交互与视线”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

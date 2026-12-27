@@ -2114,3 +2114,11 @@ open/close/rebaseline 分别在新授权、断线和换级时清理快照，查�
 旧 **7/8** 字段录像仍按零 view 解析，新 **12** 字段录像保留三个 f32 bits，replay 不重新访问网络。Cry v3.1.2 参考 `CInteractor` 的 `"p"` 查询和严格 dot 阈值只约束这个单候选入口，**完整 Interactor、通用候选/AABB/AABB fallback、物理 LOS、BRCF 视角约束仍开放**。原“交互与视线”开放项不关闭，共享 live World、跨机、QNX、`#326` 和完整 CryENGINE parity 也不因此完成。
 
 真实 server/正式 remote 回路保留 legacy/view 对照和 record→replay 完整事件一致。离线 tick 60 的 +X 因实际 dot 约 -0.332 修为 +Z（约 0.913），正式 remote 首次鼠标修为 0.1，没有放宽事件期望。supervisor 的内层超时、STOP 外层 SIGKILL 与 CTest 硬超时故障均已在 Linux 实测回收；非 Linux PDEATHSIG 和 `select` 计时未实测。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：只关闭远端单载具视线段/AABB fallback 缺口
+
+`576f0ed7` 和真实生产 `8f8a4270` 只关闭“唯一载具在 reach 内、中心 dot 失败时缺少 Cry 默认目标盒 fallback”的窄缺口。chassis 世界 AABB 使用完整旋转，线段/AABB 以三个盒轴和三个叉积轴的严格分离 SAT 判定；接触、内部起点有效，精确空盒、反向 bounds 和 NaN/Inf 拒绝。生产顺序保持 **reach → dot → box**，dot winner 不经 AABB 二次否决，只有 REQUIRED|VALID 可进入 fallback，legacy/no-VALID 行为不变。
+
+fixture 方向 bits **3210656048 1050693244 1052966569** 的中心 dot 为 **0.710799**，盒内非中心目标距离 **1.837998**；因此 tick60 不是伪装的 dot 成功。原超距 tick1=0、enter60=1、exit70=1、enter80=0、enter90=1、100 条记录、101 quit 和 legacy 五事件均保留，旧 7/8 与新 12 字段录像格式不变，local enter、exit、驾驶、session leave 和物理不变。
+
+仍开放的是**完整 Interactor、通用多候选及全局 dot 优先/box tie-break、物理遮挡 LOS、OBB/render bounds、BRCF 视角约束、共享 live World、跨机/公网/实体平台、QNX、`#326` 和完整 CryENGINE parity**。原“交互与视线”开放行不关闭，长期 goal 不 complete。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

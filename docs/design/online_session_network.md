@@ -1238,3 +1238,13 @@ Task 2 在旧实现上因没有该事件真实 RED，接入后 1/1 GREEN；最�
 `d4d4021f` 的 supervisor 以外层控制管道、guardian、精确 PGID 和 Linux `PR_SET_PDEATHSIG` 清理 STOP 状态 server；Python `select` 取代外部 fractional sleep，120 s 内层超时、150 s CMake 与 180 s CTest 分层。真实 100 ms 内层超时、STOP 后外层 SIGKILL、临时 CTest TIMEOUT=1 均验证回收和无残留。非 Linux PDEATHSIG 与其他 POSIX 的 `select` 实际计时未测试，不声称全 POSIX 生命周期保证。
 
 本项仍是单载具进入门；完整 Interactor、多候选、世界 AABB/fallback、物理 LOS、BRCF 视角约束和共享 live World 未交付，原“服务端读取合并的视角组件 19/20（交互与视线）”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：远端载具 box fallback 的生产消费与回放兼容
+
+Task 1 `576f0ed7` 的纯几何以完整世界旋转计算 chassis AABB，并以三个盒轴和三个叉积轴的无除法 SAT 测试 3 m 视线段；接触和内部起点相交，精确空盒、反向盒和 NaN/Inf 拒绝。Task 2 `8f8a4270` 将它接到现有 remote enter：原 reach 先检查，旧中心 dot winner 直接放行，仅 dot 失败且当前服务端应用 tick 的 intent 精确为 REQUIRED|VALID 时才走 box fallback。缺快照、REQUIRED/no-VALID、close/rebaseline 后旧视角和非法方向均不能借 fallback 绕过；legacy 仍由原路径放行。
+
+该接线不新增 BRPI/BRWD/BRCF 字段、revision、schema 或 Snowflake 行为。view 与 interact 仍来自同一服务端应用 tick，whole-file/streaming record 仍接受旧 7/8 和新 12 字段，replay 直接使用记录方向，不访问实时网络或重算几何。local enter、exit、驾驶和 session leave 不变。
+
+view fixture 的 tick60–69 使用方向 bits **3210656048 1050693244 1052966569**，直接几何收据为中心 dot **0.710799**、盒内非中心目标距离 **1.837998**，证明 enter60 来自 box 而非 dot。tick1=0、enter60=1、exit70=1、enter80=0、enter90=1、100 条数据与 101 quit，以及 legacy 五事件均保持原期望；正式 remote vehicle-view 回路继续覆盖真实 server/client。
+
+本项只有唯一 chassis 候选，不实现通用 Interactor、多候选全局 dot/box 排序、物理 LOS、OBB/render bounds 或 BRCF 视角约束；原“交互与视线”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
