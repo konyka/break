@@ -1523,9 +1523,11 @@ static void net_client_view_apply(CoreAppNetTransport *t, u32 slot) {
                                          t->client_view_inbound_ids[slot], 1u, &report);
     if (result == BREAK_WORLD_MERGE_OK && report.written != 0u) {
         CoreAppNetClientViewSnapshot staged;
+        CoreAppNetClientViewSnapshot snapshot;
         const u32 *yaw;
         const i32 *pitch;
         const f64 scale = 6.28318530717958647692 / 65536.0;
+        char line[256];
         t->world_stats.client_view_merged++;
         memset(&staged, 0, sizeof(staged));
         yaw = (const u32 *)world_get_component(
@@ -1550,6 +1552,18 @@ static void net_client_view_apply(CoreAppNetTransport *t, u32 slot) {
         }
         staged.valid = true;
         t->client_views[slot] = staged;
+        if (core_app_net_transport_client_view_snapshot(t, slot, &snapshot) == BREAK_RUNTIME_OK &&
+            snapshot.valid) {
+            snprintf(line, sizeof(line),
+                     "COREAPPTRACE version=1 event=network_authoritative_view slot=%u "
+                     "session=%" PRIu64 " level=%" PRIu64 " yaw=%u pitch=%d "
+                     "direction=%.6f,%.6f,%.6f\n",
+                     (unsigned)snapshot.slot, snapshot.session_id, snapshot.level_generation,
+                     (unsigned)snapshot.yaw, (int)snapshot.pitch,
+                     (double)snapshot.direction[0], (double)snapshot.direction[1],
+                     (double)snapshot.direction[2]);
+            net_trace(t, line);
+        }
     } else if (result == BREAK_WORLD_MERGE_REJECTED) {
         t->world_stats.client_view_rejected++;
         t->world_force_full[slot] = true;
