@@ -2208,6 +2208,8 @@ TEST(gltf_skin_preserves_255_joints_and_clamps_beyond_capacity)
     g_geom_capture = true;
     ASSERT_TRUE(asset_load_gltf(&ctx, TMP_GLTF, &scene));
     g_geom_capture = false;
+    ASSERT_EQ(scene.joint_count, 256u);
+    ASSERT_EQ(scene.joint_parents[255], UINT32_MAX);
     static Skeleton sk;
     skeleton_init(&sk, NULL);
     skeleton_set_joints(&sk, scene.joint_count, scene.joint_parents, scene.inverse_bind);
