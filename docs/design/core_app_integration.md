@@ -3673,3 +3673,11 @@ Task 1 `576f0ed7` 交付两个纯几何接口。`vehicle_chassis_world_aabb` 使
 BANM/BSCN分别接受255/254并拒绝256/255；glTF保留源Scene、告警、Skeleton截断255和顶点索引clamp254策略。`370a8600` 明确断言256源关节的 `scene.joint_count=256` 与第256个源parent为 `UINT32_MAX`，避免加载器提前截断逃过测试。CPU侧65/128/254混合、254 parent/socket/IK及LOD255/256直接覆盖保持。
 
 每GPU slot双姿态为 **32640 bytes**，previous byte offset **16320**、texel base **1020**。Task 3 `17bd6ff7` 的通用RHI测试在真实Intel/Mesa OpenGL以joint254非单位current、不同previous、`FORWARD_MRT+LOD_FADE` 验证current、previous/MRT和LOD fade；Vulkan、D3D12、Metal **NOT RUN**。该证据不宣称core_app正式关卡已经包含255关节资产。16 virtual layers、255以上关节、完整CryAnimation、多平台真实GPU、QNX、`#326` 和完整CryENGINE parity保持开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：16层CPU混合容量的core_app重编译边界
+
+最终生产 `7f2f1c39c2330964c792a343cec915e4feb67429` 将 `ANIM_MAX_LAYERS` 从8扩为 **16**，有效层索引 **0–15**，并沿用255关节、有效索引 **0–254**。层16和关节255及更大索引被拒绝且状态不变；旧低层API、golden与64位掩码不变。上一节的“8层不变”是该255关节切片的交付时点历史。
+
+`AnimBlendState` 公开定长布局现包含16个 `AnimationLayer`，core_app及所有树内/外部调用方必须整体重编译；没有新增动态分配、core_app CLI或资产配置。直接测试覆盖高层override顺序、additive、单槽crossfade、事件及locomotion层14/15；从层15启动locomotion需要层16，因而原子失败。该容量交付不表示正式core_app关卡已经使用16层或包含新动画资产。
+
+恢复五项独立生产变异后，animation/locomotion两项CTest **2/2 PASS**，加入 `test_public_api_cpp20` 与 `test_core_app_lifecycle_locomotion` 的focused **4/4 PASS**；直接animation **56/56**、locomotion **8/8**。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分和完整CryAnimation/CryENGINE parity仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

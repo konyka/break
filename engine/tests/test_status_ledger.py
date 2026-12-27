@@ -136,6 +136,7 @@ DELIVERED = (
     ('f5f9dbbf', '远端载具进入的权威视角目标门'),
     ('8f8a4270', '远端载具视线段/AABB fallback'),
     ('467bfb17', 'Cry兼容255关节容量'),
+    ('7f2f1c39', 'Cry兼容16层CPU动画混合容量'),
 )
 OPEN = (
     'editor 的 aspect 接线',

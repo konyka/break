@@ -88,6 +88,7 @@
 | 远端载具进入的权威视角目标门 | `f5f9dbbf` | `engine/apps/core_app/core_app_simulation.h` | `core_app_level_user_view_target_allows` | `test_core_app_level_users_vehicle` |
 | 远端载具视线段/AABB fallback | `8f8a4270` | `engine/apps/core_app/core_app.c` | `core_app_level_user_view_segment_aabb_allows(` | `test_core_app_level_users_vehicle` |
 | Cry兼容255关节容量 | `467bfb17` | `engine/src/animation/skeleton.h` | `#define SKELETON_MAX_JOINTS 255u` | `test_animation` |
+| Cry兼容16层CPU动画混合容量 | `7f2f1c39` | `engine/src/animation/animation.h` | `#define ANIM_MAX_LAYERS        16` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 

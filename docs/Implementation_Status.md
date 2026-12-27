@@ -18434,3 +18434,18 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **主CI实际终态**：run `52143365522` 为 `completed/failure`，28个job精确为 **21 success + 3 skipped + 4 cancelled + 0 failure job**。取消项为macOS Snowflake `161237252922`、macOS native Metal `161237253005`、macOS Redis `161237253042`、macOS Cocoa+MoltenVK `161237253069`，均 **0 steps**，相关验收 **NOT RUN**，取消原因未归因。三个条件skipped lane为Windows D3D12 GPU-runtime `161237254270`、Steam Deck real-GPU benchmark `161237254515` 和Proton reference `161237255009`，不计PASS。
 - **Windows与Proton**：Windows D3D12 run `52143365456` 的WARP/debug-layer job `161237252401` 为 `completed/success`；`workflow_run` 触发的Proton run `52145662064` 中，`proton-compat` job `161244562785` 为 `completed/success`，Proton/vkd3d合同及收据步骤实际执行成功。它们是工作流兼容证据，不冒充joint254 D3D12实机验收。
 - **平台与持续开放**：macOS Snowflake被取消且零步骤，该SHA未触发QUIC Weak Network，二者均 **NOT RUN**。高关节真实证据仍限本地Intel OpenGL/Vulkan；D3D12、Metal高关节运行 **NOT RUN**。16 virtual layers、255以上关节、完整CryAnimation、多平台真实GPU、完整资产链、QNX、`#326` 和完整CryENGINE parity继续开放，长期goal不complete。本纯远端收据提交自身的工作流不循环追加。
+
+## Cry兼容16层CPU动画混合容量（2026-12-28）
+
+- **范围与提交**：Task 2 BASE为 `519a33f17908b2a3bbe783dd6544d2735ad67b4d`；Task 1生产提交 `7f2f1c39c2330964c792a343cec915e4feb67429`，唯一生产改动是 `ANIM_MAX_LAYERS` **8→16**。Task 2只执行变异敏感性、合同与八份当前文档同步，最终不保留生产或Task 1测试差异。
+- **容量与原子拒绝**：当前为16个定长CPU混合层、有效层索引 **0–15**，沿用255关节、有效索引 **0–254**；层16和关节255及更大索引拒绝且状态不变。旧低层C API、跨架构golden和64位 `bone_mask` 的零值/低位选择/高关节直通不变。公开 `AnimBlendState` 布局随16个 `AnimationLayer` 扩容，所有调用方必须整体重编译，无动态分配。
+- **高层行为**：测试覆盖override顺序 `5.75`、层15 additive在关节254的 `6.5` 及禁用后的 `5.0`、单槽crossfade和 `high_layer` 事件计数/名称/时间、locomotion层14/15的 `2.625`。从层15启动locomotion需要层16，因此初始化失败且旧对象不变。
+- **Task 1五个新测试RED与共享常量GREEN**：生产宏仍为8时，四个新animation用例和新locomotion用例全部RED，直接计数为animation **52 PASS + 4 FAIL / 56**、locomotion **7 PASS + 1 FAIL / 8**，两项CTest均失败。共享常量改为16后生产实现不再增加算法改动；事件测试原 `0.5f` 落在既有 `[t0,t1)` 半开区间端点，经控制器确认属于测试规格错误，改为 `0.25f` 并增加时间断言。最终四项focused **4/4 PASS**，直接animation **56/56**、locomotion **8/8**，Task 1审查无问题。
+- **变异1——容量宏**：`animation.h` 临时把 `#define ANIM_MAX_LAYERS        16` 改回8。构建成功，CTest exit 8、两项均失败；animation **52/56**，恰好四个新用例失败，locomotion **7/8**，新用例在层14初始化被拒。用Edit恢复16后，三个生产文件 `git diff --exit-code` 为0。
+- **变异2——初始化上界**：宏保持16，仅把 `anim_blend_state_init` 的 `i < ANIM_MAX_LAYERS` 改为 `i < 8u`。CTest exit 8；animation **50/56**，包含 `animation_16_layers_initialize_and_reject_layer_16`、其余三个高层用例及两个旧逐关节初始化用例失败，locomotion **7/8** 且层14/15姿态断言失败。恢复原循环后生产diff为0。
+- **变异3——求值上界**：仅在evaluate循环追加 `&& li < 8u`。CTest exit 8；animation **53/56**，override、additive、crossfade/event三个高层用例失败，locomotion **7/8** 且姿态断言失败。删除追加条件后生产diff为0。
+- **变异4——逐关节启用**：仅从 `layer_includes_bone` 删除 `!layer->joint_enabled[bone]`。CTest exit 8；animation **50/56**，层15/关节254禁用断言和五个旧逐关节用例失败，locomotion **8/8 PASS**。恢复条件后生产diff为0。
+- **变异5——locomotion层检查**：仅把 `anim_loco1d_init` 的 `layer >= ANIM_MAX_LAYERS - 1u` 改为 `layer >= 8u`。CTest exit 8；animation **56/56 PASS**，locomotion **6/8**，新层14/15用例及一个旧非法层拒绝用例失败。恢复原检查后生产diff为0。
+- **恢复后GREEN**：五项恢复后先重跑animation/locomotion，CTest **2/2 PASS**；再构建 `test_animation`、`test_anim_locomotion`、`test_public_api_cpp20`、`core_app`，四项focused CTest **4/4 PASS**。直接二进制再次为animation **56 passed, 0 failed, 56 total**、locomotion **8 passed, 0 failed, 8 total**。只有既有Lua `tmpnam` 链接警告。
+- **Step 2合同-only RED**：只给 `test_status_ledger.py` 增加 `('7f2f1c39', 'Cry兼容16层CPU动画混合容量')` 后，`python3 engine/tests/test_status_ledger.py` 实际exit 1，唯一finding为 `cryengine_parity_status.md` 缺该交付行；输出 **80 delivered + 14 open + 32 kept + 9 documents + 1 finding**。
+- **持续开放**：本项只交付固定16层CPU混合容量；每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节和完整CryAnimation/CryENGINE parity继续开放。本任务不写入未执行的全量CTest、sanitizer、fuzz或远端结果。

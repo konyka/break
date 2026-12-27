@@ -893,7 +893,7 @@ void  hotreload_pipeline_poll(HotReloadPipeline *hr);
 ### 7.1 骨骼（Skeleton）
 
 ```c
-#define SKELETON_MAX_JOINTS    128
+#define SKELETON_MAX_JOINTS    255u
 #define SKELETON_MAX_CHANNELS  64
 #define SKELETON_MAX_KEYFRAMES 256
 
@@ -956,35 +956,38 @@ skeleton_upload(&sk);               // 上传 joint 矩阵到 GPU
 多层动画混合引擎，支持 Override/Additive 模式、骨骼遮罩与交叉淡入淡出：
 
 ```c
-#define ANIM_MAX_LAYERS  8
-#define ANIM_MAX_JOINTS  128
+#define ANIM_MAX_LAYERS  16
+#define ANIM_MAX_JOINTS  255
 
-typedef enum { ANIM_LAYER_OVERRIDE, ANIM_LAYER_ADDITIVE } AnimLayerMode;
+typedef enum { ANIM_BLEND_OVERRIDE, ANIM_BLEND_ADDITIVE } AnimBlendMode;
 
 typedef struct {
-    bool   active;
     u32    clip_index;
     f32    time, speed, weight;
-    bool   loop;
-    u64    bone_mask;   /* 0 = 不过滤（包含所有骨骼），非 0 则按位过滤 */
-    u8     joint_enabled[ANIM_MAX_JOINTS]; /* 默认 1；按层显式禁用 0..127 */
-    AnimLayerMode mode;
+    AnimBlendMode mode;
+    u64    bone_mask;   /* 0 = 不过滤；非 0 时低 0..63 按位过滤，高关节直通 */
+    u8     joint_enabled[ANIM_MAX_JOINTS]; /* 默认 1；按层显式禁用 0..254 */
+    bool   looping;
+    bool   active;
 } AnimationLayer;
 
 typedef struct {
-    u32          layer_count;
     AnimationLayer layers[ANIM_MAX_LAYERS];
-    Vec4         local_positions[ANIM_MAX_JOINTS];
+    u32          layer_count;
+    Vec3         local_positions[ANIM_MAX_JOINTS];
     Quat         local_rotations[ANIM_MAX_JOINTS];
+    Vec3         local_scales[ANIM_MAX_JOINTS];
     /* ... */
 } AnimBlendState;
 ```
 
-**重要语义：** `bone_mask = 0` 表示「不过滤」= 包含所有骨骼。多层混合时必须显式设置 `bone_mask`，否则上层会覆盖下层未动画化的骨骼为绑定姿态。2026-12-10 新增的 `anim_layer_set_joint_enabled`/`anim_layer_joint_enabled` 提供每关节、每层的显式启用位；最终包含条件是该位与旧掩码的逻辑与，旧零值语义不变。每层增加 128 字节、整个 `AnimBlendState` 增加 1024 字节，后续字段偏移随布局改变；树内为静态链接，任何旧二进制调用方都必须重编译，不能把本项称为二进制 ABI 兼容。
+**重要语义：** `bone_mask = 0` 表示「不过滤」= 包含所有骨骼。多层混合时必须显式设置 `bone_mask`，否则上层会覆盖下层未动画化的骨骼为绑定姿态。`anim_layer_set_joint_enabled`/`anim_layer_joint_enabled` 提供每关节、每层的显式启用位；最终包含条件是该位与旧掩码的逻辑与，旧零值、低关节位选择和高关节直通语义不变。
+
+当前固定容量为 **16层（0–15）× 255关节（0–254）**，层16和关节255及更大索引拒绝且状态不变。公开 `AnimBlendState` 的定长数组扩容后，所有树内与外部调用方必须整体重编译；没有动态分配。直接测试覆盖高层override顺序、additive、单槽crossfade、事件和locomotion层14/15，从层15启动locomotion因需要层16而原子失败。完整virtual-layer的每层FIFO、多动画队列、额外Cry权重和动态参考差分仍开放。
 
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
-**单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
+**单元测试：** `tests/test_animation.c` 当前 **56/56**，`tests/test_anim_locomotion.c` 当前 **8/8**；相关四项focused CTest **4/4 PASS**。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）
@@ -1444,7 +1447,7 @@ int main(void) {
 | `BSCN_CHUNK_SCENE_NODES` | 场景节点变换 + 网格引用 |
 | `BSCN_CHUNK_MESH_DATA` | 可选（R612）：静态网格几何载荷（顶点 32B/个 + u32 索引）。仅当保存端提供几何源（`SerializeOptions.read_mesh_geometry`，生产接线 `asset_mesh_geometry_reader` = GPU 缓冲回读）时发出；旧读取端按未知 chunk 跳过，故不升版本。加载进 `Scene.mesh_geometry` CPU 存储，`asset_scene_rebuild_meshes` 重建 GPU 缓冲（清单网格条目=槽位权威，AABB 从几何重算） |
 | `BSCN_CHUNK_SKIN_MESH_DATA` | 可选（R613）：蒙皮网格几何载荷——MESH_DATA 的蒙皮对应物（同记录布局，顶点 64B/个 = pos3+nrm3+uv2 f32 + joints u32x4 + weights f32x4，槽位空间独立）。生产接线 `asset_skinned_mesh_geometry_reader`；加载进 `Scene.skinned_mesh_geometry`，`asset_scene_rebuild_skinned_meshes` 重建（清单 `BSCN_RES_SKINNED_MESH` 条目=槽位权威，蒙皮网格无 AABB）。RESOURCES 清单同步覆盖蒙皮条目（u0/u1/u2 = index/vertex 计数 + material_idx，旧加载端对未知资源类型惰性保留） |
-| `BSCN_CHUNK_SKELETON` | 可选（R614）：骨架本体——u32 joint_count（1..128）+ 每关节 u32 parent（< count 或 ~0u=根/非关节父）+ 每关节 16×f32 inverse_bind（全有限）。CPU 常驻数据，场景有合法骨架即发射（无需 reader 回调）；不合规骨架（超限/父索引越界/inverse_bind 非有限）告警跳过，不产出加载端会拒的文件。加载进 `Scene.joint_parents/inverse_bind`（glTF 加载端同款单分配布局，一次 free 覆盖） |
+| `BSCN_CHUNK_SKELETON` | 可选（R614）：骨架本体——u32 joint_count（1..255）+ 每关节 u32 parent（< count 或 ~0u=根/非关节父）+ 每关节 16×f32 inverse_bind（全有限）。CPU 常驻数据，场景有合法骨架即发射（无需 reader 回调）；不合规骨架（超限/父索引越界/inverse_bind 非有限）告警跳过，不产出加载端会拒的文件。加载进 `Scene.joint_parents/inverse_bind`（glTF 加载端同款单分配布局，一次 free 覆盖） |
 | `BSCN_CHUNK_ANIMS` | 可选（R614）：动画片段——u32 clip_count（1..64）+ 每片段 {duration, loop, 通道×{joint_index, path(0..2), interp(0..1), keyframes×{time, value[4]}}, 事件×{time, name}}。仅随 SKELETON 发射（通道索引关节；孤儿 ANIMS 文件拒载）；写出端校验与加载端一致（时长/关键帧时间与值/事件时间全有限、每通道 1..256 关键帧、path/interp 合法），不合规片段集告警跳过 ANIMS；加载后交叉校验 joint_index < joint_count；运行态（time/playing）不入盘，载入片段如 glTF 新载（time 0、playing） |
 
 **核心 API：**

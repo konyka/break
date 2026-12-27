@@ -241,3 +241,11 @@ Windows 执行已于 2026-11-02 验证：Clang/OpenGL、Vulkan、D3D12、ASan+UB
 `SKELETON_MAX_JOINTS=255u` 是CPU、LOD与GPU共同容量，`ANIM_BLEND_MAX_BONES` 和 `LOD_SKIN_MAX_JOINTS` 不另设隐藏上限。有效索引为0–254；255及以上逐关节访问失败且状态不变，超数量Skeleton/Blend截断255。高索引父子链、局部TRS/world transform、socket、IK和逐层屏蔽共享该容量；禁用父关节不隐式变成子树开关。LOD接受 `joint_count=255`、拒绝256，顶点越界关节索引clamp到254，64字节顶点stride不变。
 
 公开struct随定长数组扩容，所有树内和外部调用方必须整体重编译；源函数签名不变，不承诺旧二进制ABI兼容。GPU双姿态每slot **32640 bytes**，previous byte/texel基址分别为 **16320/1020**。真实joint254 current/previous/MRT/LOD fade仅在Intel/Mesa OpenGL通过，Vulkan、D3D12、Metal **NOT RUN**。16 virtual layers、255以上关节、完整CryAnimation、多平台真实GPU和完整CryENGINE parity保持开放。
+
+## 补充（2026-12-28）：阶段C的16层CPU混合容量
+
+上文“8层”及2026-12-27补充中的“8个Blend层不变”均为对应时点历史。最终生产 `7f2f1c39c2330964c792a343cec915e4feb67429` 将 `ANIM_MAX_LAYERS` 扩为 **16**，有效层索引为 **0–15**；与255关节容量组合后，有效关节索引仍为 **0–254**，层16和关节255及更大索引拒绝且状态不变。旧低层API、golden和64位掩码兼容语义保持。
+
+16个 `AnimationLayer` 直接嵌入公开 `AnimBlendState`，没有动态分配；公开布局变化要求所有调用方整体重编译。高层override顺序、层15 additive与关节254逐层禁用、单槽crossfade及高层事件均有直接测试。locomotion可使用层14/15，姿态结果为 `2.625`；从层15开始会因需要层16而原子失败。
+
+Task 1五个新用例在旧8层实现上全部RED，最终直接animation **56/56**、locomotion **8/8**。Task 2五项独立生产变异均RED并精确恢复，随后两项CTest **2/2 PASS**、四项focused **4/4 PASS**。当前交付仅是固定16层CPU混合容量；每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分及完整CryAnimation/CryENGINE parity继续开放。

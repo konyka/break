@@ -2130,3 +2130,11 @@ fixture 方向 bits **3210656048 1050693244 1052966569** 的中心 dot 为 **0.7
 BANM/BSCN接受255/254并严格拒绝256/255；glTF对更多源关节继续保留Scene计数、告警，在Skeleton边界截断255并clamp顶点索引到254。`370a8600` 保留并验证256源关节Scene计数，`17bd6ff7` 在真实Intel/Mesa OpenGL验证joint254 current/previous/MRT/LOD fade；每slot **32640 bytes**、previous **16320 bytes / 1020 texels**。Vulkan、D3D12、Metal **NOT RUN**，静态shader构建不冒充平台GPU验收。
 
 本项不交付 **16 virtual layers、255以上有效关节、完整CryAnimation、多平台真实GPU、任意大资产、QNX、`#326` 或完整CryENGINE parity**；长期goal不complete。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭Cry兼容16层CPU动画混合容量缺口
+
+上一节的“16 virtual layers”开放表述由本项仅收窄为固定CPU容量已交付。最终生产 `7f2f1c39c2330964c792a343cec915e4feb67429` 把 `ANIM_MAX_LAYERS` 从8扩为 **16**，有效层索引 **0–15**；沿用255关节容量，有效关节索引 **0–254**。层16和关节255及更大索引拒绝且保持原子性，旧低层API、golden和64位掩码不变。
+
+公开 `AnimBlendState` 含16个定长 `AnimationLayer`，调用方必须整体重编译，无动态分配。测试覆盖高层override顺序、层15 additive和关节254禁用、单槽crossfade、高层事件及locomotion层14/15；从层15开始因需要层16而原子失败。Task 1五个新用例在旧8层实现上全部RED，Task 2五项独立生产变异均RED并恢复；最终直接animation **56/56**、locomotion **8/8**，两项CTest **2/2 PASS**、四项focused **4/4 PASS**。
+
+仍开放的是**每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节和完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

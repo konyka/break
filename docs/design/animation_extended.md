@@ -163,3 +163,13 @@ Skeleton 的 parents、inverse bind、current/previous、local/world scratch 与
 GPU每slot为 **32640 bytes**，current从byte 0开始，previous byte offset为 **16320**，previous texel基址为 **1020** 而非1024；全部现有skinned GLSL/Vulkan GLSL/HLSL变体使用同一布局。Task 3 `17bd6ff7` 的真实 **Intel / Mesa Intel(R) UHD Graphics (TGL GT1)，OpenGL 4.6 / Mesa 26.3.2** 集成对照覆盖joint254唯一非单位current、不同previous、`FORWARD_MRT` 速度及三种LOD fade，current/previous/MRT/LOD像素均通过；旧joint0/1对照保留。分支阶段的 **Vulkan、D3D12、Metal NOT RUN** 是当时证据边界，静态shader构建不作为真实GPU证据。16 virtual layers、255以上关节、完整CryAnimation和多平台真实GPU仍开放。
 
 合并树补充（2026-12-28）：同一 `d740c49a` 在主工作树Vulkan构建上再次实际执行joint254用例，设备为 **Intel(R) UHD Graphics (TGL GT1)**，shader为 `shaders/skinned_vk.vert`、`FORWARD_MRT+LOD_FADE`；三次pass均完成 `end=0 present=0 drain=0 readback=1/1`，slot保持32640 bytes。current 3844项像素覆盖、previous/MRT 896个像素各2个速度分量、LOD fade 7688项dither检查全部匹配，Vulkan joint254 **PASS**。该结果不回溯改写上述分支阶段历史；D3D12、Metal仍 **NOT RUN**。
+
+## 补充（2026-12-28）：Cry兼容16层CPU动画混合容量
+
+最终生产 `7f2f1c39c2330964c792a343cec915e4feb67429` 只把共享 `ANIM_MAX_LAYERS` 从8改为 **16**。当前CPU混合容量为16个定长层、有效层索引 **0–15**，并沿用255关节容量、有效关节索引 **0–254**；层16及更大索引和关节255及更大索引均被拒绝，拒绝保持状态原子性。上文2026-12-27及更早段落的“8层”是各自交付时点的历史。旧低层C API、跨架构golden、64位 `bone_mask` 的零值/低关节位选择/高关节直通语义不变。
+
+`AnimBlendState.layers` 扩容为16个 `AnimationLayer`，公开定长struct的所有树内及外部调用方必须整体重编译；实现不增加动态分配。初始化和求值覆盖全部16层：高层override保持顺序并得到手算 `5.75`，层15 additive在关节254得到 `6.5`、禁用后恢复 `5.0`，单槽crossfade在层15保持所有权/取消语义并触发 `high_layer` 事件，locomotion使用层14/15得到 `2.625`。以层15作为locomotion起点需要不存在的层16，因此初始化失败且旧对象不变。
+
+Task 1在生产宏仍为8时观察到四个新animation用例和新locomotion用例全部RED（animation **52 PASS + 4 FAIL / 56**，locomotion **7 PASS + 1 FAIL / 8**）；唯一生产改动是上述共享常量，修正测试规格中位于半开事件区间端点的时间戳后取得最终GREEN。Task 2分别把宏改回8、初始化循环限为8、求值循环限为8、删除逐关节启用条件、把locomotion层检查限为8，五项均实际RED并逐项精确恢复。恢复后两项CTest **2/2 PASS**，四项focused **4/4 PASS**，直接animation **56/56**、locomotion **8/8**。
+
+本项只交付固定16层CPU混合容量。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分和完整CryAnimation/CryENGINE parity仍开放；255以上关节也不因此交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
