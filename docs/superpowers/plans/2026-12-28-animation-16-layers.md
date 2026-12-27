@@ -161,7 +161,7 @@ TEST(layer_15_crossfade_and_high_layer_events)
     init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
     init_translation_clip(&g_clips[1], 0u, 1.0f, 0, 0, 0, 20, 0, 0);
     init_translation_clip(&g_clips[2], 0u, 1.0f, 30, 0, 0, 30, 0, 0);
-    anim_clip_add_event(&g_clips[0], 0.5f, "high_layer");
+    anim_clip_add_event(&g_clips[0], 0.25f, "high_layer");
     ASSERT_EQ(g_clips[0].event_count, 1u);
     g_evt_count = 0;
     anim_set_event_callback(&st, test_event_cb, NULL);
@@ -174,6 +174,7 @@ TEST(layer_15_crossfade_and_high_layer_events)
     ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 7.5f, 1e-5f);
     ASSERT_EQ(g_evt_count, 1);
     ASSERT_STR_EQ(g_evt_name, "high_layer");
+    ASSERT_FLOAT_EQ(g_evt_time, 0.25f, 0.001f);
     anim_blend_evaluate(&st, 0.6f, g_clips, 3u);
     ASSERT_FALSE(st.crossfade.active);
     ASSERT_EQ(st.layers[15].clip_index, 1u);
