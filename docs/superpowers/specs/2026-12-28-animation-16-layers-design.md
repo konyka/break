@@ -53,7 +53,7 @@ void anim_crossfade(AnimBlendState *, u32 layer, u32 new_clip, f32 duration);
 ## 4. 层、遮罩与混合语义
 
 - 有效层为 **0–15**；层 16 及更大不是有效 virtual layer。
-- `anim_layer_play` 或 instant crossfade 在层 15 上将 `layer_count` 提升为 16；evaluate 遍历 `min(layer_count, 16)`。
+- `anim_layer_play` 或任意 instant/gradual crossfade 在层 15 上将 `layer_count` 提升为 16；evaluate 遍历 `min(layer_count, 16)`。
 - stop 保持现有高水位和权重清零行为，并只取消属于目标层的 crossfade；不重排其他层。
 - 混合仍按层号从低到高执行。override 与 additive 的现有公式、执行顺序和输出 TRS 表示不变。
 - 新启用位与旧 `bone_mask` 继续逻辑与：显式禁用优先；旧 mask=0 仍是不筛选；非零旧 mask 只筛选关节 0–63，64–254 保持直通。
@@ -100,7 +100,7 @@ NULL state、非法层和非法关节沿用各现有 API 的失败形式：void 
 
 先在现有测试二进制中增加行为测试，并在生产常量仍为 8 时取得真实 RED；不得先改实现再补测试。
 
-1. **初始化与边界**：16 层全部字段及 255 个启用位初始化；层 8、15 可 set/get，层 16、17 失败且 state 字节不变。
+1. **初始化与边界**：先断言 `ANIM_MAX_LAYERS == 16`，再以独立的字面量 16 和索引 15 编写新测试，不能用被测宏生成期望上界；检查 16 层全部字段及 255 个启用位初始化，层 8、15 可 set/get，层 16、17 失败且 state 字节不变。
 2. **高关节遮罩**：层 15／关节 254 禁用、恢复和重复设置；层 7、8、14 隔离；旧 mask 组合不变。
 3. **真实混合**：在层 0、7、8、15 放具有不同手算结果的 clip，证明高层 override/additive 顺序和权重；缺实现时层 8、15 必须失败，而不是只检查字段。
 4. **crossfade 与事件**：层 15 gradual/instant、stop/play 取消、跨层单槽冲突及高层事件顺序。
