@@ -18491,7 +18491,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 ## Cry兼容单位区间additive weight（2026-12-28）
 
-- **范围与提交**：BASE及Task 1生产HEAD均为 `755268d38ac79bea4b4ea2bd71cd4f300c4839bf`，Task 1审查无问题；新增 `AnimationLayer.additive_weight` 与 `anim_layer_set_additive_weight`。Task 2只执行七类变异（第4类双向）、合同和第83行文档同步，最终不保留生产或Task 1测试差异。
+- **范围与提交**：whole-branch/Task 1 BASE为 `6188f5f939bc9193daa8d2c8adc217153edbfc96`，Task 1生产HEAD及Task 2 BASE为 `755268d38ac79bea4b4ea2bd71cd4f300c4839bf`，Task 1审查无问题；新增 `AnimationLayer.additive_weight` 与 `anim_layer_set_additive_weight`。Task 2只执行七类变异（第4类双向）、合同和第83行文档同步，最终不保留生产或Task 1测试差异。
 - **字段、API与原子性**：字段紧随现有 `weight`，有效层 **0–15**，仅接受有限 **[0,1]**。NULL、层16/17/`UINT32_MAX`、负数、大于1、NaN和±Inf返回 `false` 且完整状态逐字节不变；0、0.25、1及重复写入成功，只修改目标层additive weight。
 - **初始化与求值**：层0默认 **0** 且不参与乘法，层1–15默认 **1**；其他层有效权重为现有clamp后 `weight * additive_weight`，override和additive共用。层0即使被setter写为1也不改变基础姿态。
 - **真实手算姿态**：底层4、上层样本8、layer weight 0.5、additive weight 0.25时，override为 `lerp(4,8,0.125)=4.5`，additive为 `4+8*0.125=5`；additive weight 0屏蔽贡献，1分别恢复6和8。crossfade中点与完成后为 **1.5/2**。
