@@ -115,6 +115,7 @@ void anim_blend_state_init(AnimBlendState *state, u32 bone_count) {
     for (u32 i = 0; i < ANIM_MAX_LAYERS; i++) {
         state->layers[i].speed   = 1.0f;
         state->layers[i].weight  = 0.0f;
+        state->layers[i].additive_weight = (i == 0u) ? 0.0f : 1.0f;
         state->layers[i].mode    = ANIM_BLEND_OVERRIDE;
         state->layers[i].looping = true;
         memset(state->layers[i].joint_enabled, 1,
@@ -155,6 +156,14 @@ void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight) {
      * touches, so it is treated as 0 (layer contributes nothing). */
     if (isnan(weight)) weight = 0.0f;
     state->layers[layer].weight = clampf(weight, 0.0f, 1.0f);
+}
+
+bool anim_layer_set_additive_weight(AnimBlendState *state,
+                                    u32 layer, f32 weight) {
+    if (!state || layer >= ANIM_MAX_LAYERS || !isfinite(weight) ||
+        weight < 0.0f || weight > 1.0f) return false;
+    state->layers[layer].additive_weight = weight;
+    return true;
 }
 
 void anim_layer_set_bone_mask(AnimBlendState *state, u32 layer, u64 mask) {
@@ -431,6 +440,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
 
         /* Mix scratch into output, honoring weight, mask, and mode. */
         f32 w = clampf(L->weight, 0.0f, 1.0f);
+        if (li > 0u) w *= L->additive_weight;
         for (u32 b = 0; b < state->bone_count; b++) {
             if (!layer_includes_bone(L, b)) continue;
 
