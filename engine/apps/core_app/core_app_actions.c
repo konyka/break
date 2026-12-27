@@ -159,6 +159,19 @@ BreakRuntimeError core_app_actions_fire_pressed(
     return result == BREAK_KERNEL_OK ? BREAK_RUNTIME_OK : BREAK_RUNTIME_INVALID;
 }
 
+BreakRuntimeError core_app_actions_fire_down(
+    const BreakKernelActionMap *map, const InputState *state, bool *out_down) {
+    BreakKernelActionValue values[CORE_APP_ACTION_COUNT];
+    if (out_down) *out_down = false;
+    if (!map || !state || !out_down) return BREAK_RUNTIME_INVALID;
+    if (break_kernel_action_map_eval(map, state, values, CORE_APP_ACTION_COUNT) !=
+        BREAK_KERNEL_OK) {
+        return BREAK_RUNTIME_INVALID;
+    }
+    *out_down = values[CORE_APP_ACTION_FIRE].down;
+    return BREAK_RUNTIME_OK;
+}
+
 BreakRuntimeError core_app_actions_interact_pressed(
     const BreakKernelActionMap *map, const CoreAppScenarioEvent *event,
     const InputState *before, const InputState *after, bool *out_pressed) {
