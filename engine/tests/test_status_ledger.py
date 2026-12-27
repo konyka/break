@@ -131,6 +131,7 @@ DELIVERED = (
     ('43198d75', 'Aspect 换级每连接 baseline'),
     ('1fda992f', '服务端武器射程上限'),
     ('a05c689d', 'Projectile 服务端实际射程'),
+    ('5a68bb5c', 'core_app 零冷却自动开火'),
 )
 OPEN = (
     'editor 的 aspect 接线',

@@ -1192,3 +1192,17 @@ Tasks 1–2 最终直接计数为 weapons **32/32**、combat **12/12**、Session
 Session 长 lifetime 对照使用 speed=10、lifetime=100、权威射程 0.05、客户端请求 1000 和 dt=0.5：raw length=5，provider 实际收到 0.05，随后 `projectile_expired=1`、RETIRE_EXPIRED、impacts/errors=0、目标健康 100、只有 SHOT 而无 DAMAGE、active=0。既有 lifetime=0.001 用例仍验证寿命到期，因此射程到期与 lifetime 到期有可区分证据。Task 1 旧实现为 projectile **33 PASS + 3 FAIL / 36**，最终实现 **36/36**；Task 2 旧生产实现和单独禁用段长收窄均使 Session **59 PASS + 1 FAIL / 60**，恢复后 **60/60**。core_app combat **35/35**，七项组合首轮与恢复后 **7/7（26.57/23.73 秒）**，CTest 注册 **732**。
 
 这里只交付既有匀速点弹丸的实际段长上限，不是新的弹道物理模型，也不关闭通用 BRCF 相机/真实 muzzle、完整 BRCF parity、客户端预测、共享 live World、跨 World 持久化、QNX、`#326`、跨机/实体平台或完整 CryENGINE parity。Task 3 门禁和 clean 的实际结果见任务报告。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：正式 remote 的零冷却自动开火
+
+Task 1 `3ce681bc` 与修复后的最终 HEAD `5a68bb5c` 在 remote input 内交付默认关闭的 automatic 模式。fire held 来自既有 ActionMap `down`，不是键名猜测；跨 automatic enable/disable 的 key/pad 事件也更新 held。输入在 `core_app_remote_input_accept_snapshot` 应用完同快照事件后统一调度，每个新接受快照最多追加一个 slot：deferred physical edge 优先，否则 held 且未 quit 才追加一个 repeat。release/quit 不新增 repeat，stale snapshot 不产生请求；同快照 press+release 仍保留一个 physical edge。
+
+两类请求都复用既有 RemoteFireSlot、FIFO sequence、prepare/mark_sent、8 个 sent-unacknowledged 上限、SHOT ACK、prefix compaction 与 pending/done。repeat 满槽只增加 `fire_backpressure`，不令快照失败、不覆盖 FIFO；physical edge 的 OVERLOAD 不变。统计尾部追加 `fire_repeats/fire_backpressure`，旧 stats/trace 字段顺序不变。BRCF/BRCE/BRPJ、registry 和 Snowflake 未改，服务端仍独立裁决零冷却、ammo、命中与伤害。
+
+Task 2 `5ae7bb32` 将配置接到 `--auto-fire`。该选项只适用于正式 `core_app --connect` + 输入 scenario，缺 connect 或 scenario 都明确 exit 2；默认 off 保持单发。真实生产服务端与正式 remote 复用动态 World fixture、tick 55 瞄准和 tick 400 quit，客户端在 tick 60 press、65 release，实际对 tick 60–64 的接受快照生成 **1 edge + 4 repeats**。auto 组实测 **5 SHOT/5 DAMAGE、requests=ACK=5、pending=0、backpressure=0**，默认组为 **1 SHOT/1 DAMAGE、requests=ACK=1、repeat=0**；服务端保持固定零冷却 hitscan，projectile 计数均为 0。
+
+presented World 与最新 core snapshot 对齐后才发送，故 release 后仍可发送已经排队的 slot。同批多个 slot 可共享 `view_tick`，sequence 保持 1..N，跨批 view tick 不得回退；最终 repeat=4 与五发总数约束 release 后没有新 repeat。Task 1 实现者直接测试 **36/36**，Task 2 实现者 focused **5/5 PASS**、注册总数 **733**；主会话独立交接复跑也是 focused **5/5**、总数 **733**。
+
+Task 3 实测完整 **733 = 729 PASS + 4 既有 SKIP + 0 FAIL（717.72 秒）**，独立 fuzz **37/37**，七项合同 **7/7**；默认全部目标和 **30** 个 fuzz targets 构建成功。纯库 TSan **1/1**，ASan+UBSan+LSan 的注册选择器实际 **1/1**，driver 三项直接自检另通过且无诊断；`test_core_app_remote_driver` 未注册为 CTest，故不写 brief 预期的 2/2。完整新回路中的 auto/default 精确为 **5/1**，auto 同批五个 `view_tick=75`。archive/clean 与最终合同复跑按实际结果写入 Task 3 report。
+
+本项不是通用非零冷却自动节奏、武器模式协商、可靠拒绝回执或完整 ActionMap activation/hold。真实 muzzle、共享 live World、跨机/实体平台、QNX、`#326` 和完整 CryENGINE parity 继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

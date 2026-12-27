@@ -2084,3 +2084,15 @@ advance 保持 deadline 优先，以含继承速度的实际 velocity 计算 raw
 直接 projectile 从旧实现 **33 PASS + 3 FAIL / 36** 到 **36/36**，三种生产变异均实际 RED 并精确恢复。真实 Session 对照以 lifetime=100 排除寿命到期：speed=10、射程 0.05、dt=0.5 的 raw length=5 被收窄为 0.05，最终 RETIRE_EXPIRED、无 DAMAGE、仅 SHOT、active=0；旧实现与段长变异均为 **59 PASS + 1 FAIL / 60**，恢复后 **60/60**。core_app combat **35/35**，七项组合两轮 **7/7（26.57/23.73 秒）**，CTest 注册 **732**。
 
 本项没有建立通用弹道模型、客户端预测或完整 BRCF parity；共享 live World、跨 World 持久化、跨机/公网/实体平台、QNX、`#326` 和完整 CryENGINE parity 继续开放，长期 goal 不 complete。Task 3 的 sanitizer、完整门禁、archive/clean 结果以 `.superpowers/sdd/2026-12-26-projectile-server-range/task-3-report.md` 的实际记录为准。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：只关闭 core_app 固定零冷却自动开火缺口
+
+Task 1 原始提交 `3ce681bc` 和最终修复 HEAD `5a68bb5c`、Task 2 `5ae7bb32` 只关闭“正式 remote 按住 fire 仍只有物理按下边沿一发”的窄缺口。新内部 automatic 配置默认 **off**；held 由既有 ActionMap `CORE_APP_ACTION_FIRE.down` 求值，并在跨模式切换的 key/pad 事件后刷新。每个新接受快照在全部同快照事件应用后最多提交一个 slot：physical edge 优先，否则仅 held 且未 quit 时提交一个 repeat；release/quit/stale 不生成新 repeat。
+
+edge/repeat 继续占用既有 RemoteFireSlot，复用 FIFO sequence、prepare/mark_sent、SHOT ACK、prefix compaction、pending/done 和 sent-unacknowledged 背压。repeat 满槽只增加 `fire_backpressure`，不覆盖旧 slot、不使快照失败；physical edge 保留原 OVERLOAD。`--auto-fire` 只对正式 `--connect` 与输入 scenario 同时存在的路径有效，两个负路径均 exit 2。没有新 wire、hold 协议、自动武器协商或 Snowflake 改动，服务端固定零冷却、ammo、命中和伤害规则不变。
+
+真实生产 fixture 为 tick 55 瞄准、60 press、65 release、400 quit，接受 tick 60–64 快照后精确生成 **edge=1、repeat=4**。动态 World 下 auto 组实测 **5 SHOT/5 DAMAGE、sent=ACK=5、pending=0、backpressure=0**，默认 off 对照为 **1 SHOT/1 DAMAGE、sent=ACK=1、repeat=0**。release 后允许发送已排队 slot；同批可共享 `view_tick`，跨批不得回退，release 后不生成新 repeat。Task 1 实现者 direct **36/36**，Task 2 实现者 focused **5/5**，主会话交接复跑 focused **5/5**，CTest 注册/复跑总数均为 **733**。
+
+Task 3 实际完整回归为 **733 = 729 PASS + 4 既有 SKIP + 0 FAIL**，fuzz **37/37**、七项合同 **7/7**，默认全部目标与 **30** 个显式 fuzz targets 构建成功；TSan **1/1**。ASan+UBSan+LSan 的注册 CTest **1/1** 与 driver 三个直接自检均通过、无诊断，但 driver 没有 `add_test`，不能伪写为 2/2。完整本地收据与 archive/clean 边界见 Task 3 report。
+
+因此仍开放的包括：**通用非零冷却自动武器节奏、武器模式协商、可靠拒绝回执、新 hold wire、完整 ActionMap activation/修饰键、真实 muzzle、共享 live World、跨机/实体平台、QNX、`#326` 和完整 CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

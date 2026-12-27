@@ -26,6 +26,9 @@ struct CoreAppRemoteInput {
     u32 cursor;
     u64 next_sequence;
     bool enabled;
+    bool automatic_fire;
+    bool fire_held;
+    bool deferred_fire_edge;
     bool has_snapshot;
     bool sequence_exhausted;
     bool invert_mouse;
@@ -202,14 +205,18 @@ void core_app_remote_input_destroy(CoreAppRemoteInput *input) {
     free(input);
 }
 
-static BreakRuntimeError append_fire(CoreAppRemoteInput *input) {
+static BreakRuntimeError append_fire(CoreAppRemoteInput *input, bool automatic_repeat) {
     RemoteFireSlot *slot;
     if (input->fire_count == CORE_APP_SCENARIO_MAX_EVENTS) {
         return BREAK_RUNTIME_OVERLOAD;
     }
     slot = &input->fire[input->fire_count++];
     memset(slot, 0, sizeof(*slot));
-    input->stats.fire_edges++;
+    if (automatic_repeat) {
+        input->stats.fire_repeats++;
+    } else {
+        input->stats.fire_edges++;
+    }
     input->stats.fire_pending++;
     return BREAK_RUNTIME_OK;
 }
@@ -249,7 +256,14 @@ static BreakRuntimeError apply_event(CoreAppRemoteInput *input,
                                                &before_frame.state, &after_frame.state,
                                                &pressed);
         if (result != BREAK_RUNTIME_OK) return result;
-        return pressed ? append_fire(input) : BREAK_RUNTIME_OK;
+        result = core_app_actions_fire_down(input->actions, &after_frame.state,
+                                            &input->fire_held);
+        if (result != BREAK_RUNTIME_OK) return result;
+        if (input->automatic_fire) {
+            if (pressed) input->deferred_fire_edge = true;
+            return BREAK_RUNTIME_OK;
+        }
+        return pressed ? append_fire(input, false) : BREAK_RUNTIME_OK;
     }
     return core_app_input_apply(input->replay, event);
 }
@@ -287,6 +301,23 @@ BreakRuntimeError core_app_remote_input_accept_snapshot(
     if (tick_started) {
         BreakRuntimeError result = remote_input_integrate_yaw(input);
         if (result != BREAK_RUNTIME_OK) return result;
+    }
+    if (input->automatic_fire) {
+        bool appended = false;
+        if (input->deferred_fire_edge) {
+            BreakRuntimeError result = append_fire(input, false);
+            if (result != BREAK_RUNTIME_OK) return result;
+            input->deferred_fire_edge = false;
+            appended = true;
+        }
+        if (!appended && input->fire_held && !input->stats.quit_requested) {
+            if (input->fire_count == CORE_APP_SCENARIO_MAX_EVENTS) {
+                input->stats.fire_backpressure++;
+            } else {
+                BreakRuntimeError result = append_fire(input, true);
+                if (result != BREAK_RUNTIME_OK) return result;
+            }
+        }
     }
     input->latest = *snapshot;
     input->has_snapshot = true;
@@ -499,6 +530,13 @@ BreakRuntimeError core_app_remote_input_set_latch_interact(CoreAppRemoteInput *i
         input->interact_presses = 0u;
         input->interact_sent = false;
     }
+    return BREAK_RUNTIME_OK;
+}
+
+BreakRuntimeError core_app_remote_input_set_automatic_fire(CoreAppRemoteInput *input,
+                                                           bool enabled) {
+    if (!input) return BREAK_RUNTIME_INVALID;
+    input->automatic_fire = enabled;
     return BREAK_RUNTIME_OK;
 }
 

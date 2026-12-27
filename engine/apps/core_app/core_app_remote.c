@@ -594,6 +594,8 @@ static void remote_input_refresh_stats(CoreAppRemoteClient *client) {
     client->stats.fire_pending = stats.fire_pending;
     client->stats.fire_quit_requested = stats.quit_requested;
     client->stats.fire_timeouts = client->fire_timeouts;
+    client->stats.fire_repeats = stats.fire_repeats;
+    client->stats.fire_backpressure = stats.fire_backpressure;
 }
 
 static BreakRuntimeError remote_pump_input(CoreAppRemoteClient *client) {
@@ -3411,6 +3413,9 @@ BreakRuntimeError core_app_remote_open(const CoreAppRemoteConfig *config,
                                                    client->config.invert_mouse) != BREAK_RUNTIME_OK ||
             core_app_remote_input_set_latch_interact(client->input,
                                                      client->config.level_users) !=
+                BREAK_RUNTIME_OK ||
+            core_app_remote_input_set_automatic_fire(client->input,
+                                                     client->config.automatic_fire) !=
                 BREAK_RUNTIME_OK) {
             core_app_remote_destroy(client);
             return BREAK_RUNTIME_FAILED;
@@ -3649,7 +3654,8 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             " voice_server_concealed=%llu voice_server_peak=%llu"
             " voice_capture_frames=%llu voice_frames_sent=%llu"
             " voice_sequence_gaps=%llu voice_send_failures=%llu"
-            " aspect_source_identity=%llu aspect_target_identity=%llu\n",
+            " aspect_source_identity=%llu aspect_target_identity=%llu"
+            " fire_repeats=%llu fire_backpressure=%llu\n",
             (unsigned long long)client->stats.session_id,
             (unsigned long long)client->stats.level_generation,
             (unsigned long long)client->stats.snapshot_id,
@@ -3750,7 +3756,9 @@ BreakRuntimeError core_app_remote_run(CoreAppRemoteClient *client,
             (unsigned long long)client->stats.voice_sequence_gaps,
             (unsigned long long)client->stats.voice_send_failures,
             (unsigned long long)client->stats.aspect_source_identity,
-            (unsigned long long)client->stats.aspect_target_identity) < 0 &&
+            (unsigned long long)client->stats.aspect_target_identity,
+            (unsigned long long)client->stats.fire_repeats,
+            (unsigned long long)client->stats.fire_backpressure) < 0 &&
         result == BREAK_RUNTIME_OK) {
         result = BREAK_RUNTIME_FAILED;
         client->failed = true;

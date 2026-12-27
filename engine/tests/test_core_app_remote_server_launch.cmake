@@ -18,6 +18,10 @@ set(aspect_identity_args "")
 if(ASPECT_IDENTITY)
     set(aspect_identity_args --aspect-identity)
 endif()
+set(combat_projectile_args --combat-projectile)
+if(DEFINED COMBAT_PROJECTILE AND "${COMBAT_PROJECTILE}" STREQUAL "0")
+    set(combat_projectile_args)
+endif()
 execute_process(
     COMMAND "${CORE_APP}" --render=record --audio=record --fixed-step
         --assets "${ASSET_DIR}" --scenario "${SCENARIO}"
@@ -25,7 +29,7 @@ execute_process(
         --network --bind 127.0.0.1:0 --tls-cert "${TLS_CERT}" --tls-key "${TLS_KEY}"
         --psk-env CORE_APP_TEST_PSK --port-file "${PORT_FILE}"
         --net-poll-ms 1 --world-replication --aspect-replication ${aspect_identity_args}
-        --combat --combat-projectile
+        --combat ${combat_projectile_args}
     RESULT_VARIABLE server_rc OUTPUT_VARIABLE server_out ERROR_VARIABLE server_err
     TIMEOUT 180)
 if(NOT server_rc EQUAL 0)

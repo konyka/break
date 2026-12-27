@@ -12,6 +12,8 @@ typedef struct CoreAppRemoteInputStats {
     u64 fire_view_waits;
     u64 fire_pending;
     u32 quit_requested;
+    u64 fire_repeats;
+    u64 fire_backpressure;
 } CoreAppRemoteInputStats;
 
 BreakRuntimeError core_app_remote_input_open(
@@ -67,5 +69,9 @@ BreakRuntimeError core_app_remote_input_set_invert_mouse(CoreAppRemoteInput *inp
  * Off by default. INVALID on NULL. */
 BreakRuntimeError core_app_remote_input_set_latch_interact(CoreAppRemoteInput *input,
                                                            bool latch);
+/* Repeat the held fire action at most once per accepted snapshot. Off by
+ * default; disabling leaves already queued requests available for ACK. */
+BreakRuntimeError core_app_remote_input_set_automatic_fire(CoreAppRemoteInput *input,
+                                                           bool enabled);
 void core_app_remote_input_stats(
     const CoreAppRemoteInput *input, CoreAppRemoteInputStats *out);
