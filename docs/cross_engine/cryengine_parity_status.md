@@ -115,6 +115,8 @@
 
 证据补充（2026-12-28）：每GPU slot为 **32640 bytes**，previous byte offset **16320**、texel base **1020**；12个skinned shader及测试fixture同步，无旧previous 512或临时GPU常量。真实 **Intel/Mesa OpenGL 4.6** joint254 current/previous/MRT/LOD fade通过，Vulkan、D3D12、Metal **NOT RUN**。Task 4合同-only RED实测exit 1、唯一finding为缺本行，输出 **79 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步七份文档后树半 **80 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **80 rows + 0 findings**。ASan+UBSan+显式LSan最终 **6/6 PASS（26.53秒）**，TSan五项CPU **5/5 PASS（12.83秒）**；ASan首轮外部 `libEGL_nvidia.so` 6509-byte/135-allocation LSan阻断已保留原始与慢速回溯诊断，最终仅复用既有NVIDIA模块suppression且未关闭LSan。默认全部目标与30个fuzz targets构建成功，完整 **734 = 730 PASS + 4 既有 SKIP + 0 FAIL（716.28秒）**，独立fuzz **37/37 PASS（6.77秒）**，首轮七项合同 **7/7 PASS（181.32秒）**。16 virtual layers、255以上关节、完整CryAnimation、多平台真实GPU、QNX、`#326` 和完整CryENGINE parity保持开放；文档补录后合同复验、whole-branch审查与最终HEAD archive/clean精确SHA见Task 4 report。
 
+合并树证据补充（2026-12-28）：`d740c49a` 在主工作树Vulkan构建上实际执行joint254，Intel UHD设备、`skinned_vk.vert` 和 `FORWARD_MRT+LOD_FADE` 三次submit/drain/readback均成功；current 3844项像素覆盖、previous/MRT 896个像素各2个速度分量、LOD fade 7688项dither检查全部匹配，Vulkan **PASS**。这不改变分支阶段NOT RUN历史；D3D12、Metal仍 **NOT RUN**。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
