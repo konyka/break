@@ -1226,3 +1226,15 @@ Task 2 在旧实现上因没有该事件真实 RED，接入后 1/1 GREEN；最�
 该诊断不是送达、交互、LOS 或开火计数。BRCF 没有改用这份合并快照，通用交互/视线、共享 live World、跨机和完整 parity 未交付；原“服务端读取合并的视角组件 19/20（交互与视线）”开放项保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
 
 本项不是通用非零冷却自动节奏、武器模式协商、可靠拒绝回执或完整 ActionMap activation/hold。真实 muzzle、共享 live World、跨机/实体平台、QNX、`#326` 和完整 CryENGINE parity 继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：权威视角进入远端载具的生产消费与回放
+
+`ff666dd2` 将前一切片只读快照接入 `CoreAppLevelUserIntent`：功能关闭写 flags=0/零方向；功能开启但当前代无有效快照写 REQUIRED，进入 fail-closed；有效时写 REQUIRED|VALID 并逐分量复制方向。view 与 BRPI interact 被封装进同一服务端应用 tick 的 applied intent，不能描述为客户端按键瞬间，也未新增 BRPI/BRWD/BRCF 字段或 revision。
+
+`f5f9dbbf` 在现有 remote enter 上增加目标门：原 3 m 水平 reach 先检查，眼位为人物位置 +0.25Y，目标为权威 chassis position，归一化三维方向严格 **dot > 0.8**。缺失 applied intent、无效视角和非法方向均拒绝；legacy flags=0 保留旧行为。local enter、所有 exit、session leave 与驾驶不变。whole-file/streaming record 接受旧 **7/8** 与新 **12** 字段，三个方向分量以 f32 bit pattern 的无符号十进制保存，replay 不重算或重新查询。
+
+`a12e50d8` 的真实 server/正式 remote/TLS/AUTH-v2 回路保留 legacy 与 view 对照，严格检查 enter/exit 顺序、12 字段 record 及离线 replay 完整事件行一致。离线 tick 60 的原 +X 在实际几何为 dot 约 -0.332，fixture 修为 +Z 后约 0.913；正式 remote 首次鼠标修为 **0.1**，没有用事件容差或删除断言取得 GREEN。
+
+`d4d4021f` 的 supervisor 以外层控制管道、guardian、精确 PGID 和 Linux `PR_SET_PDEATHSIG` 清理 STOP 状态 server；Python `select` 取代外部 fractional sleep，120 s 内层超时、150 s CMake 与 180 s CTest 分层。真实 100 ms 内层超时、STOP 后外层 SIGKILL、临时 CTest TIMEOUT=1 均验证回收和无残留。非 Linux PDEATHSIG 与其他 POSIX 的 `select` 实际计时未测试，不声称全 POSIX 生命周期保证。
+
+本项仍是单载具进入门；完整 Interactor、多候选、世界 AABB/fallback、物理 LOS、BRCF 视角约束和共享 live World 未交付，原“服务端读取合并的视角组件 19/20（交互与视线）”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

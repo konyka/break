@@ -637,3 +637,9 @@ Task 2 `5ae7bb32` 增加 `--auto-fire`，只对正式 `core_app --connect` 且�
 Task 3 实测：ASan+UBSan+LSan 的注册 CTest 选择器为 **1/1 PASS**，另有 driver 三项直接自检通过，均无 sanitizer/leak 诊断；brief 同时列出的 `test_core_app_remote_driver` 只有 executable、没有 `add_test`，不能记成 CTest 2/2。纯库 TSan **1/1 PASS**。默认全部目标与 **30** 个显式 fuzz targets 构建成功；完整 **733 = 729 PASS + 4 既有 SKIP + 0 FAIL**，独立 fuzz **37/37**，七项合同 **7/7**。本轮真实 auto/default 仍为 **5/1**，auto 五个 send 同批 `view_tick=75`、sequence=1..5。详细命令与偏差见本切片 Task 3 report。
 
 这里只交付当前固定零冷却配置的显式自动重复。通用非零冷却自动武器、武器模式协商、可靠拒绝回执、新 hold wire、完整 ActionMap activation/修饰键、真实 muzzle、共享 live World、QNX、`#326` 和完整 CryENGINE parity 继续开放。
+
+## 补充（2026-12-27）：载具进入视角门与武器/BRCF 边界
+
+`ff666dd2` 与 `f5f9dbbf` 只把当前权威视角用于远端 level user 的载具进入。Cry 参考是 `CInteractor` 的 `"p"` 查询和严格 `dotToItem > bestDotResult`，不是武器射线；Break 保留原 3 m 水平 reach，以 `character.position + (0,0.25,0)` 到 chassis 中心的归一化三维方向与权威 view direction 做严格 **dot > 0.8**。client-view 已启用但快照无效、applied intent 缺失或方向非法时 fail-closed；未启用时 legacy 仍只受原 reach 约束。exit、local enter 和驾驶不变。
+
+旧 7/8 字段录像继续按零 view 回放，新 12 字段录像以三个 u32 记录 f32 bits；视角和 interact 属于同一服务端应用 tick，replay 不重查网络。该门不改变 BRCF 方向、开火、ammo、命中、伤害、projectile、BRCE/BRPJ 或 Snowflake，也不实现完整 Interactor、AABB/fallback、物理遮挡 LOS 或通用目标优先级。离线 tick 60 由实际 dot -0.332 的 +X 修正为 dot 约 0.913 的 +Z，正式 remote 首次鼠标为 0.1；进入/下车与 replay 断言均未放宽。

@@ -3641,3 +3641,17 @@ Aspect persistent id 不改变 BRCE：正例 combat/Aspect target 仍为 **42949
 新增 `test_core_app_network_remote_projectile_production_aspect_identity` 直接复用生产 projectile 三进程拓扑，而不是组合独立测试证据。生产服务端与生产 remote 都显式使用 `--aspect-identity`，独立 fire-only 客户端负责真实开火；最终同一 stats 行必须同时满足原 projectile/BRCE/Aspect/convergence 条件和 `aspect_source_identity=1 aspect_target_identity=2`。remote 仍只 pre-adopt，id 来自实际 BRA2 apply。
 
 原生产 default 已覆盖 BRA1 Aspect，现与 reload/inflight/lethal 一样额外要求默认身份 0/0。新场景未接 launcher 时因 0/0 RED，接线后与 default **2/2 PASS**；省略 remote opt-in 的敏感性变异因 BRA2 拒绝 RED，恢复后 **2/2 PASS（2.69 秒）**。没有修改产品 C/C++ 或协议。Snowflake CI 选择为 **80** 项，实际远端执行不预写。动态身份分配、跨 World/跨 handle 迁移和共享 live World 不在本切片。
+
+## 补充（2026-12-27）：远端载具进入的权威视角目标门
+
+Task 1 `ff666dd2` 在 `CoreAppLevelUserIntent` 尾部携带 `view_flags/view_direction`。transport 只在当前连接的权威视角查询有效时设置 REQUIRED|VALID；启用 client-view 但尚无有效快照时只有 REQUIRED，进入 fail-closed。未启用 client-view 时 flags/方向全零，保留 legacy reach。视角与 interact 来自**同一服务端应用 tick**，不是客户端按键瞬间的关联 revision。
+
+Task 2 `f5f9dbbf` 让真实 remote enter 消费 `core_app_level_user_view_target_allows`。CryENGINE v3.1.2 参考为默认 `CInteractor` 的 `"p"` 邻近查询和 `PerformViewCenterAndDotFilteredProximityQuery`（`Interactor.cpp:32-36,255-325`、`WorldQuery.cpp:108-123`、`CryActionCVars.cpp:14`），初始阈值 0.8 且接受条件严格为 `dotToItem > bestDotResult`。Break 当前唯一载具候选先走原 **3 m 水平 reach**，再以人物位置加 **0.25 m 眼高**为 eye、权威 chassis body position 为 target；两个三维方向归一化后仅 **dot > 0.8** 才允许进入。缺失 applied intent、REQUIRED 无 VALID、零长度或非有限方向均失败；flags=0 只做原 reach。remote/local exit、local enter、驾驶、session leave 和载具物理不变。
+
+录像 whole-file/streaming 均接受旧 **7/8** 字段和新 **12** 字段；旧行补零 view，新行保存 buttons、flags 和三个 f32 的无符号十进制 bit pattern。新 record 总是写 12 字段，replay 直接消费记录的方向，不重新查询网络或按当前几何重算。旧五事件 fixture 保持原样。
+
+Task 3 `a12e50d8` 使用真实 core_app server、正式 remote、TLS/AUTH-v2 和固定 Snowflake：legacy 精确为 enter1/exit1/enter1/exit1，view 组为 enter0/enter1/exit1/enter0；服务端 12 字段 record 的离线 replay 与网络 enter/exit 完整行逐字一致。`d4d4021f` 以 Python supervisor 取代外部 fractional sleep，加入进程组清理、Linux PDEATHSIG 和 120/150/180 秒分层超时。内层超时、STOP 状态外层 SIGKILL、真实 CTest 一秒硬超时均实际注入并确认 server/guardian/supervisor 无残留；非 Linux 的 PDEATHSIG 兜底与 `select` 计时粒度未实测，不作全 POSIX 保证。
+
+两处 fixture 证据修正均不放宽事件期望：离线 tick 60 的 +X 在实际几何下 dot 约 **-0.332**，改为 +Z 后约 **0.913**；正式 remote 首次鼠标改为 **0.1**，保留后续转向及 enter/exit 期望。完整 CInteractor、多候选、世界 AABB/AABB fallback、物理 LOS、BRCF 视角约束和共享 live World 不在本项；原“交互与视线”开放行保留。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

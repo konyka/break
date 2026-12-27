@@ -2106,3 +2106,11 @@ open/close/rebaseline 分别在新授权、断线和换级时清理快照，查�
 因此交付的是 **authoritative-only 只读快照及诊断**，不是通用交互或 LOS，不表示 BRCF 已使用合并视角，也不交付共享 live World、跨 World 持久化或完整 CryENGINE parity。原“服务端读取合并的视角组件 19/20（交互与视线）”开放项继续保留；跨机、公网、实体平台、QNX 和 `#326` 也不因此关闭。Task 3 本地门禁、Task 1 等价变异事实与 archive/clean 只按实际结果记录。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
 
 因此仍开放的包括：**通用非零冷却自动武器节奏、武器模式协商、可靠拒绝回执、新 hold wire、完整 ActionMap activation/修饰键、真实 muzzle、共享 live World、跨机/实体平台、QNX、`#326` 和完整 CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：只关闭远端单载具进入的权威视角目标门
+
+`ff666dd2` 与 `f5f9dbbf` 关闭的是“权威视角只读快照没有真实玩法消费者”的窄缺口：view 与 interact 在同一服务端应用 tick 进入 intent；开启 client-view 后无有效快照 fail-closed，未开启则保持 legacy。进入先检查既有 **3 m** 水平 reach，再对人物 +0.25Y 眼位到 chassis 中心的方向与权威视角做归一化三维严格 **dot > 0.8**。缺 applied intent 或非法方向拒绝；local enter、exit、驾驶和 session leave 不变。
+
+旧 **7/8** 字段录像仍按零 view 解析，新 **12** 字段录像保留三个 f32 bits，replay 不重新访问网络。Cry v3.1.2 参考 `CInteractor` 的 `"p"` 查询和严格 dot 阈值只约束这个单候选入口，**完整 Interactor、通用候选/AABB/AABB fallback、物理 LOS、BRCF 视角约束仍开放**。原“交互与视线”开放项不关闭，共享 live World、跨机、QNX、`#326` 和完整 CryENGINE parity 也不因此完成。
+
+真实 server/正式 remote 回路保留 legacy/view 对照和 record→replay 完整事件一致。离线 tick 60 的 +X 因实际 dot 约 -0.332 修为 +Z（约 0.913），正式 remote 首次鼠标修为 0.1，没有放宽事件期望。supervisor 的内层超时、STOP 外层 SIGKILL 与 CTest 硬超时故障均已在 Linux 实测回收；非 Linux PDEATHSIG 和 `select` 计时未实测。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

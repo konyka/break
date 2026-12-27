@@ -933,3 +933,13 @@ AOI 退休另区分 baseline attempted 与完整成功：任何基线分片进�
 本项只交付 authoritative-only 的只读数据面，不把合并视角接入 BRCF，不交付通用交互、视锥/LOS、共享 live World 或完整 CryENGINE parity；原“服务端读取合并的视角组件 19/20（交互与视线）”开放项仍保留。完整证据与 Task 1 清理变异的等价性边界见 `docs/Implementation_Status.md` 和 Task 3 报告。
 
 本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：只读权威视角成为单载具进入门输入
+
+`ff666dd2` 和 `f5f9dbbf` 将前述每连接 `CoreAppNetClientViewSnapshot` 接入现有远端载具进入裁决。transport 在当前服务端应用 tick 同时生成 input 与 view intent；open/close/rebaseline 和 session/level 查询门继续隔离旧代。client-view 开启而无有效快照时 REQUIRED/no-VALID fail-closed，关闭时零 flags 保留 legacy。
+
+真实进入仍先满足原 3 m 水平 reach，再比较眼位（人物位置 +0.25Y）到 chassis 中心的归一化三维目标向量与权威 view direction，严格 **dot > 0.8**；缺 applied intent、零长度或非法方向拒绝。exit、local enter、驾驶与 session leave 不看该门。旧 7/8 字段录像保持 legacy，新 12 字段录像保存 flags 与三个 f32 bits，record→replay 使用相同应用 tick 数据，不读取实时 transport。
+
+Cry 参考仅用于当前窄门：`CInteractor` 的 `"p"` 邻近查询与 `dotToItem > bestDotResult`。这不交付完整 Interactor、多候选优先级、世界 AABB/AABB fallback 或物理 LOS，也不把合并视角接入 BRCF。离线 fixture tick 60 从 +X（dot 约 -0.332）修为 +Z（约 0.913），正式 remote 首次鼠标为 0.1，原 enter/exit 与 replay 一致断言均保留。
+
+因此原“服务端读取合并的视角组件 19/20（交互与视线）”开放行继续代表通用交互/视线能力；共享 live World、跨机和完整 CryENGINE parity 仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

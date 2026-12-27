@@ -133,6 +133,7 @@ DELIVERED = (
     ('a05c689d', 'Projectile 服务端实际射程'),
     ('5a68bb5c', 'core_app 零冷却自动开火'),
     ('8a7d6847', 'core_app 权威客户端视角只读快照'),
+    ('f5f9dbbf', '远端载具进入的权威视角目标门'),
 )
 OPEN = (
     'editor 的 aspect 接线',
