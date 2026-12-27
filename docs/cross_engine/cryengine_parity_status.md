@@ -118,6 +118,8 @@
 
 合并树证据补充（2026-12-28）：`d740c49a` 在主工作树Vulkan构建上实际执行joint254，Intel UHD设备、`skinned_vk.vert` 和 `FORWARD_MRT+LOD_FADE` 三次submit/drain/readback均成功；current 3844项像素覆盖、previous/MRT 896个像素各2个速度分量、LOD fade 7688项dither检查全部匹配，Vulkan **PASS**。这不改变分支阶段NOT RUN历史；D3D12、Metal仍 **NOT RUN**。
 
+证据补充（2026-12-28）：`7f2f1c39` 的16层CPU混合容量完成Task 3本地门禁。Clang **23.1.6** ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；默认全部目标和原30个 `fuzz_` 目标构建成功。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（720.14秒）**，新增注册 **0**；四个SKIP为D3D12依赖门及三个core_app NM能力合同。独立fuzz首轮因 `test_core_app_checkpoint_mutator` 有 `fuzz` 标签但未列入显式构建清单，实际为 **36 PASS + 1 Not Run / 37（6.71秒）**，未写成37/37。`43c7d09064f89b148da89dd8d49968f36b832581` 仅修正plan/brief清单，补建该目标后完整fuzz复跑 **37/37 PASS（6.65秒）**，七项合同 **7/7 PASS（199.43秒）**。每层FIFO/多动画队列、完整virtual-layer调度、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
