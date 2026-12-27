@@ -20,6 +20,7 @@
 #include <platform/platform_fs.h>
 #include <physics/vehicle.h>
 
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1573,6 +1574,145 @@ TEST(level_user_view_target_allows_only_valid_dot_winner) {
     intent.view_direction[0] = 0.6f;
     intent.view_direction[2] = 0.8f;
     ASSERT_TRUE(core_app_level_user_view_target_allows(&intent, eye, boundary));
+}
+
+TEST(level_user_view_segment_aabb_matches_reference_sat) {
+    CoreAppLevelUserIntent intent = level_intent(0u, 7u, 0, 0);
+    AABB bounds;
+    AABB cube;
+    AABB invalid;
+    Vec3 eye = vec3(1.5f, 0.0f, -1.5f);
+    bounds.min = vec3(-0.9f, -0.35f, -1.8f);
+    bounds.max = vec3(0.9f, 0.35f, 1.8f);
+    cube.min = vec3(-1.0f, -1.0f, -1.0f);
+    cube.max = vec3(1.0f, 1.0f, 1.0f);
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    intent.view_direction[0] = -1.0f;
+
+    ASSERT_FALSE(core_app_level_user_view_target_allows(&intent, eye, vec3(0.0f, 0.0f, 0.0f)));
+    ASSERT_TRUE(core_app_level_user_view_segment_aabb_allows(&intent, eye, 3.0f, bounds));
+    eye.e[2] = -2.0f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(&intent, eye, 3.0f, bounds));
+
+    ASSERT_TRUE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(2.0f, 0.0f, 0.0f), 1.0f, cube));
+    ASSERT_TRUE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(2.0f, 1.0f, -1.0f), 4.0f, cube));
+    ASSERT_TRUE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(2.0f, 1.0f, -1.0f), 1.0f, cube));
+    ASSERT_TRUE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+
+    intent.view_direction[0] = 3.0f;
+    intent.view_direction[1] = 2.0f;
+    intent.view_direction[2] = 5.0f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(-3.0f, -3.0f, -3.0f), 1.0f, cube));
+    intent.view_direction[0] = 2.0f;
+    intent.view_direction[1] = 3.0f;
+    intent.view_direction[2] = 5.0f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(-3.0f, -3.0f, -3.0f), 1.0f, cube));
+    intent.view_direction[0] = 2.0f;
+    intent.view_direction[1] = 5.0f;
+    intent.view_direction[2] = 3.0f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(-3.0f, -3.0f, -3.0f), 1.0f, cube));
+
+    intent.view_direction[0] = -1.0f;
+    intent.view_direction[1] = 0.0f;
+    intent.view_direction[2] = 0.0f;
+    invalid = bounds;
+    invalid.min = vec3(-0.9f, 0.0f, -1.8f);
+    invalid.max = vec3(0.9f, 0.0f, 1.8f);
+    ASSERT_TRUE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(1.5f, 0.0f, -1.5f), 3.0f, invalid));
+    invalid.min = vec3(0.0f, 0.0f, 0.0f);
+    invalid.max = invalid.min;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
+    for (u32 i = 0; i < 3u; ++i) {
+        f32 saved;
+        invalid = bounds;
+        saved = invalid.min.e[i];
+        invalid.min.e[i] = invalid.max.e[i];
+        invalid.max.e[i] = saved;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+            &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
+    }
+
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        NULL, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+    intent.view_flags = 0u;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_VALID;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID | 4u;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 0.0f, bounds));
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), -1.0f, bounds));
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), NAN, bounds));
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), INFINITY, bounds));
+    intent.view_direction[0] = 0.0f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+    intent.view_direction[0] = 1e-7f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+    intent.view_direction[0] = -1.0f;
+
+    for (u32 i = 0; i < 3u; ++i) {
+        Vec3 bad_eye = vec3(0.0f, 0.0f, 0.0f);
+        f32 saved = intent.view_direction[i];
+        bad_eye.e[i] = NAN;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(&intent, bad_eye, 3.0f, bounds));
+        bad_eye.e[i] = INFINITY;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(&intent, bad_eye, 3.0f, bounds));
+        intent.view_direction[i] = NAN;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+            &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+        intent.view_direction[i] = INFINITY;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+            &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, bounds));
+        intent.view_direction[i] = saved;
+        invalid = bounds;
+        invalid.min.e[i] = NAN;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+            &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
+        invalid = bounds;
+        invalid.max.e[i] = NAN;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+            &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
+        invalid = bounds;
+        invalid.min.e[i] = INFINITY;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+            &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
+        invalid = bounds;
+        invalid.max.e[i] = INFINITY;
+        ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+            &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
+    }
+
+    intent.view_direction[0] = 1.0f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(FLT_MAX, 0.0f, 0.0f), FLT_MAX, bounds));
+    intent.view_direction[0] = -1.0f;
+    invalid.min = vec3(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+    invalid.max = vec3(FLT_MAX, FLT_MAX, FLT_MAX);
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
 }
 
 static bool level_users_fixture(SimFixture *fixture, CoreAppLevelUsers *users) {
@@ -7363,6 +7503,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(simulation_ignores_wall_clock_pacing);
     RUN_TEST(accumulator_caps_substeps_and_records_dropped_time);
     RUN_TEST(level_user_view_target_allows_only_valid_dot_winner);
+    RUN_TEST(level_user_view_segment_aabb_matches_reference_sat);
     RUN_TEST(level_users_join_at_the_slot_spawn_offset);
     RUN_TEST(level_users_forward_input_moves_on_the_floor);
     RUN_TEST(level_users_idle_frames_reuse_the_last_input);

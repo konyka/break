@@ -325,6 +325,60 @@ bool core_app_level_user_view_target_allows(
            0.8f;
 }
 
+bool core_app_level_user_view_segment_aabb_allows(
+    const CoreAppLevelUserIntent *intent, Vec3 eye,
+    f32 reach, AABB bounds) {
+    Vec3 view;
+    Vec3 end;
+    Vec3 h;
+    Vec3 t;
+    Vec3 ld;
+    Vec3 cross;
+    f32 view_length;
+    if (!intent || intent->view_flags !=
+        (CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID) ||
+        !isfinite(reach) || !(reach > 0.0f)) return false;
+    view = vec3(intent->view_direction[0], intent->view_direction[1],
+                intent->view_direction[2]);
+    for (u32 i = 0; i < 3u; ++i) {
+        if (!isfinite(eye.e[i]) || !isfinite(view.e[i]) ||
+            !isfinite(bounds.min.e[i]) || !isfinite(bounds.max.e[i]) ||
+            bounds.min.e[i] > bounds.max.e[i]) return false;
+    }
+    if (bounds.min.e[0] == bounds.max.e[0] &&
+        bounds.min.e[1] == bounds.max.e[1] &&
+        bounds.min.e[2] == bounds.max.e[2]) return false;
+    view_length = sqrtf(view.e[0] * view.e[0] + view.e[1] * view.e[1] +
+                        view.e[2] * view.e[2]);
+    if (!isfinite(view_length) || !(view_length > 1e-6f)) return false;
+    for (u32 i = 0; i < 3u; ++i) {
+        end.e[i] = eye.e[i] + view.e[i] * reach;
+        h.e[i] = (bounds.max.e[i] - bounds.min.e[i]) * 0.5f;
+        t.e[i] = (eye.e[i] + end.e[i]) * 0.5f -
+                 (bounds.max.e[i] + bounds.min.e[i]) * 0.5f;
+        ld.e[i] = (end.e[i] - eye.e[i]) * 0.5f;
+        if (!isfinite(end.e[i]) || !isfinite(h.e[i]) || !isfinite(t.e[i]) ||
+            !isfinite(ld.e[i])) return false;
+    }
+    cross = vec3_cross(t, ld);
+    if (!isfinite(cross.e[0]) || !isfinite(cross.e[1]) || !isfinite(cross.e[2])) return false;
+    for (u32 i = 0; i < 3u; ++i) {
+        f32 axis_radius = h.e[i] + fabsf(ld.e[i]);
+        if (!isfinite(axis_radius)) return false;
+        if (fabsf(t.e[i]) > axis_radius) return false;
+    }
+    {
+        f32 radius_x = h.e[1] * fabsf(ld.e[2]) + h.e[2] * fabsf(ld.e[1]);
+        f32 radius_y = h.e[0] * fabsf(ld.e[2]) + h.e[2] * fabsf(ld.e[0]);
+        f32 radius_z = h.e[0] * fabsf(ld.e[1]) + h.e[1] * fabsf(ld.e[0]);
+        if (!isfinite(radius_x) || !isfinite(radius_y) || !isfinite(radius_z)) return false;
+        if (fabsf(cross.e[0]) > radius_x) return false;
+        if (fabsf(cross.e[1]) > radius_y) return false;
+        if (fabsf(cross.e[2]) > radius_z) return false;
+    }
+    return true;
+}
+
 BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,
                                              const CoreAppLevelUserIntent *intents, u32 count,
                                              CoreAppLevelUserEvents *events) {

@@ -38,6 +38,7 @@ typedef struct Vehicle {
 } Vehicle;
 
 bool vehicle_create(Vehicle *v, PhysicsWorld *pw, Vec3 position);
+bool vehicle_chassis_world_aabb(const RigidBody *chassis, AABB *out);
 void vehicle_step(Vehicle *v, PhysicsWorld *pw, const VehicleInput *in, f32 dt);
 void vehicle_destroy(Vehicle *v, PhysicsWorld *pw);
 bool vehicle_enter(Vehicle *v);

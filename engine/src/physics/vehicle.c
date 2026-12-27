@@ -19,6 +19,49 @@ static Quat chassis_quat(const RigidBody *b) {
     return quat_normalize(b->orientation);
 }
 
+bool vehicle_chassis_world_aabb(const RigidBody *chassis, AABB *out) {
+    AABB result;
+    Quat q;
+    Vec3 rx;
+    Vec3 ry;
+    Vec3 rz;
+    Vec3 world_half;
+    f32 orientation_l2;
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!chassis || chassis->shape != SHAPE_BOX ||
+        !vehicle_vec3_finite(chassis->position) ||
+        !vehicle_vec3_finite(chassis->half_extent)) return false;
+    for (u32 i = 0; i < 3u; ++i) {
+        if (chassis->half_extent.e[i] < 0.0f) return false;
+    }
+    for (u32 i = 0; i < 4u; ++i) {
+        if (!isfinite(chassis->orientation.e[i])) return false;
+    }
+    orientation_l2 = chassis->orientation.e[0] * chassis->orientation.e[0] +
+                     chassis->orientation.e[1] * chassis->orientation.e[1] +
+                     chassis->orientation.e[2] * chassis->orientation.e[2] +
+                     chassis->orientation.e[3] * chassis->orientation.e[3];
+    if (!isfinite(orientation_l2)) return false;
+    q = chassis_quat(chassis);
+    rx = quat_rotate_vec3(q, vec3(1.0f, 0.0f, 0.0f));
+    ry = quat_rotate_vec3(q, vec3(0.0f, 1.0f, 0.0f));
+    rz = quat_rotate_vec3(q, vec3(0.0f, 0.0f, 1.0f));
+    if (!vehicle_vec3_finite(rx) || !vehicle_vec3_finite(ry) ||
+        !vehicle_vec3_finite(rz)) return false;
+    for (u32 i = 0; i < 3u; ++i) {
+        world_half.e[i] = fabsf(rx.e[i]) * chassis->half_extent.e[0] +
+                          fabsf(ry.e[i]) * chassis->half_extent.e[1] +
+                          fabsf(rz.e[i]) * chassis->half_extent.e[2];
+        result.min.e[i] = chassis->position.e[i] - world_half.e[i];
+        result.max.e[i] = chassis->position.e[i] + world_half.e[i];
+        if (!isfinite(world_half.e[i]) || !isfinite(result.min.e[i]) ||
+            !isfinite(result.max.e[i]) || result.min.e[i] > result.max.e[i]) return false;
+    }
+    *out = result;
+    return true;
+}
+
 static f32 vehicle_inverse_inertia(const RigidBody *b, Vec3 axis_w) {
     Vec3 local = quat_rotate_vec3(quat_inverse(chassis_quat(b)), axis_w);
     f32 weight = 0.0f;

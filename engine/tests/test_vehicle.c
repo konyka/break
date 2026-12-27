@@ -1,4 +1,5 @@
 #include "test_framework.h"
+#include <float.h>
 #include <physics/vehicle.h>
 #include <physics/character.h>
 
@@ -252,6 +253,136 @@ TEST(sweep_for_body_ignores_itself_and_rejects_stale_handles) {
     physics_world_destroy(pw);
 }
 
+static void vehicle_assert_aabb_eq(AABB actual, Vec3 expected_min, Vec3 expected_max) {
+    for (u32 i = 0; i < 3u; ++i) {
+        ASSERT_FLOAT_EQ(actual.min.e[i], expected_min.e[i], 1e-5f);
+        ASSERT_FLOAT_EQ(actual.max.e[i], expected_max.e[i], 1e-5f);
+    }
+}
+
+static void vehicle_eight_corner_reference(const RigidBody *chassis, Quat q, AABB *out) {
+    for (u32 corner = 0u; corner < 8u; ++corner) {
+        Vec3 local = vec3(
+            (corner & 1u) ? chassis->half_extent.e[0] : -chassis->half_extent.e[0],
+            (corner & 2u) ? chassis->half_extent.e[1] : -chassis->half_extent.e[1],
+            (corner & 4u) ? chassis->half_extent.e[2] : -chassis->half_extent.e[2]);
+        Vec3 world = vec3_add(chassis->position, quat_rotate_vec3(q, local));
+        if (corner == 0u) {
+            out->min = world;
+            out->max = world;
+        } else {
+            for (u32 i = 0; i < 3u; ++i) {
+                out->min.e[i] = fminf(out->min.e[i], world.e[i]);
+                out->max.e[i] = fmaxf(out->max.e[i], world.e[i]);
+            }
+        }
+    }
+}
+
+TEST(chassis_world_aabb_includes_rotation) {
+    const f32 pi = 3.14159265358979323846f;
+    RigidBody chassis;
+    AABB actual;
+    AABB identity;
+    AABB reference;
+    Quat arbitrary;
+    Quat scaled;
+    memset(&chassis, 0, sizeof(chassis));
+    chassis.position = vec3(2.0f, -3.0f, 4.0f);
+    chassis.half_extent = vec3(0.9f, 0.35f, 1.8f);
+    chassis.orientation = QUAT_IDENTITY;
+
+    ASSERT_TRUE(vehicle_chassis_world_aabb(&chassis, &actual));
+    vehicle_assert_aabb_eq(actual, vec3(1.1f, -3.35f, 2.2f),
+                           vec3(2.9f, -2.65f, 5.8f));
+    identity = actual;
+    chassis.orientation = (Quat){{0.0f, 0.0f, 0.0f, 0.0f}};
+    ASSERT_TRUE(vehicle_chassis_world_aabb(&chassis, &actual));
+    vehicle_assert_aabb_eq(actual, identity.min, identity.max);
+
+    chassis.position = vec3(0.0f, 0.0f, 0.0f);
+    chassis.orientation = quat_from_axis_angle(vec3(0.0f, 1.0f, 0.0f), pi / 2.0f);
+    ASSERT_TRUE(vehicle_chassis_world_aabb(&chassis, &actual));
+    vehicle_assert_aabb_eq(actual, vec3(-1.8f, -0.35f, -0.9f),
+                           vec3(1.8f, 0.35f, 0.9f));
+
+    chassis.position = vec3(1.25f, -2.5f, 0.75f);
+    arbitrary = quat_from_axis_angle(vec3(1.0f, 2.0f, 3.0f), 0.73f);
+    chassis.orientation = arbitrary;
+    vehicle_eight_corner_reference(&chassis, arbitrary, &reference);
+    ASSERT_TRUE(vehicle_chassis_world_aabb(&chassis, &actual));
+    vehicle_assert_aabb_eq(actual, reference.min, reference.max);
+
+    scaled = arbitrary;
+    for (u32 i = 0; i < 4u; ++i) scaled.e[i] *= 3.25f;
+    chassis.orientation = scaled;
+    ASSERT_TRUE(vehicle_chassis_world_aabb(&chassis, &actual));
+    vehicle_assert_aabb_eq(actual, reference.min, reference.max);
+}
+
+static void vehicle_assert_world_aabb_rejected(const RigidBody *chassis) {
+    AABB out;
+    out.min = vec3(-7.0f, -6.0f, -5.0f);
+    out.max = vec3(4.0f, 5.0f, 6.0f);
+    ASSERT_FALSE(vehicle_chassis_world_aabb(chassis, &out));
+    for (u32 i = 0; i < 3u; ++i) {
+        ASSERT_EQ(out.min.e[i], 0.0f);
+        ASSERT_EQ(out.max.e[i], 0.0f);
+    }
+}
+
+TEST(chassis_world_aabb_rejects_invalid_input_atomically) {
+    RigidBody chassis;
+    RigidBody invalid;
+    memset(&chassis, 0, sizeof(chassis));
+    chassis.half_extent = vec3(0.9f, 0.35f, 1.8f);
+    chassis.orientation = QUAT_IDENTITY;
+
+    vehicle_assert_world_aabb_rejected(NULL);
+    ASSERT_FALSE(vehicle_chassis_world_aabb(&chassis, NULL));
+    invalid = chassis;
+    invalid.shape = SHAPE_SPHERE;
+    vehicle_assert_world_aabb_rejected(&invalid);
+
+    for (u32 i = 0; i < 3u; ++i) {
+        invalid = chassis;
+        invalid.half_extent.e[i] = -0.1f;
+        vehicle_assert_world_aabb_rejected(&invalid);
+        invalid = chassis;
+        invalid.half_extent.e[i] = NAN;
+        vehicle_assert_world_aabb_rejected(&invalid);
+        invalid = chassis;
+        invalid.half_extent.e[i] = INFINITY;
+        vehicle_assert_world_aabb_rejected(&invalid);
+        invalid = chassis;
+        invalid.position.e[i] = NAN;
+        vehicle_assert_world_aabb_rejected(&invalid);
+        invalid = chassis;
+        invalid.position.e[i] = INFINITY;
+        vehicle_assert_world_aabb_rejected(&invalid);
+    }
+    for (u32 i = 0; i < 4u; ++i) {
+        invalid = chassis;
+        invalid.orientation.e[i] = NAN;
+        vehicle_assert_world_aabb_rejected(&invalid);
+        invalid = chassis;
+        invalid.orientation.e[i] = INFINITY;
+        vehicle_assert_world_aabb_rejected(&invalid);
+    }
+
+    invalid = chassis;
+    invalid.position.e[0] = FLT_MAX;
+    invalid.half_extent.e[0] = FLT_MAX;
+    vehicle_assert_world_aabb_rejected(&invalid);
+    invalid = chassis;
+    invalid.half_extent = vec3(FLT_MAX, FLT_MAX, FLT_MAX);
+    invalid.orientation = quat_from_axis_angle(vec3(1.0f, 2.0f, 3.0f), 0.73f);
+    vehicle_assert_world_aabb_rejected(&invalid);
+    invalid = chassis;
+    invalid.orientation.e[0] = FLT_MAX;
+    vehicle_assert_world_aabb_rejected(&invalid);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(vehicle_suspends_drives_and_blocks_exit);
     RUN_TEST(vehicle_records_independent_wheel_contacts);
@@ -264,4 +395,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(vehicle_zero_effective_yaw_inertia_locks_steering);
     RUN_TEST(vehicle_suspension_honours_the_chassis_collision_filter);
     RUN_TEST(sweep_for_body_ignores_itself_and_rejects_stale_handles);
+    RUN_TEST(chassis_world_aabb_includes_rotation);
+    RUN_TEST(chassis_world_aabb_rejects_invalid_input_atomically);
 TEST_MAIN_END()

@@ -134,6 +134,9 @@ BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spaw
 
 bool core_app_level_user_view_target_allows(
     const CoreAppLevelUserIntent *intent, Vec3 eye, Vec3 target);
+bool core_app_level_user_view_segment_aabb_allows(
+    const CoreAppLevelUserIntent *intent, Vec3 eye,
+    f32 reach, AABB bounds);
 
 /* One level tick. An intent is dropped (counted in rejected, otherwise as if
  * absent) when its slot is >= CORE_APP_LEVEL_USERS_MAX or not above the last
