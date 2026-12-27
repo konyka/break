@@ -183,3 +183,13 @@ NULL或层16及更大索引返回 `false`，在写入前拒绝并保持整个 `A
 真实混合测试在层15整层禁用后验证关节0/63/64/254的X位移均为 **0**，重新启用后分别为 **4/6/8/10**，相邻层14的关节1保持 **12**。旧mask只选择bit 0时，上述四个关节为 **4/0/8/10**，证明低位旧mask筛选、高关节直通和整层开关组合生效。Task 1缺符号编译RED后取得focused **4/4 PASS**、直接animation **58/58**；Task 2六项安全变异均分别RED并精确恢复，恢复后再次为 **4/4** 与 **58/58**。
 
 本项只交付整层关节遮罩，不交付每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分或完整CryAnimation/CryENGINE parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容单位区间additive weight
+
+最终生产 `755268d38ac79bea4b4ea2bd71cd4f300c4839bf` 在 `AnimationLayer.weight` 后新增固定 `f32 additive_weight`，并新增 `bool anim_layer_set_additive_weight(AnimBlendState *state, u32 layer, f32 weight)`。有效层为 **0–15**，只接受有限 **[0,1]**；NULL、非法层、负数、大于1、NaN和±Inf返回 `false` 且整个状态逐字节不变，成功调用只写目标层的该字段。
+
+`anim_blend_state_init` 将层0设为 **0**、层1–15设为 **1**。层0保持 `BasePlayback` 式基础层边界，不参与 additive-weight 乘法；层1–15在现有 clamp 后的 `weight` 上乘 `additive_weight`，override与additive共用该有效权重。真实手算姿态分别为override **4.5**、additive **5**，additive weight为0时贡献被屏蔽、为1时恢复旧结果；crossfade中点与完成后的结果为 **1.5/2**。play、stop、重新play和crossfade均保持该字段。
+
+新增字段改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，树内及外部调用方必须整体重编译；没有动态分配。Task 1缺字段/符号编译RED后取得focused **4/4 PASS**、直接animation **61/61**，两个旧golden哈希不变；Task 2七类变异（第4类override-only与additive-only双向）均RED并精确恢复，恢复后再次为 **4/4** 与 **61/61**。
+
+仍开放的是**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

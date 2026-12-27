@@ -90,6 +90,7 @@
 | Cry兼容255关节容量 | `467bfb17` | `engine/src/animation/skeleton.h` | `#define SKELETON_MAX_JOINTS 255u` | `test_animation` |
 | Cry兼容16层CPU动画混合容量 | `7f2f1c39` | `engine/src/animation/animation.h` | `#define ANIM_MAX_LAYERS        16` | `test_animation` |
 | Cry兼容整层关节遮罩 | `b89a83e5` | `engine/src/animation/animation.h` | `anim_layer_set_all_joints_enabled` | `test_animation` |
+| Cry兼容单位区间additive weight | `755268d3` | `engine/src/animation/animation.h` | `anim_layer_set_additive_weight` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -128,6 +129,8 @@
 证据补充（2026-12-28）：Task 3本地验证使用Clang **23.1.6**。ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；默认全部目标构建成功（**82.50秒**），独立fuzz树含 `test_core_app_checkpoint_mutator` 的31个显式目标构建成功（**29.18秒**）。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（723.31秒）**，四个SKIP为D3D12依赖门及三个core_app NM能力合同，不计执行PASS。独立fuzz **37/37 PASS（7.36秒）**，七项合同 **7/7 PASS（201.57秒）**。完整命令、取消片段和最终HEAD archive/clean收据见本切片Task 3 report。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。
 
 整层遮罩推送与远端证据补充（2026-12-28）：最终HEAD `df9aa6e217916e3f2f2fdccef10a87f11dad21ee` 普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（202.63秒）**；最终HEAD archive `core_app` 构建成功、所选合同注册0，clean nested-`r` compat/config **2/2 PASS（198.52秒）**。主CI `52172027838` 为 `completed/failure`，精确 **22 success + 3 skipped + 3 cancelled + 0 failure job**；macOS Snowflake `161329129797`、iOS Simulator `161329129980` 和Metal `161329129986` 均零步骤取消，相关验收NOT RUN。Windows D3D12 `52172027739` 与Proton `52174301923` 成功且合同/收据步骤实际完成，但不冒充整层遮罩实机GPU验收；该SHA未触发QUIC。FIFO、多动画队列、完整virtual-layer调度、QNX、`#326` 和完整CryENGINE parity保持开放。
+
+证据补充（2026-12-28）：`755268d38ac79bea4b4ea2bd71cd4f300c4839bf` 交付每层独立 `f32 additive_weight` 与 `anim_layer_set_additive_weight`，仅接受有限 **[0,1]**，非法输入完整状态原子不变，有效调用只写目标层。层0默认 **0** 且不乘，层1–15默认 **1**，override/additive使用clamp后weight与该字段的乘积；真实手算姿态 **4.5/5**、crossfade **1.5/2**，play/stop保持0.25。公开定长struct须整体重编译，默认旧行为和两个golden哈希不变。Task 1 focused **4/4**、direct **61/61**；Task 2七类变异（第4类override-only/additive-only双向）均RED并精确恢复，恢复后再次为 **4/4** 与 **61/61**。合同-only RED实际exit 1，唯一finding为缺本交付行，输出 **82 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **83 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **83 rows + 0 findings**，`git diff --check` 通过。**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。
 
 ## 仍开放
 

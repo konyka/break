@@ -3689,3 +3689,11 @@ BANM/BSCN分别接受255/254并拒绝256/255；glTF保留源Scene、告警、Ske
 本切片不改变 `AnimationLayer`/`AnimBlendState` 的公开struct布局，也不新增core_app CLI、资产配置或动态分配。旧mask与整层位逻辑与，其他层隔离；真实求值验证层15禁用后关节0/63/64/254均为0，启用后为4/6/8/10，旧mask仅选bit 0时为4/0/8/10，层14关节1始终为12。六项安全变异均RED并精确恢复，随后包含core_app生命周期与公共C++20的focused **4/4 PASS**、直接animation **58/58**。
 
 该CPU动画API交付不表示正式core_app关卡新增资产或改用整层遮罩。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分和完整CryAnimation/CryENGINE parity仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：单位区间additive weight的core_app重编译边界
+
+最终生产 `755268d38ac79bea4b4ea2bd71cd4f300c4839bf` 在每个 `AnimationLayer` 的既有 `weight` 后增加 `f32 additive_weight`，并新增 `anim_layer_set_additive_weight`。有效层 **0–15** 仅接受有限 **[0,1]**；NULL、非法层、负数、大于1、NaN和±Inf返回 `false` 且完整状态不变，有效调用只修改目标层的该字段。
+
+层0初始化为 **0** 且求值不乘，层1–15初始化为 **1** 并在现有clamp后的layer weight上乘算，override和additive均覆盖。手算姿态为 **4.5/5**，crossfade为 **1.5/2**；play、stop和crossfade保持0.25。公开 `AnimationLayer`/`AnimBlendState` 布局变化要求core_app及所有树内/外部调用方整体重编译；`test_public_api_cpp20` 和 `core_app` 均重新构建，旧golden不变。本切片没有新增core_app CLI、资产配置或动态分配，也不表示正式关卡已使用该乘子。
+
+Task 2七类变异（第4类双向）均RED并精确恢复，恢复后包含core_app locomotion生命周期的focused **4/4 PASS**、直接animation **61/61**。**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

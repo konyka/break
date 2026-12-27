@@ -257,3 +257,11 @@ Task 1五个新用例在旧8层实现上全部RED，最终直接animation **56/5
 该入口复用既有逐层启用数组，公开struct布局不变，也不改变旧逐关节API。整层启用位继续与旧64位 `bone_mask` 逻辑与，且只修改目标层。直接姿态断言覆盖关节0/63/64/254的禁用后 **0/0/0/0**、启用后 **4/6/8/10**、旧mask仅选bit 0时 **4/0/8/10**，并验证相邻层14的关节1保持 **12**。六项安全变异均RED后恢复，最终focused **4/4 PASS**、直接animation **58/58**。
 
 每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分及完整CryAnimation/CryENGINE parity继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的单位区间additive weight
+
+`755268d38ac79bea4b4ea2bd71cd4f300c4839bf` 为每层增加独立于现有 `weight` 的固定 `f32 additive_weight`，公开入口为 `anim_layer_set_additive_weight`。层 **0–15** 可调用，但仅接受有限 **[0,1]**；NULL、层16及更大索引、负数、大于1、NaN和±Inf原子失败，有效调用只改目标层的additive weight，不改既有layer weight、mask、clip或时间。
+
+初始化值为层0 **0**、层1–15 **1**；层0求值不乘该字段，其他层使用 `clamp(weight,0,1) * additive_weight`，override和additive路径都生效。直接姿态断言覆盖 **4.5** 的override与 **5** 的additive，crossfade为 **1.5/2**；play/stop保持0.25。公开定长struct新增字段，所有树内和外部调用方必须整体重编译；默认1与层0豁免使旧行为和两个golden哈希不变。
+
+Task 2七类变异（第4类双向）均RED并精确恢复，最终focused **4/4 PASS**、直接animation **61/61**。本项只交付独立单位区间乘子；**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

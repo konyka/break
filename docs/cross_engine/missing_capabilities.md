@@ -2146,3 +2146,11 @@ BANM/BSCN接受255/254并严格拒绝256/255；glTF对更多源关节继续保�
 公开struct布局不变，旧逐关节API与64位mask继续组合，目标层之外的启用位保持隔离。真实姿态验证整层禁用后关节0/63/64/254为0/0/0/0，启用后为4/6/8/10，旧mask只选bit 0时为4/0/8/10，相邻层14关节1保持12。Task 2六项安全变异均RED并恢复，最终focused **4/4 PASS**、直接animation **58/58**。
 
 仍开放的是**每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节和完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭Cry兼容单位区间additive weight缺口
+
+最终生产 `755268d38ac79bea4b4ea2bd71cd4f300c4839bf` 在 `AnimationLayer` 增加独立 `f32 additive_weight` 和 `anim_layer_set_additive_weight`，只关闭现有layer weight之外缺少单位区间additive乘子的窄缺口。层 **0–15** 可调用，weight必须有限且在 **[0,1]**；NULL、非法层、负数、大于1、NaN和±Inf原子拒绝，有效调用只写目标层。
+
+层0默认 **0** 且不乘，层1–15默认 **1** 并与clamp后的现有weight相乘，override/additive都生效。真实手算姿态为 **4.5/5**，crossfade为 **1.5/2**，play/stop保持0.25；公开struct布局变化要求整体重编译，默认行为和旧golden不变。Task 2七类变异（第4类双向）均RED并恢复，最终focused **4/4 PASS**、直接animation **61/61**。
+
+仍开放的是**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分及完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层、完整权重链或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

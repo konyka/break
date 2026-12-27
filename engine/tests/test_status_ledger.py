@@ -138,6 +138,7 @@ DELIVERED = (
     ('467bfb17', 'Cry兼容255关节容量'),
     ('7f2f1c39', 'Cry兼容16层CPU动画混合容量'),
     ('b89a83e5', 'Cry兼容整层关节遮罩'),
+    ('755268d3', 'Cry兼容单位区间additive weight'),
 )
 OPEN = (
     'editor 的 aspect 接线',

@@ -18488,3 +18488,23 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **主CI实际终态**：run `52172027838` 为 `completed/failure`，28个job精确为 **22 success + 3 skipped + 3 cancelled + 0 failure job**，不能记为全绿。取消项为macOS Snowflake `161329129797`、iOS Simulator `161329129980` 和macOS native Metal `161329129986`，均 **0 steps**，相关验收 **NOT RUN**，取消原因未归因。三个条件skipped lane为Windows D3D12 GPU-runtime `161329131138`、Steam Deck `161329131226` 和Proton reference `161329131291`，不计PASS。
 - **Windows与Proton**：Windows D3D12 run `52172027739` 的WARP/debug-layer job `161329128976` 为 `completed/success`；`workflow_run` 触发的Proton run `52174301923` 中，`proton-compat` job `161336524309` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。它们是工作流兼容证据，不冒充整层遮罩的D3D12/Metal实机验收。
 - **持续开放**：macOS Snowflake零步骤取消，该SHA未触发QUIC Weak Network，二者均 **NOT RUN**。本CPU API切片没有新增GPU行为或实机验收。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、255以上关节、完整CryAnimation、多平台真实GPU、QNX、`#326` 和完整CryENGINE parity继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。
+
+## Cry兼容单位区间additive weight（2026-12-28）
+
+- **范围与提交**：BASE及Task 1生产HEAD均为 `755268d38ac79bea4b4ea2bd71cd4f300c4839bf`，Task 1审查无问题；新增 `AnimationLayer.additive_weight` 与 `anim_layer_set_additive_weight`。Task 2只执行七类变异（第4类双向）、合同和第83行文档同步，最终不保留生产或Task 1测试差异。
+- **字段、API与原子性**：字段紧随现有 `weight`，有效层 **0–15**，仅接受有限 **[0,1]**。NULL、层16/17/`UINT32_MAX`、负数、大于1、NaN和±Inf返回 `false` 且完整状态逐字节不变；0、0.25、1及重复写入成功，只修改目标层additive weight。
+- **初始化与求值**：层0默认 **0** 且不参与乘法，层1–15默认 **1**；其他层有效权重为现有clamp后 `weight * additive_weight`，override和additive共用。层0即使被setter写为1也不改变基础姿态。
+- **真实手算姿态**：底层4、上层样本8、layer weight 0.5、additive weight 0.25时，override为 `lerp(4,8,0.125)=4.5`，additive为 `4+8*0.125=5`；additive weight 0屏蔽贡献，1分别恢复6和8。crossfade中点与完成后为 **1.5/2**。
+- **生命周期与兼容性**：play、stop、重新play和crossfade保持0.25，init恢复默认值，destroy清零。公开 `AnimationLayer`/`AnimBlendState` 固定布局变化，所有调用方必须整体重编译；默认1和层0豁免使旧行为及两个golden哈希不变。
+- **Task 1 RED/GREEN**：三个新用例先在缺字段和setter符号时得到编译RED；最小实现后四项focused **4/4 PASS**、直接animation **61/61**，58个旧用例及旧golden保持通过。
+- **变异1——非基础层默认0**：仅把初始化三元表达式改为恒0。构建成功，CTest exit 8，直接 **49 PASS + 12 FAIL / 61**；`test_animation.c:1633` 默认值首先RED，并有旧姿态和golden失败。恢复原表达式后生产/测试diff为0。
+- **变异2——层0也乘**：仅删除 `li > 0u` 条件。CTest exit 8，直接 **44 PASS + 17 FAIL / 61**；`:1671` 的真实override姿态、`:191` 的基础层姿态及旧golden均RED。恢复条件后diff为0。
+- **变异3——完全忽略additive weight**：仅删除求值乘法。CTest exit 8，直接 **59 PASS + 2 FAIL / 61**；`:1675` 的4.5 override和`:1717` 的1.5 crossfade均RED。恢复乘法后diff为0。
+- **变异4——两条求值路径分别漏乘**：override-only方向只对 `ANIM_BLEND_OVERRIDE` 乘，CTest exit 8，直接 **60 PASS + 1 FAIL / 61**，`:1691` 的additive 5.0断言RED（diff=3，实际8.0）。精确恢复后，additive-only方向只对 `ANIM_BLEND_ADDITIVE` 乘，CTest exit 8，直接 **59 PASS + 2 FAIL / 61**，`:1675` 的override 4.5和`:1717` 的crossfade 1.5均RED。恢复共享乘法后diff为0。
+- **变异5——play重置为1**：仅在 `anim_layer_play` 增加 `L->additive_weight = 1.0f`。CTest exit 8，直接 **60 PASS + 1 FAIL / 61**，`:1710` 的play/stop后0.25生命周期断言RED。删除临时赋值后diff为0。
+- **变异6——删除有限值与上下界检查**：setter仅保留NULL/层检查。CTest exit 8，直接 **60 PASS + 1 FAIL / 61**，`:1651` 检出 `-0.01f` 被错误接受。恢复 `isfinite` 和上下界检查后diff为0。
+- **变异7——同时写另一层**：setter额外写 `(layer+1)%16` 的additive weight。CTest exit 8，直接 **60 PASS + 1 FAIL / 61**，`:1639` 的逐字节expected `memcmp` 检出跨层写入。恢复只写目标层后diff为0。
+- **恢复后GREEN**：每项各自恢复均通过 `git diff --exit-code` 核对 `animation.c`、`animation.h` 和 `test_animation.c`。最终构建 `test_animation`、`test_anim_locomotion`、`test_public_api_cpp20`、`core_app`，focused **4/4 PASS**，直接animation **61 passed, 0 failed, 61 total**；仅见既有Lua `tmpnam` 链接警告。
+- **Step 2合同-only RED**：按brief的 `git log -G` 命令得到 `755268d3`。只给 `test_status_ledger.py` 增加 `('755268d3', 'Cry兼容单位区间additive weight')` 后，直接运行实际exit 1，唯一finding为缺该交付行；输出 **82 delivered + 14 open + 32 kept + 9 documents + 1 finding**。
+- **Step 3合同GREEN**：同步八份当前文档后，树半实际 **83 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半实际 **83 rows + 0 findings**；`git diff --check` 通过，生产与Task 1测试diff为0。
+- **持续开放**：本项只交付独立有限单位区间additive weight；**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。

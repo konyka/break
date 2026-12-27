@@ -963,7 +963,7 @@ typedef enum { ANIM_BLEND_OVERRIDE, ANIM_BLEND_ADDITIVE } AnimBlendMode;
 
 typedef struct {
     u32    clip_index;
-    f32    time, speed, weight;
+    f32    time, speed, weight, additive_weight;
     AnimBlendMode mode;
     u64    bone_mask;   /* 0 = 不过滤；非 0 时低 0..63 按位过滤，高关节直通 */
     u8     joint_enabled[ANIM_MAX_JOINTS]; /* 默认 1；按层显式禁用 0..254 */
@@ -985,15 +985,17 @@ typedef struct {
 
 当前最终包含条件仍是逐关节启用位与旧掩码的逻辑与；旧零值、低关节位选择和高关节直通语义不变。
 
-当前固定容量为 **16层（0–15）× 255关节（0–254）**，层16和关节255及更大索引拒绝且状态不变。公开 `AnimBlendState` 的定长数组扩容后，所有树内与外部调用方必须整体重编译；没有动态分配。直接测试覆盖高层override顺序、additive、单槽crossfade、事件和locomotion层14/15，从层15启动locomotion因需要层16而原子失败。完整virtual-layer的每层FIFO、多动画队列、额外Cry权重和动态参考差分仍开放。
+当前固定容量为 **16层（0–15）× 255关节（0–254）**，层16和关节255及更大索引拒绝且状态不变。公开 `AnimBlendState` 的定长数组扩容后，所有树内与外部调用方必须整体重编译；没有动态分配。直接测试覆盖高层override顺序、additive、单槽crossfade、事件和locomotion层14/15，从层15启动locomotion因需要层16而原子失败。完整virtual-layer的每层FIFO、多动画队列、完整五因子权重链中的其余Cry权重和动态参考差分仍开放。
 
 `b89a83e5` 新增 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`，复用上述既有布局而不改变struct。有效层0–15返回 `true`，按 `value & 1u` 将0/2设为禁用、1/3设为启用，只写当前 `bone_count` 项；空骨架成功且状态不变，较小状态的容量尾部保留。NULL或非法层返回 `false` 且原子不写。整层位与旧mask逻辑与并隔离其他层；真实姿态覆盖关节0/63/64/254及相邻层14。
+
+`755268d3` 在现有 `weight` 后增加 `f32 additive_weight` 和 `anim_layer_set_additive_weight`，仅接受有限 **[0,1]**；NULL、非法层、负数、大于1、NaN和±Inf原子失败，有效调用只写目标层。层0默认 **0** 且不乘，层1–15默认 **1** 并乘到clamp后的现有weight上，override/additive都生效。真实手算姿态为 **4.5/5**、crossfade为 **1.5/2**，play/stop保持0.25。该新增字段再次改变公开struct布局，所有调用方必须整体重编译；默认旧行为和golden不变。
 
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **58/58**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。六项整层遮罩安全变异均RED并精确恢复。
+**当前单元测试：** `tests/test_animation.c` **61/61**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。七类additive-weight变异（第4类双向）均RED并精确恢复。原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分和完整CryAnimation/CryENGINE parity仍开放。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）
