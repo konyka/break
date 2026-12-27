@@ -3388,7 +3388,7 @@ TEST(skeleton_rejects_corrupt)
 {
     char path[512]; test_tmp(path, sizeof path, "test_rig_corrupt.bscn");
     const struct { u32 offset; u32 value; } patches[] = {
-        { 0u, 129u },        /* joint_count past SKELETON_MAX_JOINTS */
+        { 0u, 256u },        /* joint_count past SKELETON_MAX_JOINTS */
         { 8u, 7u },          /* parents[1] >= joint_count (and != ~0u) */
         { 16u, 0x7FC00000u },/* inverse_bind[0].e[0][0] = NaN */
     };
@@ -3501,7 +3501,7 @@ TEST(anims_rejects_corrupt)
     u8 skel[208], anim[88];
     const struct { u32 offset; u32 value; } patches[] = {
         { 12u, 65u },         /* channel_count past SKELETON_MAX_CHANNELS */
-        { 16u, 128u },        /* joint_index past SKELETON_MAX_JOINTS */
+        { 16u, 255u },        /* joint_index past SKELETON_MAX_JOINTS */
         { 16u, 3u },          /* joint_index >= the file's joint_count */
         { 20u, 3u },          /* unknown animation path */
         { 24u, 2u },          /* unknown interpolation */
@@ -3658,7 +3658,7 @@ TEST(skeleton_anims_validate_with_null_scene)
     ASSERT_NOT_NULL(w2);
     ASSERT_TRUE(scene_load_binary(w2, NULL, path));
 
-    ASSERT_TRUE(patch_chunk_bytes_at(path, BSCN_CHUNK_SKELETON, 0u, 129u));
+    ASSERT_TRUE(patch_chunk_bytes_at(path, BSCN_CHUNK_SKELETON, 0u, 256u));
     World *w3 = world_create();
     ASSERT_NOT_NULL(w3);
     ASSERT_FALSE(scene_load_binary(w3, NULL, path));
@@ -4396,7 +4396,89 @@ TEST(temp_long_names_use_distinct_fallbacks)
 #endif
 }
 
+TEST(bscn_rig_accepts_255_joints_and_rejects_256)
+{
+    char path[512]; test_tmp(path, sizeof path, "test_rig_255.bscn");
+    Scene src;
+    memset(&src, 0, sizeof(src));
+    src.joint_count = 255u;
+    usize jp_bytes = 256u * sizeof(u32);
+    usize ib_off = (jp_bytes + 15u) & ~(usize)15u;
+    u8 *buf = (u8 *)calloc(1, ib_off + 256u * sizeof(Mat4));
+    ASSERT_NOT_NULL(buf);
+    src.joint_parents = (u32 *)buf;
+    src.inverse_bind = (Mat4 *)(buf + ib_off);
+    for (u32 i = 0; i < 256u; i++) {
+        src.joint_parents[i] = UINT32_MAX;
+        src.inverse_bind[i] = mat4_identity();
+    }
+    src.joint_parents[0] = 254u;
+    src.anim_clip_count = 1u;
+    src.anim_clips = (AnimClip *)calloc(1, sizeof(AnimClip));
+    ASSERT_NOT_NULL(src.anim_clips);
+    AnimClip *clip = &src.anim_clips[0];
+    clip->duration = 1.0f;
+    clip->playing = true;
+    clip->channel_count = 1u;
+    clip->channels[0].joint_index = 254u;
+    clip->channels[0].path = ANIM_PATH_TRANSLATION;
+    clip->channels[0].interp = ANIM_INTERP_LINEAR;
+    clip->channels[0].keyframe_count = 1u;
+    clip->channels[0].values[0][0] = 4.0f;
+
+    World *w = world_create();
+    ASSERT_NOT_NULL(w);
+    SerializeOptions opts = { .include_resources = true };
+    ASSERT_TRUE(scene_save_binary(w, &src, path, &opts));
+    ASSERT_EQ(file_chunk_count(path), 7u);
+    World *w2 = world_create();
+    ASSERT_NOT_NULL(w2);
+    Scene dst; memset(&dst, 0, sizeof(dst));
+    ASSERT_TRUE(scene_load_binary(w2, &dst, path));
+    ASSERT_EQ(dst.joint_count, 255u);
+    ASSERT_EQ(dst.joint_parents[0], 254u);
+    ASSERT_EQ(dst.anim_clip_count, 1u);
+    ASSERT_EQ(dst.anim_clips[0].channels[0].joint_index, 254u);
+    ASSERT_FLOAT_EQ(dst.anim_clips[0].channels[0].values[0][0], 4.0f, 0.0f);
+    free_scene_src(&dst);
+    world_destroy(w2);
+
+    const struct { u32 type; u32 offset; u32 value; } bad[] = {
+        { BSCN_CHUNK_SKELETON, 0u, 256u },
+        { BSCN_CHUNK_SKELETON, 4u, 255u },
+        { BSCN_CHUNK_ANIMS, 16u, 255u },
+    };
+    for (u32 i = 0; i < 3u; i++) {
+        ASSERT_TRUE(scene_save_binary(w, &src, path, &opts));
+        ASSERT_TRUE(patch_chunk_bytes_at(path, bad[i].type, bad[i].offset, bad[i].value));
+        World *rejected = world_create();
+        ASSERT_NOT_NULL(rejected);
+        Scene invalid; memset(&invalid, 0, sizeof(invalid));
+        ASSERT_FALSE(scene_load_binary(rejected, &invalid, path));
+        ASSERT_EQ(invalid.joint_count, 0u);
+        ASSERT_EQ(invalid.anim_clip_count, 0u);
+        free_scene_src(&invalid);
+        world_destroy(rejected);
+    }
+
+    src.joint_count = 256u;
+    ASSERT_TRUE(scene_save_binary(w, &src, path, &opts));
+    ASSERT_EQ(file_chunk_count(path), 5u);
+    w2 = world_create();
+    ASSERT_NOT_NULL(w2);
+    memset(&dst, 0, sizeof(dst));
+    ASSERT_TRUE(scene_load_binary(w2, &dst, path));
+    ASSERT_EQ(dst.joint_count, 0u);
+    ASSERT_EQ(dst.anim_clip_count, 0u);
+    free_scene_src(&dst);
+    world_destroy(w2);
+    free_scene_src(&src);
+    world_destroy(w);
+    remove(path);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(bscn_rig_accepts_255_joints_and_rejects_256);
     RUN_TEST(temp_long_names_use_distinct_fallbacks);
     RUN_TEST(bscn_magic_value);
     RUN_TEST(bscn_version);

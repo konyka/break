@@ -1,6 +1,7 @@
 #pragma once
 #include <renderer/lod_gen.h>
 #include <renderer/lod_cache.h>
+#include <animation/skeleton.h>
 #include <math/math.h>
 
 /* R707a: runtime LOD for skinned meshes (CPU only). vertices are 64-byte
@@ -14,7 +15,7 @@
  * finite) keeps its bind position. */
 
 #define LOD_SKIN_VERTEX_STRIDE 64u
-#define LOD_SKIN_MAX_JOINTS    128u   /* = SKELETON_MAX_JOINTS */
+#define LOD_SKIN_MAX_JOINTS    SKELETON_MAX_JOINTS
 #define LOD_SKIN_MAX_POSES     8u     /* sampled poses fed to the simplifier */
 
 /* Levels share LOD0's vertices (the SkinnedVertex joints/weights are reused

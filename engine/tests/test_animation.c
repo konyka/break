@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <animation/animation.h>
 #include <animation/skeleton.h>
+#include "../src/animation/skeleton_socket.c"
 #include <math.h>
 
 /* RHI stubs for skeleton.c linkage */
@@ -1214,7 +1215,170 @@ TEST(two_bone_ik_matches_the_cross_platform_golden_hash)
     ASSERT_EQ(h, UINT64_C(0x0bb2f478718fddc5));
 }
 
+TEST(joint_enable_covers_255_joint_capacity)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 255u);
+    ASSERT_EQ(st.bone_count, 255u);
+    init_translation_clip(&g_clips[0], 65u, 1.0f, 6, 0, 0, 6, 0, 0);
+    init_translation_clip(&g_clips[1], 128u, 1.0f, 10, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[2], 254u, 1.0f, 14, 0, 0, 14, 0, 0);
+    for (u32 layer = 0; layer < 3u; layer++) {
+        anim_layer_play(&st, layer, layer, 1.0f, false);
+        anim_layer_set_bone_mask(&st, layer, 1ULL << 0);
+    }
+    anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[65].e[0], 6.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[128].e[0], 10.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 14.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[66].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[127].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[129].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[253].e[0], 0.0f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 1u, 128u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[65].e[0], 6.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[128].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 14.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 1u, 128u, true));
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 2u, 254u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[65].e[0], 6.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[128].e[0], 10.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 0.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 2u, 254u, true));
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 0u, 65u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[65].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[128].e[0], 10.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 14.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 0u, 65u, true));
+    ASSERT_TRUE(anim_layer_joint_enabled(&st, 1u, 128u));
+    ASSERT_TRUE(anim_layer_joint_enabled(&st, 2u, 254u));
+
+    AnimBlendState before;
+    memcpy(&before, &st, sizeof(before));
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, 0u, 255u, false));
+    ASSERT_TRUE(memcmp(&st, &before, sizeof(st)) == 0);
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, 0u, UINT32_MAX, false));
+    ASSERT_TRUE(memcmp(&st, &before, sizeof(st)) == 0);
+    ASSERT_FALSE(anim_layer_joint_enabled(&st, 0u, 255u));
+    ASSERT_FALSE(anim_layer_joint_enabled(&st, 0u, UINT32_MAX));
+    ASSERT_TRUE(memcmp(&st, &before, sizeof(st)) == 0);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(skeleton_255_joint_parent_socket_and_ik)
+{
+    static Skeleton sk;
+    u32 parents[255];
+    Mat4 inv_bind[255];
+    Vec3 pos[255];
+    Quat rot[255];
+    Vec3 scl[255];
+    Mat4 world[255];
+    for (u32 i = 0; i < 255u; i++) {
+        parents[i] = i == 0u ? UINT32_MAX : i - 1u;
+        inv_bind[i] = mat4_identity();
+        pos[i] = (Vec3){{0, 0, 0}};
+        rot[i] = QUAT_IDENTITY;
+        scl[i] = (Vec3){{1, 1, 1}};
+    }
+    pos[253] = (Vec3){{0, 1, 0}};
+    pos[254] = (Vec3){{0, 1, 0}};
+    skeleton_init(&sk, NULL);
+    skeleton_set_joints(&sk, 255u, parents, inv_bind);
+    ASSERT_EQ(sk.joint_count, 255u);
+    skeleton_apply_local_trs(&sk, pos, rot, scl);
+    skeleton_compute_world_transforms(&sk, pos, rot, scl, world);
+    ASSERT_EQ(sk.joint_parents[254], 253u);
+    ASSERT_FLOAT_EQ(world[253].e[3][1], 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(world[254].e[3][1], 2.0f, 1e-6f);
+
+    ASSERT_TRUE(skeleton_socket_set(&sk, "tip", 254u, (Vec3){{1, 0, 0}}));
+    Vec3 socket;
+    ASSERT_TRUE(skeleton_socket_get(&sk, "tip", &socket));
+    ASSERT_FLOAT_EQ(socket.e[0], 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(socket.e[1], 2.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(socket.e[2], 0.0f, 1e-6f);
+    ASSERT_FALSE(skeleton_socket_set(&sk, "invalid", 255u, (Vec3){{0, 0, 0}}));
+    ASSERT_EQ(sk.socket_count, 1u);
+
+    IKSystem ik;
+    anim_ik_init(&ik);
+    Vec3 target = {{0.9f, 0.4f, 0.7f}};
+    anim_ik_set_target(&ik, 0u, 252u, 253u, 254u, target, (Vec3){{0, 0, 5}});
+    anim_ik_solve(&ik, pos, rot, world, 255u);
+    skeleton_compute_world_transforms(&sk, pos, rot, scl, world);
+    ASSERT_FLOAT_EQ(world[254].e[3][0], target.e[0], 2e-3f);
+    ASSERT_FLOAT_EQ(world[254].e[3][1], target.e[1], 2e-3f);
+    ASSERT_FLOAT_EQ(world[254].e[3][2], target.e[2], 2e-3f);
+
+    Quat before[255];
+    memcpy(before, rot, sizeof(before));
+    anim_ik_init(&ik);
+    anim_ik_set_target(&ik, 0u, 252u, 253u, 255u, target, (Vec3){{0, 0, 5}});
+    anim_ik_solve(&ik, pos, rot, world, 255u);
+    ASSERT_TRUE(memcmp(before, rot, sizeof(before)) == 0);
+
+    AnimBlendState st;
+    anim_blend_state_init(&st, 255u);
+    ASSERT_EQ(st.bone_count, 255u);
+    init_translation_clip(&g_clips[0], 252u, 1.0f, 5, 0, 0, 5, 0, 0);
+    const f32 times[2] = {0.0f, 1.0f};
+    const f32 values[2][4] = {{7, 0, 0, 0}, {7, 0, 0, 0}};
+    anim_clip_add_channel(&g_clips[0], 254u, ANIM_PATH_TRANSLATION, 2u,
+                          times, (const f32 *)values);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 0u, 252u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[252].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 7.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+    skeleton_shutdown(&sk);
+}
+
+TEST(skeleton_joint_count_clamps_at_255)
+{
+    static Skeleton sk;
+    u32 parents[256];
+    Mat4 inv_bind[256];
+    for (u32 i = 0; i < 256u; i++) {
+        parents[i] = UINT32_MAX;
+        inv_bind[i] = mat4_identity();
+    }
+    skeleton_init(&sk, NULL);
+    skeleton_set_joints(&sk, 256u, parents, inv_bind);
+    ASSERT_EQ(sk.joint_count, 255u);
+    ASSERT_EQ(sk.joint_parents[254], UINT32_MAX);
+    init_translation_clip(&g_clips[0], 254u, 1.0f, 9, 0, 0, 9, 0, 0);
+    skeleton_evaluate(&sk, &g_clips[0], 0.0f);
+    ASSERT_FLOAT_EQ(sk.current_pose[254].e[3][0], 9.0f, 1e-6f);
+
+    AnimBlendState st;
+    anim_blend_state_init(&st, 256u);
+    ASSERT_EQ(st.bone_count, 255u);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 9.0f, 1e-6f);
+
+    anim_blend_state_init(&st, 128u);
+    init_translation_clip(&g_clips[0], 127u, 1.0f, 5, 0, 0, 5, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_EQ(st.bone_count, 128u);
+    ASSERT_FLOAT_EQ(st.local_positions[126].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[127].e[0], 5.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+    skeleton_shutdown(&sk);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(joint_enable_covers_255_joint_capacity);
+    RUN_TEST(skeleton_255_joint_parent_socket_and_ik);
+    RUN_TEST(skeleton_joint_count_clamps_at_255);
     RUN_TEST(blend_state_init);
     RUN_TEST(layer_play_sets_active);
     RUN_TEST(layer_weight_clamped);

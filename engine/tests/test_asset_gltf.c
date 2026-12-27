@@ -2138,7 +2138,95 @@ TEST(gltf_msft_lod_invalid_ids_fall_back_without_cycles) {
     remove(TMP_GLTF);
 }
 
+static bool write_joint_capacity_fixture(const char *path, const char *bin_path,
+                                         u32 joint_count, const u32 joint_values[3]) {
+    u8 bytes[132];
+    memset(bytes, 0, sizeof(bytes));
+    put_f32(bytes + 0, 1.0f);
+    put_f32(bytes + 16, 1.0f);
+    put_f32(bytes + 32, 1.0f);
+    for (u32 v = 0; v < 3u; v++) {
+        for (u32 k = 0; k < 4u; k++) {
+            u32 joint = k == 0u ? joint_values[v] : 0u;
+            memcpy(bytes + 36u + v * 16u + k * 4u, &joint, sizeof(joint));
+            put_f32(bytes + 84u + v * 16u + k * 4u, k == 0u ? 1.0f : 0.0f);
+        }
+    }
+    if (!write_bin(bin_path, bytes, sizeof(bytes))) return false;
+
+    FILE *f = fopen(path, "wb");
+    if (!f) return false;
+    fprintf(f, "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,"
+               "\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0,\"skin\":0}");
+    for (u32 i = 0; i < joint_count; i++) fprintf(f, ",{}");
+    fprintf(f, "],\"skins\":[{\"joints\":[1");
+    for (u32 i = 1; i < joint_count; i++) fprintf(f, ",%u", i + 1u);
+    fprintf(f, "]}],\"meshes\":[{\"primitives\":[{\"attributes\":{"
+               "\"POSITION\":0,\"JOINTS_0\":1,\"WEIGHTS_0\":2}}]}],"
+               "\"accessors\":["
+               "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+               "{\"bufferView\":1,\"componentType\":5125,\"count\":3,\"type\":\"VEC4\"},"
+               "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC4\"}],"
+               "\"bufferViews\":["
+               "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
+               "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":48},"
+               "{\"buffer\":0,\"byteOffset\":84,\"byteLength\":48}],"
+               "\"buffers\":[{\"byteLength\":132,\"uri\":\"%s\"}]}",
+            strrchr(bin_path, '/') + 1);
+    bool ok = !ferror(f);
+    if (fclose(f) != 0) ok = false;
+    return ok;
+}
+
+TEST(gltf_skin_preserves_255_joints_and_clamps_beyond_capacity)
+{
+    char bin_path[128]; test_tmp(bin_path, sizeof bin_path, "test_joint_capacity.bin");
+    const u32 valid_indices[3] = {254u, 254u, 254u};
+    ASSERT_TRUE(write_joint_capacity_fixture(TMP_GLTF, bin_path, 255u, valid_indices));
+    AssetCtx ctx; asset_ctx_init(&ctx, NULL);
+    Scene scene; memset(&scene, 0, sizeof(scene));
+    g_geom_cap_count = 0u;
+    g_geom_capture = true;
+    ASSERT_TRUE(asset_load_gltf(&ctx, TMP_GLTF, &scene));
+    g_geom_capture = false;
+    ASSERT_EQ(scene.joint_count, 255u);
+    ASSERT_EQ(scene.joint_parents[254], UINT32_MAX);
+    ASSERT_EQ(g_geom_cap_count, 1u);
+    ASSERT_EQ(g_geom_cap[0].usage, (u32)RHI_BUFFER_USAGE_VERTEX);
+    ASSERT_EQ(g_geom_cap[0].size, 3u * 64u);
+    for (u32 v = 0; v < 3u; v++) {
+        u32 joint = 0u;
+        memcpy(&joint, g_geom_cap[0].data + v * 64u + 32u, sizeof(joint));
+        ASSERT_EQ(joint, 254u);
+    }
+    asset_scene_free(&ctx, &scene);
+
+    const u32 oversized_indices[3] = {255u, 256u, 300u};
+    ASSERT_TRUE(write_joint_capacity_fixture(TMP_GLTF, bin_path, 256u, oversized_indices));
+    memset(&scene, 0, sizeof(scene));
+    g_geom_cap_count = 0u;
+    g_geom_capture = true;
+    ASSERT_TRUE(asset_load_gltf(&ctx, TMP_GLTF, &scene));
+    g_geom_capture = false;
+    static Skeleton sk;
+    skeleton_init(&sk, NULL);
+    skeleton_set_joints(&sk, scene.joint_count, scene.joint_parents, scene.inverse_bind);
+    ASSERT_EQ(sk.joint_count, 255u);
+    ASSERT_EQ(sk.joint_parents[254], UINT32_MAX);
+    ASSERT_EQ(g_geom_cap_count, 1u);
+    for (u32 v = 0; v < 3u; v++) {
+        u32 joint = 0u;
+        memcpy(&joint, g_geom_cap[0].data + v * 64u + 32u, sizeof(joint));
+        ASSERT_EQ(joint, 254u);
+    }
+    skeleton_shutdown(&sk);
+    asset_scene_free(&ctx, &scene);
+    remove(TMP_GLTF);
+    remove(bin_path);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(gltf_skin_preserves_255_joints_and_clamps_beyond_capacity);
     RUN_TEST(asset_ctx_init_clears_vfs);
     RUN_TEST(rebuild_meshes_roundtrip);
     RUN_TEST(rebuild_meshes_rejects_manifest_mismatch);

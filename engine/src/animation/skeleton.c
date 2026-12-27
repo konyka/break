@@ -35,7 +35,7 @@ void skeleton_set_joints(Skeleton *sk, u32 count, const u32 *parents, const Mat4
          * dual-slot joint buffer as a vertex SSBO (blinn path keeps the
          * texel view; lighting.c grid buffers use the same combo). */
         desc.usage = RHI_BUFFER_USAGE_TEXEL | RHI_BUFFER_USAGE_STORAGE;
-        desc.size = 2u * SKELETON_GPU_MAX_JOINTS * sizeof(Mat4);
+        desc.size = 2u * SKELETON_MAX_JOINTS * sizeof(Mat4);
         sk->joint_buf[0] = rhi_buffer_create(sk->device, &desc);
         sk->joint_buf[1] = rhi_buffer_create(sk->device, &desc);
     }
@@ -114,7 +114,7 @@ static Mat4 mat4_trs(Vec3 t, Quat q, Vec3 s) {
  * for arbitrary joint ordering. glTF's skin.joints array is NOT required to
  * list a parent joint before its children; the old "joint_parents[i] >= i =>
  * treat as root" heuristic mis-rooted such children and corrupted the skin.
- * Iterate to a fixpoint (joint_count <= SKELETON_MAX_JOINTS = 128). For skins
+ * Iterate to a fixpoint (joint_count <= SKELETON_MAX_JOINTS). For skins
  * already ordered parent-before-child this yields identical results in one pass. */
 static void skel_resolve_world(const u32 *parents, const Mat4 *local, Mat4 *world, u32 n) {
     if (n > SKELETON_MAX_JOINTS) n = SKELETON_MAX_JOINTS;
@@ -151,8 +151,7 @@ void skeleton_evaluate(Skeleton *sk, const AnimClip *clip, f32 dt) {
     }
 
     /* R418: stack buffers, not static — function-local statics made this
-     * non-reentrant. Bounded and modest: 3 * SKELETON_MAX_JOINTS(128) * ~16B
-     * is about 5KB. */
+     * non-reentrant. Their size is bounded by SKELETON_MAX_JOINTS. */
     Vec3 translations[SKELETON_MAX_JOINTS];
     Quat rotations[SKELETON_MAX_JOINTS];
     Vec3 scales[SKELETON_MAX_JOINTS];
@@ -271,7 +270,7 @@ void skeleton_upload(Skeleton *sk) {
         memcpy(sk->previous_pose, sk->current_pose, pose_bytes);
     rhi_buffer_update_region(sk->device, slot, 0u, sk->current_pose, pose_bytes);
     rhi_buffer_update_region(sk->device, slot,
-        (usize)SKELETON_GPU_MAX_JOINTS * sizeof(Mat4), sk->previous_pose, pose_bytes);
+        (usize)SKELETON_MAX_JOINTS * sizeof(Mat4), sk->previous_pose, pose_bytes);
     memcpy(sk->previous_pose, sk->current_pose, pose_bytes);
     sk->history_valid = true;
 }

@@ -354,7 +354,54 @@ TEST(codec_zero_channel_clip_round_trips) {
     ASSERT_FALSE(g_decoded.playing);
 }
 
+TEST(banm_accepts_255_joints_and_rejects_256) {
+    anim_clip_init(&g_source, 1.0f, false);
+    const f32 times[2] = {0.0f, 1.0f};
+    const f32 values[2][4] = {{2.0f, 3.0f, 4.0f, 0.0f},
+                              {6.0f, 7.0f, 8.0f, 0.0f}};
+    anim_clip_add_channel(&g_source, 254u, ANIM_PATH_TRANSLATION, 2u,
+                          times, (const f32 *)values);
+    usize size = 0u;
+    ASSERT_EQ(anim_codec_encode(&g_source, 255u, g_bytes, sizeof(g_bytes), &size),
+              ANIM_CODEC_OK);
+    ASSERT_EQ(anim_codec_decode(g_bytes, size, &g_decoded), ANIM_CODEC_OK);
+    ASSERT_EQ(g_decoded.channel_count, 1u);
+    ASSERT_EQ(g_decoded.channels[0].joint_index, 254u);
+    ASSERT_EQ(test_read_u16(g_bytes + 12), 255u);
+
+    memset(g_bytes, 0x5a, 64u);
+    size = 0u;
+    ASSERT_EQ(anim_codec_encode(&g_source, 256u, g_bytes, sizeof(g_bytes), &size),
+              ANIM_CODEC_INVALID);
+    for (u32 i = 0; i < 64u; i++) ASSERT_EQ(g_bytes[i], 0x5a);
+
+    g_source.channels[0].joint_index = 255u;
+    size = 0u;
+    ASSERT_EQ(anim_codec_encode(&g_source, 255u, g_bytes, sizeof(g_bytes), &size),
+              ANIM_CODEC_INVALID);
+    for (u32 i = 0; i < 64u; i++) ASSERT_EQ(g_bytes[i], 0x5a);
+
+    g_source.channels[0].joint_index = 254u;
+    ASSERT_EQ(anim_codec_encode(&g_source, 255u, g_bytes, sizeof(g_bytes), &size),
+              ANIM_CODEC_OK);
+    test_write_u16(g_bytes + 12, 256u);
+    test_repair_crc(g_bytes);
+    g_decoded.duration = 123.0f;
+    g_decoded.channel_count = 7u;
+    ASSERT_EQ(anim_codec_decode(g_bytes, size, &g_decoded), ANIM_CODEC_CORRUPT);
+    ASSERT_FLOAT_EQ(g_decoded.duration, 123.0f, 0.0f);
+    ASSERT_EQ(g_decoded.channel_count, 7u);
+
+    test_write_u16(g_bytes + 12, 255u);
+    test_write_u16(g_bytes + ANIM_CODEC_HEADER_BYTES, 255u);
+    test_repair_crc(g_bytes);
+    ASSERT_EQ(anim_codec_decode(g_bytes, size, &g_decoded), ANIM_CODEC_CORRUPT);
+    ASSERT_FLOAT_EQ(g_decoded.duration, 123.0f, 0.0f);
+    ASSERT_EQ(g_decoded.channel_count, 7u);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(banm_accepts_255_joints_and_rejects_256);
     RUN_TEST(codec_round_trip_stays_within_explicit_bounds);
     RUN_TEST(codec_rejects_payload_corruption_without_touching_output);
     RUN_TEST(codec_rejects_invalid_source_before_writing);

@@ -3,10 +3,7 @@
 #include <math/math.h>
 #include <rhi/rhi.h>
 
-#define SKELETON_MAX_JOINTS 128
-#define SKELETON_GPU_MAX_JOINTS 255u
-_Static_assert(SKELETON_GPU_MAX_JOINTS >= SKELETON_MAX_JOINTS,
-               "GPU joint layout must cover CPU joints");
+#define SKELETON_MAX_JOINTS 255u
 #define SKELETON_MAX_CHANNELS 64
 #define SKELETON_MAX_KEYFRAMES 256
 #define SKELETON_MAX_EVENTS 32
@@ -28,7 +25,7 @@ typedef struct {
     Mat4  previous_pose[SKELETON_MAX_JOINTS];
     bool  history_valid;
     /* Persistent scratch buffers for local/world pose computation
-     * (avoids ~16KB stack allocation per evaluate call). */
+     * (avoids ~32KB stack allocation per evaluate call). */
     Mat4  _local_poses[SKELETON_MAX_JOINTS];
     Mat4  _world_poses[SKELETON_MAX_JOINTS];
     /* Each slot packs current then previous pose; slots still alternate for

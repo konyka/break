@@ -464,7 +464,47 @@ TEST(lod_skin_generation_time_20k_triangles_8_poses) {
     free(v); free(idx);
 }
 
+TEST(lod_skin_accepts_255_joints_and_clamps_to_254) {
+    TestSkinVertex v;
+    memset(&v, 0, sizeof(v));
+    v.pos[0] = 1.0f;
+    v.pos[1] = 2.0f;
+    v.pos[2] = 3.0f;
+    v.joints[0] = 254u;
+    v.weights[0] = 1.0f;
+    Mat4 mats[255];
+    for (u32 j = 0; j < 255u; j++) mats[j] = mat_identity();
+    mats[254].e[3][0] = 7.0f;
+    mats[254].e[3][1] = -5.0f;
+    mats[254].e[3][2] = 11.0f;
+
+    f32 out[3] = {0.0f, 0.0f, 0.0f};
+    ASSERT_TRUE(lod_skin_positions((const f32 *)&v, 1u, mats, 255u, out));
+    ASSERT_FLOAT_EQ(out[0], 8.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(out[1], -3.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(out[2], 14.0f, 1e-6f);
+
+    v.joints[0] = 255u;
+    ASSERT_TRUE(lod_skin_positions((const f32 *)&v, 1u, mats, 255u, out));
+    ASSERT_FLOAT_EQ(out[0], 8.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(out[1], -3.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(out[2], 14.0f, 1e-6f);
+    v.joints[0] = UINT32_MAX;
+    ASSERT_TRUE(lod_skin_positions((const f32 *)&v, 1u, mats, 255u, out));
+    ASSERT_FLOAT_EQ(out[0], 8.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(out[1], -3.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(out[2], 14.0f, 1e-6f);
+
+    out[0] = -91.0f; out[1] = -92.0f; out[2] = -93.0f;
+    ASSERT_FALSE(lod_skin_positions((const f32 *)&v, 1u, mats, 256u, out));
+    ASSERT_FLOAT_EQ(out[0], -91.0f, 0.0f);
+    ASSERT_FLOAT_EQ(out[1], -92.0f, 0.0f);
+    ASSERT_FLOAT_EQ(out[2], -93.0f, 0.0f);
+    ASSERT_EQ(LOD_SKIN_VERTEX_STRIDE, 64u);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(lod_skin_accepts_255_joints_and_clamps_to_254);
     RUN_TEST(lod_skin_levels_reference_original_vertices_and_keep_skin_data);
     RUN_TEST(lod_skin_multi_pose_beats_bind_only_in_bent_pose);
     RUN_TEST(lod_skin_more_than_eight_poses_are_subsampled);
