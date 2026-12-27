@@ -83,6 +83,7 @@ endif()
 string(REGEX MATCHALL "event=level_user_vehicle_[a-z]+ tick=[0-9]+ generation=1 slot=0 ok=[01]"
     view_events "${view_trace}")
 set(view_expected
+    "event=level_user_vehicle_enter tick=1 generation=1 slot=0 ok=0"
     "event=level_user_vehicle_enter tick=60 generation=1 slot=0 ok=1"
     "event=level_user_vehicle_exit tick=70 generation=1 slot=0 ok=1"
     "event=level_user_vehicle_enter tick=80 generation=1 slot=0 ok=0"
@@ -90,4 +91,4 @@ set(view_expected
 if(NOT "${view_events}" STREQUAL "${view_expected}")
     message(FATAL_ERROR "level users vehicle view: events\nexpected=${view_expected}\nactual=${view_events}")
 endif()
-message(STATUS "level users vehicle view: enter 60, exit 70, refused 80, enter 90")
+message(STATUS "level users vehicle view: refused out-of-reach 1, enter 60, exit 70, refused 80, enter 90")
