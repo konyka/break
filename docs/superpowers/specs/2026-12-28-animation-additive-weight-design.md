@@ -60,7 +60,7 @@ bool anim_layer_set_additive_weight(AnimBlendState *state,
 - 层 1–15 的有效权重为现有 clamp 后 `weight` 与 `additive_weight` 的乘积。
 - override 与 additive 两条路径都使用该有效权重；现有 clip 采样、关节遮罩、crossfade from/to、事件和输出 TRS 公式不变。
 - 默认 additive weight=1，因此所有未使用新 API 的层 1–15 输出和 golden 不变；层 0 始终不变。
-- `anim_layer_play`、`anim_layer_stop`、clip 切换和 crossfade 不重置 additive weight；只有重新 init/destroy 改变其生命周期状态。
+- `anim_layer_play`、`anim_layer_stop`、clip 切换和 crossfade 不改变 additive weight；init 恢复默认值，destroy 清零，setter 显式修改目标层数值。
 - setter 只改目标层的 additive weight，不改其他层、现有 weight、speed、mode、mask、clip、时间或 crossfade。
 
 ## 5. TDD 设计
