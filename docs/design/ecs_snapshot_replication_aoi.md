@@ -919,3 +919,17 @@ AOI 退休另区分 baseline attempted 与完整成功：任何基线分片进�
 普通换级不重建 Store，不改 persistent identity、完整 handle、active mask 或 authority value revision。远端 record epoch 仍只由成功 apply 推进；包到达但未 owner drain 时不提前改变投影。这与显式跨 Store handoff 的 fresh Store 生命周期是不同能力。
 
 直接验收最终为 replication **28/28**，既有 direct **41/41**、Session **20/20**；core transport **191/191** 验证两个对象在 level 9→10 后重发两个 BRA1，同级和回退 level 不再发送。临时不清 `baseline_sent`、清零整个 ghost、拒绝路径误清状态和跳过 core_app force 均取得区分性 RED，随后精确恢复。自动跨 Store/跨 World 持久化、多连接自动协调、共享 live World 与权威 simulation 合并未由本项交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：core_app 权威客户端视角只读快照
+
+`8a7d6847` 在 transport 内为八个连接各保存一份 `CoreAppNetClientViewSnapshot`，并提供 `core_app_net_transport_client_view_snapshot` 只读查询。快照只从当前连接自己的 `world_authoritative` prediction slot 中、成功且 `report.written != 0` 的 authority merge 之后读取组件 19/20；它不从 diagnostic inbound 直接取值。写入前用局部 staged 填齐 slot、非零 session、level、原始量化 yaw/pitch 和方向，再单次提交；缺少 19 或 20 时不发布半快照，rejected merge、他人 slot 和非可写组件不推进当前快照。
+
+查询对非空 `out` 先整体清零。NULL transport/out 或越界 slot 返回 `BREAK_RUNTIME_INVALID`；功能未启用、尚未 open/merge、close 后、旧 session 或旧 level 均返回 `BREAK_RUNTIME_OK` 和全零无效快照。open 在 map 分配与授权前先清对应槽，close 在任何功能开关提前返回前清槽，rebaseline 在重新授权前清全部槽；查询另核对 `world_open`、当前非零 session 和 level generation。因此旧连接或旧关卡残留组件不会重新变有效，而当前代 rejected merge 保留上一份有效快照。
+
+`yaw=0,pitch=0` 是合法看向 +Z 的视角，`valid` 不由 0/0 决定。yaw 是 wrapping u32，但一圈相位只取低 16 位：`yaw_radians=(yaw & 0xffff)*2π/65536`；pitch 以有符号 i32 乘同一比例。方向为 `(sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`，double 中间计算后转 f32。直接测试还证明 diagnostic inbound 在没有 tick/merge 时的变化不影响查询，合法 0/0、越界 pitch、他人 slot/组件、close、同槽新 session 重连和 level rebaseline 都有明确断言。
+
+查询不分配、不加锁、不执行网络或 World 写操作，只供 CoreAppThread 使用；这是 core_app 内部 POD API，不进入 wire 或公共 ABI。`d98516f4` 在成功提交后通过该查询追加 `network_authoritative_view` 诊断，既有 `network_client_view` 与 stats 保持原样。诊断行不是送达、交互或开火计数。
+
+本项只交付 authoritative-only 的只读数据面，不把合并视角接入 BRCF，不交付通用交互、视锥/LOS、共享 live World 或完整 CryENGINE parity；原“服务端读取合并的视角组件 19/20（交互与视线）”开放项仍保留。完整证据与 Task 1 清理变异的等价性边界见 `docs/Implementation_Status.md` 和 Task 3 报告。
+
+本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

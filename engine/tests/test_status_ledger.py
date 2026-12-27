@@ -132,6 +132,7 @@ DELIVERED = (
     ('1fda992f', '服务端武器射程上限'),
     ('a05c689d', 'Projectile 服务端实际射程'),
     ('5a68bb5c', 'core_app 零冷却自动开火'),
+    ('8a7d6847', 'core_app 权威客户端视角只读快照'),
 )
 OPEN = (
     'editor 的 aspect 接线',

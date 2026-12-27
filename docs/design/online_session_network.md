@@ -1205,4 +1205,24 @@ presented World 与最新 core snapshot 对齐后才发送，故 release 后仍�
 
 Task 3 实测完整 **733 = 729 PASS + 4 既有 SKIP + 0 FAIL（717.72 秒）**，独立 fuzz **37/37**，七项合同 **7/7**；默认全部目标和 **30** 个 fuzz targets 构建成功。纯库 TSan **1/1**，ASan+UBSan+LSan 的注册选择器实际 **1/1**，driver 三项直接自检另通过且无诊断；`test_core_app_remote_driver` 未注册为 CTest，故不写 brief 预期的 2/2。完整新回路中的 auto/default 精确为 **5/1**，auto 同批五个 `view_tick=75`。archive/clean 与最终合同复跑按实际结果写入 Task 3 report。
 
+## 补充（2026-12-27）：正式生产回路的权威视角快照与诊断
+
+Task 1 `8a7d6847` 在每连接 transport 内保存只读 `CoreAppNetClientViewSnapshot`，Task 2 `d98516f4` 让既有生产服务端在成功 authority merge 后通过真实查询输出诊断。数据来源仅限当前 slot 的 `world_authoritative` 组件 19/20，条件是 merge 返回 OK 且 `report.written != 0`；diagnostic inbound 未 tick、rejected merge、他人 slot 或非可写组件都不推进快照。当前代拒绝保留上一份快照，缺少组件 19 或 20 则不发布半快照。
+
+open 先使槽内旧值无效，再分配 inbound map/授权；close 立即使快照无效；session/level rebaseline 在重新授权前使所有快照无效。查询先清零输出，并同时核对 `world_open`、非零且等于当前连接的 session id、等于当前关卡的 level generation。相同 slot 重连得到新 session 后必须重新 merge，换级后即使权威 World 仍带 19/20 组件也必须等新 merge 才恢复有效。合法 `yaw=0,pitch=0` 返回 `valid=true` 和 +Z 方向，不能当作未设置。
+
+方向使用 `yaw & 0xffff` 的低 16 位 wrapping 相位和有符号 pitch，分母均为 65536；生产夹具 `yaw=4294904776,pitch=3126` 的六位小数方向为 `(0.272432,0.295235,0.915760)`。查询 API 不分配、不加锁、不访问网络、不写 World，只允许 CoreAppThread 调用。它只是 core_app 内部只读 POD 数据面。
+
+成功提交后写出的完整生产 trace 行格式为：
+
+```text
+COREAPPTRACE version=1 event=network_authoritative_view slot=0 session=1 level=1 yaw=4294904776 pitch=3126 direction=0.272432,0.295235,0.915760
+```
+
+`test_core_app_network_remote_client_view` 继续走真实 core_app server、正式 `core_app --connect`、TLS/AUTH-v2、Snowflake、BRWD full 和权威 merge。旧断言仍要求客户端实际发送 yaw/pitch、服务端 `merged>0,rejected=0`，并且旧 `network_client_view` 只落在 slot 0；新增断言收集全部 `network_authoritative_view`，取最后一条与上述事件主体完整精确比较，同时固定 slot/session/level/yaw/pitch/三个方向分量。没有以 canonical peer 或固定文本替代生产回路。
+
+Task 2 在旧实现上因没有该事件真实 RED，接入后 1/1 GREEN；最终 focused 为 transport、真实 client-view、remote input、remote fire **4/4**，CTest 注册 **733** 不变。省略事件、方向分母错用 `2^32`、省略 session/level/direction 三种生产变异均分别 RED，精确恢复后 GREEN。Task 1 最终 direct **194/194**、focused **2/2**；主会话交接复跑结果相同。
+
+该诊断不是送达、交互、LOS 或开火计数。BRCF 没有改用这份合并快照，通用交互/视线、共享 live World、跨机和完整 parity 未交付；原“服务端读取合并的视角组件 19/20（交互与视线）”开放项保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
 本项不是通用非零冷却自动节奏、武器模式协商、可靠拒绝回执或完整 ActionMap activation/hold。真实 muzzle、共享 live World、跨机/实体平台、QNX、`#326` 和完整 CryENGINE parity 继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

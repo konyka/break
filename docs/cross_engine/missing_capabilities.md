@@ -2095,4 +2095,14 @@ edge/repeat 继续占用既有 RemoteFireSlot，复用 FIFO sequence、prepare/m
 
 Task 3 实际完整回归为 **733 = 729 PASS + 4 既有 SKIP + 0 FAIL**，fuzz **37/37**、七项合同 **7/7**，默认全部目标与 **30** 个显式 fuzz targets 构建成功；TSan **1/1**。ASan+UBSan+LSan 的注册 CTest **1/1** 与 driver 三个直接自检均通过、无诊断，但 driver 没有 `add_test`，不能伪写为 2/2。完整本地收据与 archive/clean 边界见 Task 3 report。
 
+## 补充（2026-12-27）：只关闭 core_app 权威客户端视角只读快照缺口
+
+`8a7d6847` 与 `d98516f4` 只关闭“正式 remote 的组件 19/20 已合并到 authoritative World，但 core_app 没有带 session/level 生命周期的只读消费快照”这一窄缺口。每连接快照仅在当前连接自己的 authority merge 成功且实际写入后，从 `world_authoritative` 读取组件 19/20；staged 完整后一次提交。diagnostic inbound 未 tick 的变化、rejected merge、他人 slot 和非可写组件不推进快照；当前代拒绝保留上一份有效值，缺任一组件则不发布半快照。
+
+open/close/rebaseline 分别在新授权、断线和换级时清理快照，查询再核对 `world_open`、当前非零 session 与 level generation。输出先清零；非法参数返回 INVALID，未启用/未 merge/旧 session/旧 level 返回 OK + 全零无效快照。`yaw=0,pitch=0` 是合法 +Z 视角。方向换算取 wrapping yaw 的低 16 位和有符号 pitch，量化分母为 65536，API 不分配、不加锁、不访问网络、不写 World。
+
+生产服务端在成功提交后通过查询追加 `event=network_authoritative_view`，真实 server + 正式 remote + TLS/AUTH-v2 + Snowflake 回路精确检查 slot、session、level、原始 yaw/pitch 和方向 `(0.272432,0.295235,0.915760)`，并保留原 sent/merged/raw landed 断言。诊断事件不是送达、交互或开火计数。
+
+因此交付的是 **authoritative-only 只读快照及诊断**，不是通用交互或 LOS，不表示 BRCF 已使用合并视角，也不交付共享 live World、跨 World 持久化或完整 CryENGINE parity。原“服务端读取合并的视角组件 19/20（交互与视线）”开放项继续保留；跨机、公网、实体平台、QNX 和 `#326` 也不因此关闭。Task 3 本地门禁、Task 1 等价变异事实与 archive/clean 只按实际结果记录。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
 因此仍开放的包括：**通用非零冷却自动武器节奏、武器模式协商、可靠拒绝回执、新 hold wire、完整 ActionMap activation/修饰键、真实 muzzle、共享 live World、跨机/实体平台、QNX、`#326` 和完整 CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
