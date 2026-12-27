@@ -453,7 +453,12 @@ TMPDIR=/dev/shm ctest --test-dir build-a16-tsan \
 
 ```bash
 cmake --build build-animation-16-layers -j2
-cmake --build build-animation-16-layers -j2 --target \
+cmake -S engine -B build-a16-fuzz \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENGINE_RHI_BACKEND=vulkan \
+  -DENGINE_BUILD_FUZZ_SMOKE=ON -DBREAK_ENABLE_SNOWFLAKE=ON \
+  -DCORE_APP_ENABLE_NETWORK=ON \
+  -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin
+cmake --build build-a16-fuzz -j2 --target \
   fuzz_scene_serial fuzz_net_packet fuzz_decode_image fuzz_vfs_pak fuzz_asset_gltf \
   fuzz_mycompose_tree fuzz_mycompose_intent fuzz_core_app_checkpoint \
   fuzz_core_app_scenario fuzz_core_app_network fuzz_core_app_identity_shared \
@@ -465,14 +470,14 @@ cmake --build build-animation-16-layers -j2 --target \
   fuzz_break_xml fuzz_update_manifest fuzz_http_head fuzz_editor_remote
 TMPDIR=/dev/shm ctest --test-dir build-animation-16-layers \
   --output-on-failure --no-tests=error -j2
-TMPDIR=/dev/shm ctest --test-dir build-animation-16-layers \
+TMPDIR=/dev/shm ctest --test-dir build-a16-fuzz \
   --output-on-failure --no-tests=error -j2 -L fuzz
 TMPDIR=/dev/shm ctest --test-dir build-animation-16-layers \
   --output-on-failure --no-tests=error -j2 \
   -R '^(test_status_ledger|test_source_encoding|test_repo_naming_contract|test_core_app_naming_contract|test_core_app_contract_compat|test_ci_execution_semantics|test_core_app_ctest_config_contract)$'
 ```
 
-本切片新增 CTest 注册数为 0，预期仍为 **734 = 730 PASS + 4 既有 SKIP + 0 FAIL**、fuzz **37/37**、合同 **7/7**。只有实际输出符合才能写入文档；新失败必须归因，不能把 SKIP 当 PASS。
+本切片新增 CTest 注册数为 0，本次主工作树和隔离干净配置均实测普通注册基线为 **703**；最终必须保持 703、0 FAIL，四个既有条件 SKIP 逐项核对，实际 PASS 数与耗时只按最终输出记录。独立 fuzz 配置已实测注册 **37**，预期 **37/37**；合同预期 **7/7**。只有实际输出符合才能写入文档；新失败必须归因，不能把 SKIP 当 PASS。
 
 - [ ] **Step 3: whole-branch 审查与修复波次**
 
