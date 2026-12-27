@@ -1539,6 +1539,8 @@ TEST(accumulator_caps_substeps_and_records_dropped_time) {
     ASSERT_EQ(accumulator.remainder_ns, 1000000000ull - 59ull * CORE_APP_FIXED_DT_NS);
 }
 
+static u32 level_user_view_test_bits(f32 value);
+
 static CoreAppLevelUserIntent level_intent(u32 slot, u64 session, i32 ax, i32 ay) {
     CoreAppLevelUserIntent intent;
     memset(&intent, 0, sizeof(intent));
@@ -1574,6 +1576,62 @@ TEST(level_user_view_target_allows_only_valid_dot_winner) {
     intent.view_direction[0] = 0.6f;
     intent.view_direction[2] = 0.8f;
     ASSERT_TRUE(core_app_level_user_view_target_allows(&intent, eye, boundary));
+}
+
+TEST(level_user_view_vehicle_fixture_uses_box_fallback_not_dot) {
+    static const u32 expected_bits[3] = {3210656048u, 1050693244u, 1052966569u};
+    const Vec3 eye = vec3(-3.35f, 0.25f, 0.0f);
+    CoreAppLevelUserIntent intent = level_intent(0u, 7u, 0, 0);
+    RigidBody chassis;
+    AABB bounds;
+    Vec3 target;
+    Vec3 to_center;
+    Vec3 to_target;
+    f32 center_distance;
+    f32 target_distance;
+    f32 view_length;
+    f32 center_dot;
+    memset(&chassis, 0, sizeof(chassis));
+    chassis.shape = SHAPE_BOX;
+    chassis.position = vec3(-4.14908266f, 0.825474977f, 2.2f);
+    chassis.half_extent = vec3(0.9f, 0.35f, 1.8f);
+    chassis.orientation = QUAT_IDENTITY;
+    target = vec3(chassis.position.e[0] - 0.8f, chassis.position.e[1],
+                  chassis.position.e[2] - 1.5f);
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        memcpy(&intent.view_direction[axis], &expected_bits[axis], sizeof(expected_bits[axis]));
+        ASSERT_EQ(level_user_view_test_bits(intent.view_direction[axis]), expected_bits[axis]);
+    }
+    ASSERT_TRUE(vehicle_chassis_world_aabb(&chassis, &bounds));
+    for (u32 axis = 0u; axis < 3u; ++axis) {
+        ASSERT_TRUE(bounds.min.e[axis] <= target.e[axis]);
+        ASSERT_TRUE(target.e[axis] <= bounds.max.e[axis]);
+        to_center.e[axis] = chassis.position.e[axis] - eye.e[axis];
+        to_target.e[axis] = target.e[axis] - eye.e[axis];
+    }
+    ASSERT_NEQ(level_user_view_test_bits(target.e[0]),
+               level_user_view_test_bits(chassis.position.e[0]));
+    ASSERT_NEQ(level_user_view_test_bits(target.e[2]),
+               level_user_view_test_bits(chassis.position.e[2]));
+    center_distance = sqrtf(to_center.e[0] * to_center.e[0] +
+                            to_center.e[1] * to_center.e[1] +
+                            to_center.e[2] * to_center.e[2]);
+    target_distance = sqrtf(to_target.e[0] * to_target.e[0] +
+                            to_target.e[1] * to_target.e[1] +
+                            to_target.e[2] * to_target.e[2]);
+    view_length = sqrtf(intent.view_direction[0] * intent.view_direction[0] +
+                        intent.view_direction[1] * intent.view_direction[1] +
+                        intent.view_direction[2] * intent.view_direction[2]);
+    center_dot = (to_center.e[0] * intent.view_direction[0] +
+                  to_center.e[1] * intent.view_direction[1] +
+                  to_center.e[2] * intent.view_direction[2]) /
+                 (center_distance * view_length);
+    ASSERT_FLOAT_EQ(target_distance, 1.837998f, 1e-6f);
+    ASSERT_FLOAT_EQ(center_dot, 0.710799f, 1e-6f);
+    ASSERT_FALSE(core_app_level_user_view_target_allows(&intent, eye, chassis.position));
+    ASSERT_TRUE(core_app_level_user_view_segment_aabb_allows(
+        &intent, eye, 3.0f, bounds));
 }
 
 TEST(level_user_view_segment_aabb_matches_reference_sat) {
@@ -7503,6 +7561,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(simulation_ignores_wall_clock_pacing);
     RUN_TEST(accumulator_caps_substeps_and_records_dropped_time);
     RUN_TEST(level_user_view_target_allows_only_valid_dot_winner);
+    RUN_TEST(level_user_view_vehicle_fixture_uses_box_fallback_not_dot);
     RUN_TEST(level_user_view_segment_aabb_matches_reference_sat);
     RUN_TEST(level_users_join_at_the_slot_spawn_offset);
     RUN_TEST(level_users_forward_input_moves_on_the_floor);

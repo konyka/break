@@ -1569,6 +1569,7 @@ static BreakRuntimeError app_level_users_vehicle(CoreApp *app, u32 tick,
             }
         } else if (!level->vehicle.occupied) {
             const CoreAppLevelUserIntent *intent = NULL;
+            bool allowed = false;
             const f32 dx = slot->character.position.e[0] - chassis->position.e[0];
             const f32 dz = slot->character.position.e[2] - chassis->position.e[2];
             const bool reach = dx * dx + dz * dz <=
@@ -1581,8 +1582,18 @@ static BreakRuntimeError app_level_users_vehicle(CoreApp *app, u32 tick,
                 }
             }
             eye.e[1] += 0.25f;
-            ok = reach && core_app_level_user_view_target_allows(intent, eye, chassis->position) &&
-                 vehicle_enter(&level->vehicle);
+            if (reach) {
+                allowed = core_app_level_user_view_target_allows(intent, eye, chassis->position);
+                if (!allowed && intent &&
+                    intent->view_flags ==
+                        (CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID)) {
+                    AABB bounds;
+                    allowed = vehicle_chassis_world_aabb(chassis, &bounds) &&
+                              core_app_level_user_view_segment_aabb_allows(
+                                  intent, eye, CORE_APP_VEHICLE_REACH, bounds);
+                }
+            }
+            ok = allowed && vehicle_enter(&level->vehicle);
             if (ok) {
                 level->vehicle_remote_driver = slot_index + 1u;
                 level->vehicle_remote_session = slot->session;
