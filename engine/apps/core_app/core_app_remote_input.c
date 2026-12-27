@@ -256,10 +256,10 @@ static BreakRuntimeError apply_event(CoreAppRemoteInput *input,
                                                &before_frame.state, &after_frame.state,
                                                &pressed);
         if (result != BREAK_RUNTIME_OK) return result;
+        result = core_app_actions_fire_down(input->actions, &after_frame.state,
+                                            &input->fire_held);
+        if (result != BREAK_RUNTIME_OK) return result;
         if (input->automatic_fire) {
-            result = core_app_actions_fire_down(input->actions, &after_frame.state,
-                                                &input->fire_held);
-            if (result != BREAK_RUNTIME_OK) return result;
             if (pressed) input->deferred_fire_edge = true;
             return BREAK_RUNTIME_OK;
         }

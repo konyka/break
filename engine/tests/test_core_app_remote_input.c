@@ -526,6 +526,125 @@ TEST(automatic_fire_same_tick_release_disable_and_stale_are_atomic) {
     remove(path);
 }
 
+TEST(automatic_fire_disable_release_enable_does_not_repeat) {
+    char path[512];
+    CoreAppRemoteInput *input;
+    CoreAppRemoteInputStats stats;
+    BreakCombatFireRequest request;
+    bool ready = false;
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_auto_fire_disable_release.scenario"),
+                  path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "1 key mouse-left 1\n2 key mouse-left 0\n4 quit\n"));
+    input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    ASSERT_EQ(core_app_remote_input_set_automatic_fire(input, true), BREAK_RUNTIME_OK);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 1u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+
+    ASSERT_EQ(core_app_remote_input_set_automatic_fire(input, false), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_repeats, 0u);
+    ASSERT_EQ(stats.fire_pending, 1u);
+
+    ASSERT_EQ(core_app_remote_input_set_automatic_fire(input, true), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 3u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_repeats, 0u);
+    ASSERT_EQ(stats.fire_requests_sent, 1u);
+    ASSERT_EQ(stats.fire_pending, 1u);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 3u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    ASSERT_TRUE(request_is_zero(&request));
+
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_repeats, 0u);
+    ASSERT_EQ(stats.fire_pending, 1u);
+    {
+        BreakCombatEvent event = shot_event(500u, 1u, 1u);
+        core_app_remote_input_acknowledge(input, &event);
+    }
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
+TEST(automatic_fire_enable_after_disabled_press_repeats_held) {
+    char path[512];
+    CoreAppRemoteInput *input;
+    CoreAppRemoteInputStats stats;
+    BreakCombatFireRequest request;
+    bool ready = false;
+    ASSERT_STR_EQ(test_tmp(path, sizeof(path), "remote_auto_fire_disabled_press.scenario"),
+                  path);
+    ASSERT_TRUE(write_text(path,
+                           "core-app-scenario 1\nseed 1\nfixed-dt-ns 16666667\n"
+                           "1 key mouse-left 1\n4 quit\n"));
+    input = core_app_remote_input_create(path, NULL);
+    ASSERT_NOT_NULL(input);
+    CoreAppSnapshot snapshot = snapshot_two_actors(1u, 1u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_repeats, 0u);
+    ASSERT_EQ(stats.fire_pending, 1u);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 1u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 1u);
+    ASSERT_EQ(request.view_tick, 1u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+
+    ASSERT_EQ(core_app_remote_input_set_automatic_fire(input, true), BREAK_RUNTIME_OK);
+    snapshot = snapshot_two_actors(1u, 2u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_repeats, 1u);
+    ASSERT_EQ(stats.fire_requests_sent, 1u);
+    ASSERT_EQ(stats.fire_pending, 2u);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 2u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(ready);
+    ASSERT_EQ(request.sequence, 2u);
+    ASSERT_EQ(request.view_tick, 2u);
+    ASSERT_EQ(core_app_remote_input_mark_sent(input, &request), BREAK_RUNTIME_OK);
+
+    snapshot = snapshot_two_actors(1u, 4u);
+    ASSERT_EQ(core_app_remote_input_accept_snapshot(input, &snapshot), BREAK_RUNTIME_OK);
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_edges, 1u);
+    ASSERT_EQ(stats.fire_repeats, 1u);
+    ASSERT_EQ(stats.fire_requests_sent, 2u);
+    ASSERT_EQ(stats.fire_pending, 2u);
+    ASSERT_EQ(core_app_remote_input_prepare(input, 1u, 1u, 4u, &request, &ready),
+              BREAK_RUNTIME_OK);
+    ASSERT_FALSE(ready);
+    for (u64 transaction = 1u; transaction <= 2u; ++transaction) {
+        BreakCombatEvent event = shot_event(510u + transaction, 1u, transaction);
+        core_app_remote_input_acknowledge(input, &event);
+    }
+    core_app_remote_input_stats(input, &stats);
+    ASSERT_EQ(stats.fire_pending, 0u);
+    ASSERT_TRUE(core_app_remote_input_done(input));
+    core_app_remote_input_destroy(input);
+    remove(path);
+}
+
 TEST(automatic_fire_capacity_backpressure_preserves_fifo) {
     char path[512];
     CoreAppRemoteInput *input;
@@ -1619,6 +1738,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(one_snapshot_replays_each_skipped_tick_in_order_with_own_edges);
     RUN_TEST(automatic_fire_repeats_once_per_snapshot_until_release);
     RUN_TEST(automatic_fire_same_tick_release_disable_and_stale_are_atomic);
+    RUN_TEST(automatic_fire_disable_release_enable_does_not_repeat);
+    RUN_TEST(automatic_fire_enable_after_disabled_press_repeats_held);
     RUN_TEST(automatic_fire_capacity_backpressure_preserves_fifo);
     RUN_TEST(snapshot_frames_are_nonzero_strictly_increasing_and_transactional);
     RUN_TEST(legacy_entity_ids_do_not_match_production_identities);
