@@ -3665,3 +3665,11 @@ Task 1 `576f0ed7` 交付两个纯几何接口。`vehicle_chassis_world_aabb` 使
 录像 fixture 只把 tick60–69 的方向改为 bits **3210656048 1050693244 1052966569**；相同 eye/chassis 下目标在盒内但非中心，目标距离 **1.837998**，中心 dot **0.710799**，所以旧 dot helper 为 false 而新 segment helper 为 true。原 tick1=0、enter60=1、exit70=1、enter80=0、enter90=1、100 条数据记录及 101 quit 全部不变，legacy 五事件也不变。
 
 本项不交付完整 Interactor、多候选排序、物理遮挡 LOS、OBB/render bounds、BRCF 视角约束或共享 live World；原“交互与视线”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：255关节容量的core_app构建边界
+
+最终生产 `467bfb17be81e99a4769299a40ed370d1966a1aa` 把 `SKELETON_MAX_JOINTS` 统一扩为 **255u**，最高有效索引 **254**。旧0–63逐关节选择缺口此前已由0–127 API关闭；本项扩的是Skeleton/Blend/LOD/资产/GPU容量，旧函数签名、8层、64 channels、64位 `bone_mask`、64字节顶点、wire及Snowflake不变。公开定长struct布局变化，core_app及所有树内/外部旧二进制调用方必须**整体重编译**，不声称ABI兼容。
+
+BANM/BSCN分别接受255/254并拒绝256/255；glTF保留源Scene、告警、Skeleton截断255和顶点索引clamp254策略。`370a8600` 明确断言256源关节的 `scene.joint_count=256` 与第256个源parent为 `UINT32_MAX`，避免加载器提前截断逃过测试。CPU侧65/128/254混合、254 parent/socket/IK及LOD255/256直接覆盖保持。
+
+每GPU slot双姿态为 **32640 bytes**，previous byte offset **16320**、texel base **1020**。Task 3 `17bd6ff7` 的通用RHI测试在真实Intel/Mesa OpenGL以joint254非单位current、不同previous、`FORWARD_MRT+LOD_FADE` 验证current、previous/MRT和LOD fade；Vulkan、D3D12、Metal **NOT RUN**。该证据不宣称core_app正式关卡已经包含255关节资产。16 virtual layers、255以上关节、完整CryAnimation、多平台真实GPU、QNX、`#326` 和完整CryENGINE parity保持开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

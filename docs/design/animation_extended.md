@@ -151,3 +151,13 @@ core_app 正式 BSCN 仍是普通 cube，没有 SkinnedMesh；WorldObject 使用
 2026-12-24 审查修正：位置矩阵为 `R*S` 时，法线矩阵是 `R*S^-1`，因此先对每个输入分量除对应缩放，再旋转并归一化；不再先旋转后按输出轴除缩放。`test_core_app_mesh` 现有 **5/5**，额外覆盖混合法线、非均匀缩放的 X/Z 基向量，以及变换后法线与切线垂直。
 
 2026-12-25 复审补强：当有限大法线经上述变换后的单精度长度平方溢出时，使用 double 重新计算逆缩放、旋转和归一化，不再由 `1/sqrt(Inf)` 产生零法线。普通路径、零缩放回退及低长度阈值保持原样。新增轴向大法线和带旋转、非均匀缩放的混合大法线用例，后者以相同浮点输入及变换矩阵在 double 下计算独立参考方向；`test_core_app_mesh` 现为 **6/6**。
+
+## 补充（2026-12-27）：Cry兼容255关节容量
+
+旧“骨骼遮罩只能单独挑选 0–63 号关节”缺口早已由 `AnimationLayer.joint_enabled[128]` 与 `anim_layer_set_joint_enabled`/`anim_layer_joint_enabled` 的 **0–127** API 关闭；本项不是重复实现宽掩码，而是把共享骨架容量从128扩到 **255**。最终生产提交 `467bfb17be81e99a4769299a40ed370d1966a1aa` 将 `SKELETON_MAX_JOINTS` 定为 `255u`，`ANIM_BLEND_MAX_BONES` 与 `LOD_SKIN_MAX_JOINTS` 继续由同一常量约束。最高有效索引为 **254**；逐关节 set/get 对255及更大索引失败且状态不变，骨架/混合输入数量超过255仍按原策略截断到255。64 channels、8个Blend层、旧64位 `bone_mask` 的零值与高关节直通语义不变。
+
+Skeleton 的 parents、inverse bind、current/previous、local/world scratch 与逐层 `joint_enabled` 均随共享常量扩容；65/127/128/254 混合隔离、254父子链/socket/IK、LOD255/256及高索引clamp均有直接测试。公开定长 struct 布局变化，树内静态链接及外部旧二进制调用方都必须**整体重编译**，旧C函数源签名不变，不声称二进制ABI兼容；旧0–127行为、跨架构golden hash、事件/crossfade/IK顺序及64字节顶点布局保留。
+
+资产接受域按解析器区分：BANM接受joint_count255/channel254，拒绝256/channel255；BSCN接受255/parent254/channel254，拒绝256/parent255/channel255；glTF保留截断并告警/clamp策略，255与索引254完整保留，更多源关节留在Scene并由 `skeleton_set_joints` 截断到255，顶点索引clamp到254。`370a8600` 在截断前明确断言256-joint glTF的 `scene.joint_count == 256` 和 `scene.joint_parents[255] == UINT32_MAX`，防止把源资产提前截断误当作正确行为。
+
+GPU每slot为 **32640 bytes**，current从byte 0开始，previous byte offset为 **16320**，previous texel基址为 **1020** 而非1024；全部现有skinned GLSL/Vulkan GLSL/HLSL变体使用同一布局。Task 3 `17bd6ff7` 的真实 **Intel / Mesa Intel(R) UHD Graphics (TGL GT1)，OpenGL 4.6 / Mesa 26.3.2** 集成对照覆盖joint254唯一非单位current、不同previous、`FORWARD_MRT` 速度及三种LOD fade，current/previous/MRT/LOD像素均通过；旧joint0/1对照保留。**Vulkan、D3D12、Metal NOT RUN**，静态shader构建不作为这些平台的真实GPU证据。16 virtual layers、255以上关节、完整CryAnimation和多平台真实GPU仍开放。

@@ -2122,3 +2122,11 @@ open/close/rebaseline 分别在新授权、断线和换级时清理快照，查�
 fixture 方向 bits **3210656048 1050693244 1052966569** 的中心 dot 为 **0.710799**，盒内非中心目标距离 **1.837998**；因此 tick60 不是伪装的 dot 成功。原超距 tick1=0、enter60=1、exit70=1、enter80=0、enter90=1、100 条记录、101 quit 和 legacy 五事件均保留，旧 7/8 与新 12 字段录像格式不变，local enter、exit、驾驶、session leave 和物理不变。
 
 仍开放的是**完整 Interactor、通用多候选及全局 dot 优先/box tie-break、物理遮挡 LOS、OBB/render bounds、BRCF 视角约束、共享 live World、跨机/公网/实体平台、QNX、`#326` 和完整 CryENGINE parity**。原“交互与视线”开放行不关闭，长期 goal 不 complete。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-27）：只关闭Cry兼容255关节容量缺口
+
+旧“只能单独选择0–63号关节”早已由每层0–127 `joint_enabled` API关闭，不再列为当前缺口。最终生产 `467bfb17be81e99a4769299a40ed370d1966a1aa` 只关闭共享骨架仍限128的问题：`SKELETON_MAX_JOINTS=255u`，有效索引0–254，CPU混合、parent/socket/IK、LOD、BANM/BSCN/glTF和GPU双姿态统一容量；公开struct调用方须整体重编译，旧C源API与低关节golden不变。
+
+BANM/BSCN接受255/254并严格拒绝256/255；glTF对更多源关节继续保留Scene计数、告警，在Skeleton边界截断255并clamp顶点索引到254。`370a8600` 保留并验证256源关节Scene计数，`17bd6ff7` 在真实Intel/Mesa OpenGL验证joint254 current/previous/MRT/LOD fade；每slot **32640 bytes**、previous **16320 bytes / 1020 texels**。Vulkan、D3D12、Metal **NOT RUN**，静态shader构建不冒充平台GPU验收。
+
+本项不交付 **16 virtual layers、255以上有效关节、完整CryAnimation、多平台真实GPU、任意大资产、QNX、`#326` 或完整CryENGINE parity**；长期goal不complete。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

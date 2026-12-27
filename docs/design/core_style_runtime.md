@@ -233,3 +233,11 @@ D 和 E 另有自己的测试，不作为本切片的门槛。
 - `docs/Implementation_Status.md` 顶部追加一条，写明已交付行为和未交付边界。设计文档在对应阶段落地后把状态从“设计-only”改成“已交付”并指向测试名。
 
 Windows 执行已于 2026-11-02 验证：Clang/OpenGL、Vulkan、D3D12、ASan+UBSan 及 MSVC、MinGW 构建树均包含本计划的 focused 测试并通过；测试的临时目录兼容性问题由 `test_world_stream_world` 修复，见 `docs/Implementation_Status.md` 同日期条目。macOS 和这些新增世界表现的真实 GPU 截图仍未验证。上述证据只覆盖 CPU/headless 合同，不把 `break_kernel`/`break_ai` 说成已接入 `engine`，也不把主机侧顶点字节说成设备缓冲或画面。
+
+## 补充（2026-12-27）：阶段C骨架容量现状
+
+上文“被遮罩的骨骼必须落在0..63、骨架上限128”是原阶段设计时点。逐层 `joint_enabled` 与 `anim_layer_set_joint_enabled`/`anim_layer_joint_enabled` 早已关闭旧 **0–63** 单独选择缺口，提供 **0–127** 独立启停；最终生产 `467bfb17be81e99a4769299a40ed370d1966a1aa` 本次交付的是 **255关节容量**，不是再次交付该API。旧64位 `bone_mask` 仍保留0=不筛选、0–63位选择和64以上直通兼容，8个Blend层不变，不实现Cry 16 virtual layers。
+
+`SKELETON_MAX_JOINTS=255u` 是CPU、LOD与GPU共同容量，`ANIM_BLEND_MAX_BONES` 和 `LOD_SKIN_MAX_JOINTS` 不另设隐藏上限。有效索引为0–254；255及以上逐关节访问失败且状态不变，超数量Skeleton/Blend截断255。高索引父子链、局部TRS/world transform、socket、IK和逐层屏蔽共享该容量；禁用父关节不隐式变成子树开关。LOD接受 `joint_count=255`、拒绝256，顶点越界关节索引clamp到254，64字节顶点stride不变。
+
+公开struct随定长数组扩容，所有树内和外部调用方必须整体重编译；源函数签名不变，不承诺旧二进制ABI兼容。GPU双姿态每slot **32640 bytes**，previous byte/texel基址分别为 **16320/1020**。真实joint254 current/previous/MRT/LOD fade仅在Intel/Mesa OpenGL通过，Vulkan、D3D12、Metal **NOT RUN**。16 virtual layers、255以上关节、完整CryAnimation、多平台真实GPU和完整CryENGINE parity保持开放。

@@ -536,3 +536,15 @@ focused 测试 **22/22**，包含三流过期/复位、交织 pending 字节、d
 仍未完成：编辑器的图还没有接到热重载协调器，文件事件目前不会经它触发依赖者重建。
 
 本提交自身的远端工作流结果不在此预写。
+
+## 补充（2026-12-27）：255关节资产接受域
+
+最终生产 `467bfb17be81e99a4769299a40ed370d1966a1aa` 将共享 `SKELETON_MAX_JOINTS` 扩为255，最高有效关节索引为 **254**；旧0–63逐层选择缺口此前已由0–127 API关闭，本次只扩展骨架、资产、LOD和GPU容量。资产字段宽度、magic、64字节 `SkinnedVertex`、Scene/Animation wire及Snowflake均未改变。
+
+三个解析器保留各自合同：
+
+- **BANM**：u16 `joint_count`/channel joint接受255/254，拒绝joint_count256及channel joint255，失败保持输出原子；旧损坏输入仍拒绝。
+- **BSCN**：u32 `joint_count`/parent/channel joint接受255/254，严格拒绝256/255；原129/128损坏夹具迁至新上限之外的256/255，validate-only负例同样保留，writer对超容量rig仍按既有best-effort策略丢弃skeleton chunk。
+- **glTF**：继续“截断并告警/clamp”，不改成BSCN式严格拒绝。255个关节及顶点索引254完整保留；更多源关节先完整留在 `Scene`，由现有 `skeleton_set_joints` 边界截断到255，255/256/300等越界顶点索引clamp到254。
+
+测试修复 `370a8600` 对256-joint glTF在调用 `skeleton_set_joints` **之前**断言 `scene.joint_count == 256u` 与 `scene.joint_parents[255] == UINT32_MAX`，再检查Skeleton截断255；定向提前clamp变异已实际RED并恢复。这保留源Scene计数与运行时Skeleton容量之间的区别。旧Break读取器仍会拒绝或截断超过128的新资产，不宣称前向读取器兼容。完整资产链、任意大骨架、255以上有效关节及完整CryAnimation仍开放。

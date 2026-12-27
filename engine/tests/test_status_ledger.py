@@ -135,6 +135,7 @@ DELIVERED = (
     ('8a7d6847', 'core_app 权威客户端视角只读快照'),
     ('f5f9dbbf', '远端载具进入的权威视角目标门'),
     ('8f8a4270', '远端载具视线段/AABB fallback'),
+    ('467bfb17', 'Cry兼容255关节容量'),
 )
 OPEN = (
     'editor 的 aspect 接线',
