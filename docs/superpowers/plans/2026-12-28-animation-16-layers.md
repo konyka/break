@@ -461,6 +461,7 @@ cmake -S engine -B build-a16-fuzz \
 cmake --build build-a16-fuzz -j2 --target \
   fuzz_scene_serial fuzz_net_packet fuzz_decode_image fuzz_vfs_pak fuzz_asset_gltf \
   fuzz_mycompose_tree fuzz_mycompose_intent fuzz_core_app_checkpoint \
+  test_core_app_checkpoint_mutator \
   fuzz_core_app_scenario fuzz_core_app_network fuzz_core_app_identity_shared \
   fuzz_world_delta_wire fuzz_runtime_metrics_decode fuzz_runtime_metrics_retry_load \
   fuzz_runtime_metrics_decompress fuzz_prediction_wire fuzz_break_combat_wire \
