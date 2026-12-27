@@ -1724,7 +1724,111 @@ TEST(additive_weight_persists_across_play_stop_and_crossfade)
     anim_blend_state_destroy(&st);
 }
 
+TEST(multilayer_gate_defaults_and_atomic_setter)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 layer = 0u; layer < 16u; ++layer)
+        ASSERT_FALSE(st.layers[layer].disable_multilayer);
+
+    AnimBlendState expected;
+    memcpy(&expected, &st, sizeof(st));
+    expected.layers[0].disable_multilayer = true;
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, true));
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, true));
+    ASSERT_TRUE(memcmp(&expected, &st, sizeof(st)) == 0);
+    expected.layers[15].disable_multilayer = true;
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 15u, true));
+    ASSERT_TRUE(memcmp(&expected, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 15u, false));
+    expected.layers[15].disable_multilayer = false;
+    ASSERT_TRUE(memcmp(&expected, &st, sizeof(st)) == 0);
+
+    AnimBlendState before;
+    memcpy(&before, &st, sizeof(st));
+    ASSERT_FALSE(anim_layer_set_multilayer_disabled(NULL, 0u, true));
+    ASSERT_FALSE(anim_layer_set_multilayer_disabled(&st, 16u, true));
+    ASSERT_FALSE(anim_layer_set_multilayer_disabled(&st, 17u, true));
+    ASSERT_FALSE(anim_layer_set_multilayer_disabled(&st, UINT32_MAX, true));
+    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    anim_blend_state_destroy(&st);
+    ASSERT_FALSE(st.layers[0].disable_multilayer);
+}
+
+TEST(multilayer_gate_scales_only_nonbase_layers)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 8, 0, 0, 8, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_play(&st, 1u, 1u, 1.0f, false);
+    anim_layer_set_weight(&st, 1u, 0.5f);
+    ASSERT_TRUE(anim_layer_set_additive_weight(&st, 1u, 0.5f));
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 15u, true));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 5.0f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, true));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 5.0f, 1e-6f);
+
+    anim_blend_state_init(&st, 4u);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_play(&st, 15u, 1u, 1.0f, false);
+    anim_layer_set_mode(&st, 15u, ANIM_BLEND_ADDITIVE);
+    anim_layer_set_weight(&st, 15u, 0.5f);
+    ASSERT_TRUE(anim_layer_set_additive_weight(&st, 15u, 0.5f));
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 15u, true));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 6.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, true));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-6f);
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, false));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 6.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(multilayer_gate_play_stop_and_crossfade_lifecycle)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 8, 0, 0, 8, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_play(&st, 1u, 1u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, true));
+    anim_layer_stop(&st, 0u);
+    ASSERT_TRUE(st.layers[0].disable_multilayer);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_FALSE(st.layers[0].disable_multilayer);
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 15u, true));
+    anim_layer_play(&st, 15u, 1u, 1.0f, false);
+    ASSERT_FALSE(st.layers[15].disable_multilayer);
+
+    ASSERT_TRUE(anim_layer_set_multilayer_disabled(&st, 0u, true));
+    anim_crossfade(&st, 0u, 1u, 1.0f);
+    ASSERT_TRUE(st.layers[0].disable_multilayer);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 6.0f, 1e-5f);
+    ASSERT_TRUE(st.layers[0].disable_multilayer);
+    anim_blend_evaluate(&st, 0.6f, g_clips, 2u);
+    ASSERT_FALSE(st.crossfade.active);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 8.0f, 1e-5f);
+    ASSERT_TRUE(st.layers[0].disable_multilayer);
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(multilayer_gate_defaults_and_atomic_setter);
+    RUN_TEST(multilayer_gate_scales_only_nonbase_layers);
+    RUN_TEST(multilayer_gate_play_stop_and_crossfade_lifecycle);
     RUN_TEST(additive_weight_defaults_and_atomic_input_validation);
     RUN_TEST(additive_weight_scales_override_and_additive_layers);
     RUN_TEST(additive_weight_persists_across_play_stop_and_crossfade);

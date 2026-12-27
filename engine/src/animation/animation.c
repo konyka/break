@@ -116,6 +116,7 @@ void anim_blend_state_init(AnimBlendState *state, u32 bone_count) {
         state->layers[i].speed   = 1.0f;
         state->layers[i].weight  = 0.0f;
         state->layers[i].additive_weight = (i == 0u) ? 0.0f : 1.0f;
+        state->layers[i].disable_multilayer = false;
         state->layers[i].mode    = ANIM_BLEND_OVERRIDE;
         state->layers[i].looping = true;
         memset(state->layers[i].joint_enabled, 1,
@@ -137,6 +138,7 @@ void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
                      f32 speed, bool loop) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
     AnimationLayer *L = &state->layers[layer];
+    L->disable_multilayer = false;
     L->clip_index = clip_index;
     L->time       = 0.0f;
     L->speed      = speed;
@@ -163,6 +165,13 @@ bool anim_layer_set_additive_weight(AnimBlendState *state,
     if (!state || layer >= ANIM_MAX_LAYERS || !isfinite(weight) ||
         weight < 0.0f || weight > 1.0f) return false;
     state->layers[layer].additive_weight = weight;
+    return true;
+}
+
+bool anim_layer_set_multilayer_disabled(AnimBlendState *state,
+                                        u32 layer, bool disabled) {
+    if (!state || layer >= ANIM_MAX_LAYERS) return false;
+    state->layers[layer].disable_multilayer = disabled;
     return true;
 }
 
@@ -441,6 +450,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         /* Mix scratch into output, honoring weight, mask, and mode. */
         f32 w = clampf(L->weight, 0.0f, 1.0f);
         if (li > 0u) w *= L->additive_weight;
+        if (li > 0u && state->layers[0].disable_multilayer) w = 0.0f;
         for (u32 b = 0; b < state->bone_count; b++) {
             if (!layer_includes_bone(L, b)) continue;
 

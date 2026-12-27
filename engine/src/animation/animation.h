@@ -32,6 +32,7 @@ typedef struct {
     f32           speed;
     f32           weight;
     f32           additive_weight;
+    bool          disable_multilayer;
     AnimBlendMode mode;
     u64           bone_mask;
     u8            joint_enabled[ANIM_BLEND_MAX_BONES];
@@ -93,6 +94,8 @@ void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index, f32 speed
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight);
 bool anim_layer_set_additive_weight(AnimBlendState *state,
                                     u32 layer, f32 weight);
+bool anim_layer_set_multilayer_disabled(AnimBlendState *state,
+                                        u32 layer, bool disabled);
 void anim_layer_set_bone_mask(AnimBlendState *state, u32 layer, u64 mask);
 bool anim_layer_set_joint_enabled(AnimBlendState *state, u32 layer,
                                   u32 joint, bool enabled);
