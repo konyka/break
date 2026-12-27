@@ -351,6 +351,9 @@ bool core_app_level_user_view_segment_aabb_allows(
     view_length = sqrtf(view.e[0] * view.e[0] + view.e[1] * view.e[1] +
                         view.e[2] * view.e[2]);
     if (!isfinite(view_length) || !(view_length > 1e-6f)) return false;
+    view.e[0] /= view_length;
+    view.e[1] /= view_length;
+    view.e[2] /= view_length;
     for (u32 i = 0; i < 3u; ++i) {
         end.e[i] = eye.e[i] + view.e[i] * reach;
         h.e[i] = (bounds.max.e[i] - bounds.min.e[i]) * 0.5f;

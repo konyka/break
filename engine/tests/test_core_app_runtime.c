@@ -1771,6 +1771,11 @@ TEST(level_user_view_segment_aabb_matches_reference_sat) {
     invalid.max = vec3(FLT_MAX, FLT_MAX, FLT_MAX);
     ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
         &intent, vec3(0.0f, 0.0f, 0.0f), 3.0f, invalid));
+
+    intent.view_direction[0] = 0.0f;
+    intent.view_direction[2] = -2.0f;
+    ASSERT_FALSE(core_app_level_user_view_segment_aabb_allows(
+        &intent, vec3(0.5f, 0.0f, 2.0f), 0.5f, cube));
 }
 
 static bool level_users_fixture(SimFixture *fixture, CoreAppLevelUsers *users) {
