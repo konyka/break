@@ -3249,6 +3249,282 @@ done:
     return pass;
 }
 
+#define TV_JOINT254_DIM 64u
+
+static bool tv_test_gpu_skinning_joint254(const TestRenderState *rs,
+                                          u32 screen_w, u32 screen_h) {
+    static const TvSkinVert verts[4] = {
+        {.pos = {-0.4f, -0.3f, 0.0f}, .nrm = {0.0f, 0.0f, 1.0f},
+         .joints = {254u, 253u, 1u, 0u}, .weights = {0.5f, 0.25f, 0.125f, 0.125f}},
+        {.pos = { 0.4f, -0.3f, 0.0f}, .nrm = {0.0f, 0.0f, 1.0f},
+         .joints = {254u, 253u, 1u, 0u}, .weights = {0.5f, 0.25f, 0.125f, 0.125f}},
+        {.pos = { 0.4f,  0.3f, 0.0f}, .nrm = {0.0f, 0.0f, 1.0f},
+         .joints = {254u, 253u, 1u, 0u}, .weights = {0.5f, 0.25f, 0.125f, 0.125f}},
+        {.pos = {-0.4f,  0.3f, 0.0f}, .nrm = {0.0f, 0.0f, 1.0f},
+         .joints = {254u, 253u, 1u, 0u}, .weights = {0.5f, 0.25f, 0.125f, 0.125f}},
+    };
+    static const u32 indices[6] = {0u, 1u, 2u, 0u, 2u, 3u};
+    static const f32 zero_slot[TV_GPU_SLOT_BYTES / sizeof(f32)] = {0};
+    static const u8 white_px[4] = {255, 255, 255, 255};
+    static const u32 bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6,
+                                  3, 11, 1, 9, 15, 7, 13, 5};
+    static const u32 fade_codes[3] = {0u, 24u << 16, 8u << 16};
+    RHIDevice *dev = rs->device;
+    RHICapabilities caps = {0};
+    RHIDeviceInfo info = {0};
+    RHIShader vs = RHI_HANDLE_NULL, fs = RHI_HANDLE_NULL;
+    RHIPipeline pipe = RHI_HANDLE_NULL;
+    RHIPipelineBindings *bind = NULL;
+    RHIBuffer vbo = RHI_HANDLE_NULL, ibo = RHI_HANDLE_NULL, temporal = RHI_HANDLE_NULL;
+    RHITexture white = RHI_HANDLE_NULL;
+    RHIMRTFBO fbo;
+    Skeleton sk;
+    u32 parents[SKELETON_MAX_JOINTS];
+    Mat4 inv_bind[SKELETON_MAX_JOINTS];
+    Mat4 previous254 = mat4_identity();
+    static u8 px[TV_JOINT254_DIM * TV_JOINT254_DIM * 4u];
+    static u16 velocity[TV_JOINT254_DIM * TV_JOINT254_DIM * 2u];
+    char vp[128] = {0}, fp[128] = {0};
+    u32 upload_current_bad = 0u, upload_previous_bad = 0u, slot_bad = 0u;
+    u32 current_bad = 0u, previous_bad = 0u, fade_bad = 0u;
+    u32 current_checked = 0u, previous_checked = 0u, fade_checked = 0u;
+    i32 first_current_x = -1, first_current_y = -1;
+    i32 first_previous_x = -1, first_previous_y = -1;
+    f32 first_previous_got[2] = {0}, first_previous_want[2] = {0};
+    bool pass = true;
+    memset(&fbo, 0, sizeof(fbo));
+    if (!rhi_device_get_capabilities(dev, &caps)) return false;
+    if (rhi_device_get_info(dev, &info)) {
+        LOG_INFO("GPU joint254 device: backend=%d name=%s vendor=0x%04x device=0x%04x",
+                 (int)info.backend, info.device_name, info.vendor_id, info.device_id);
+    }
+
+    skeleton_init(&sk, dev);
+    for (u32 j = 0; j < SKELETON_MAX_JOINTS; j++) {
+        parents[j] = UINT32_MAX;
+        inv_bind[j] = mat4_identity();
+    }
+    skeleton_set_joints(&sk, SKELETON_MAX_JOINTS, parents, inv_bind);
+    sk.current_pose[254].e[0][0] = 1.2f;
+    sk.current_pose[254].e[1][1] = 0.8f;
+    sk.current_pose[254].e[2][2] = 1.1f;
+    previous254.e[0][0] = 0.6f;
+    previous254.e[1][1] = 0.8f;
+    previous254.e[2][2] = 0.9f;
+    previous254.e[3][0] = 0.32f;
+    previous254.e[3][2] = 0.20f;
+    sk.history_valid = true;
+
+    if (shader_variant_path("shaders/skinned.vert", (RHIShaderVariant)caps.shader_variant,
+                            vp, sizeof(vp)) &&
+        shader_variant_path("shaders/skinned.frag", (RHIShaderVariant)caps.shader_variant,
+                            fp, sizeof(fp))) {
+        usize vl = 0, fl = 0, vml = 0, fml = 0, vll = 0, fll = 0;
+        char *vsrc = shader_read_file(vp, &vl), *fsrc = shader_read_file(fp, &fl);
+        char *vm = vsrc ? tv_inject_define(vsrc, vl, "FORWARD_MRT", &vml) : NULL;
+        char *fm = fsrc ? tv_inject_define(fsrc, fl, "FORWARD_MRT", &fml) : NULL;
+        char *vlod = vm ? tv_inject_define(vm, vml, "LOD_FADE", &vll) : NULL;
+        char *flod = fm ? tv_inject_define(fm, fml, "LOD_FADE", &fll) : NULL;
+        if (vlod && flod) {
+            vs = rhi_shader_create(dev, vlod, vll, false);
+            fs = rhi_shader_create(dev, flod, fll, true);
+        }
+        free(vlod); free(flod); free(vm); free(fm); free(vsrc); free(fsrc);
+    }
+    LOG_INFO("GPU joint254 shader: variant=%u vert=%s frag=%s defines=FORWARD_MRT+LOD_FADE",
+             caps.shader_variant, vp, fp);
+    if (!rhi_handle_valid(vs) || !rhi_handle_valid(fs)) {
+        LOG_ERROR("FAIL: GPU joint254 shader load");
+        pass = false;
+        goto done;
+    }
+    {
+        RHIPipelineDesc d;
+        memset(&d, 0, sizeof(d));
+        d.vert = vs; d.frag = fs;
+        d.uses_textures = true;
+        d.uses_texel_buffer = true;
+        d.skinned_vertex = true;
+        d.disable_culling = true;
+        d.depth_write_disable = true;
+        d.color_format = RHI_FORMAT_R8G8B8A8_UNORM;
+        d.mrt_attachment_count = 2u;
+        d.mrt_formats[0] = RHI_FORMAT_R8G8B8A8_UNORM;
+        d.mrt_formats[1] = RHI_FORMAT_R16G16_SFLOAT;
+        pipe = rhi_pipeline_create(dev, &d);
+        bind = rhi_handle_valid(pipe) ? rhi_pipeline_bindings_create(dev, pipe) : NULL;
+    }
+    {
+        const RHIFormat formats[2] = {RHI_FORMAT_R8G8B8A8_UNORM,
+                                      RHI_FORMAT_R16G16_SFLOAT};
+        Mat4 temporal_data[2] = {mat4_identity(), mat4_identity()};
+        RHIBufferDesc b = {.usage = RHI_BUFFER_USAGE_VERTEX,
+                           .size = sizeof(verts), .initial_data = verts};
+        RHITextureDesc t;
+        vbo = rhi_buffer_create(dev, &b);
+        memset(&b, 0, sizeof(b));
+        b.usage = RHI_BUFFER_USAGE_INDEX;
+        b.size = sizeof(indices); b.initial_data = indices;
+        ibo = rhi_buffer_create(dev, &b);
+        memset(&b, 0, sizeof(b));
+        b.usage = RHI_BUFFER_USAGE_UNIFORM;
+        b.size = sizeof(temporal_data); b.initial_data = temporal_data;
+        temporal = rhi_buffer_create(dev, &b);
+        memset(&t, 0, sizeof(t));
+        t.width = 1u; t.height = 1u; t.mip_levels = 1u;
+        t.format = RHI_FORMAT_R8G8B8A8_UNORM; t.data = white_px;
+        white = rhi_texture_create(dev, &t);
+        fbo = rhi_mrt_fbo_create(dev, TV_JOINT254_DIM, TV_JOINT254_DIM, formats, 2u);
+    }
+    if (!rhi_handle_valid(pipe) || !bind || !rhi_handle_valid(vbo) ||
+        !rhi_handle_valid(ibo) || !rhi_handle_valid(temporal) ||
+        !rhi_handle_valid(white) || !rhi_handle_valid(fbo.fb) ||
+        !rhi_handle_valid(sk.joint_buf[0]) || !rhi_handle_valid(sk.joint_buf[1])) {
+        LOG_ERROR("FAIL: GPU joint254 resource setup");
+        pass = false;
+        goto done;
+    }
+
+    for (u32 pass_i = 0; pass_i < 3u; pass_i++) {
+        Mat4 current_rb, previous_rb;
+        u8 tail = 0u, beyond = 0u;
+        Mat4 id = mat4_identity();
+        sk.previous_pose[254] = previous254;
+        RHIBuffer slot = skeleton_joint_slot(&sk);
+        rhi_buffer_update(dev, slot, zero_slot, sizeof(zero_slot));
+        skeleton_upload(&sk);
+        if (!rhi_buffer_read(dev, slot, &current_rb, 254u * sizeof(Mat4),
+                             sizeof(current_rb)) ||
+            memcmp(&current_rb, &sk.current_pose[254], sizeof(current_rb)) != 0)
+            upload_current_bad++;
+        if (!rhi_buffer_read(dev, slot, &previous_rb,
+                             TV_GPU_PREVIOUS_BYTES + 254u * sizeof(Mat4),
+                             sizeof(previous_rb)) ||
+            memcmp(&previous_rb, &previous254, sizeof(previous_rb)) != 0)
+            upload_previous_bad++;
+        if (!rhi_buffer_read(dev, slot, &tail, TV_GPU_SLOT_BYTES - 1u, 1u) ||
+            rhi_buffer_read(dev, slot, &beyond, TV_GPU_SLOT_BYTES, 1u))
+            slot_bad++;
+
+        RHICmdBuffer *cmd = rhi_frame_begin(dev);
+        if (!cmd) {
+            LOG_ERROR("FAIL: GPU joint254 frame begin");
+            pass = false;
+            continue;
+        }
+        rhi_mrt_fbo_bind(cmd, &fbo);
+        rhi_cmd_clear_color(cmd, 0.0f, 0.0f, 0.0f, 1.0f);
+        rhi_cmd_bind_pipeline(cmd, pipe);
+        rhi_cmd_bind_uniform_buffer(cmd, temporal, 0u);
+        rhi_cmd_set_uniform_mat4(cmd, rhi_pipeline_bindings_resolve(bind, "u_view"), &id.e[0][0]);
+        rhi_cmd_set_uniform_mat4(cmd, rhi_pipeline_bindings_resolve(bind, "u_proj"), &id.e[0][0]);
+        rhi_cmd_set_uniform_vec3(cmd, rhi_pipeline_bindings_resolve(bind, "u_light_dir"), 0.0f, 0.0f, -1.0f);
+        rhi_cmd_set_uniform_vec3(cmd, rhi_pipeline_bindings_resolve(bind, "u_light_color"), 0.0f, 0.0f, 0.0f);
+        rhi_cmd_set_uniform_vec3(cmd, rhi_pipeline_bindings_resolve(bind, "u_ambient"), 1.0f, 1.0f, 1.0f);
+        rhi_cmd_set_uniform_vec3(cmd, rhi_pipeline_bindings_resolve(bind, "u_camera_pos"), 0.0f, 0.0f, 5.0f);
+        rhi_cmd_bind_texture(cmd, white, rs->sampler, 0);
+        rhi_cmd_bind_texel_buffers(cmd, slot, RHI_HANDLE_NULL);
+        rhi_cmd_bind_vertex_buffer(cmd, vbo, 0);
+        rhi_cmd_bind_index_buffer(cmd, ibo, 0, true);
+        rhi_cmd_draw_indexed_instanced_base(cmd, 6u, 1u, 0u, 0, fade_codes[pass_i]);
+        rhi_mrt_fbo_unbind(cmd, screen_w, screen_h);
+        RHIResult end_result = rhi_frame_end_ex(dev);
+        RHIResult present_result = end_result == RHI_RESULT_OK ? rhi_present_ex(dev) : end_result;
+        RHIResult drain_result = rhi_device_drain_ex(dev);
+        bool color_read = rhi_texture_read_pixels(dev, fbo.color_tex[0], px, sizeof(px));
+        bool velocity_read = rhi_texture_read_pixels(dev, fbo.color_tex[1], velocity,
+                                                     sizeof(velocity));
+        LOG_INFO("GPU joint254 submission: pass=%u end=%d present=%d drain=%d "
+                 "readback=%d/%d slot_bytes=%u", pass_i, (int)end_result,
+                 (int)present_result, (int)drain_result, (int)color_read,
+                 (int)velocity_read, (unsigned)TV_GPU_SLOT_BYTES);
+        if (end_result != RHI_RESULT_OK || present_result != RHI_RESULT_OK ||
+            drain_result != RHI_RESULT_OK || !color_read || !velocity_read) {
+            LOG_ERROR("FAIL: GPU joint254 submit/drain/readback");
+            pass = false;
+            continue;
+        }
+
+        for (u32 y = 0; y < TV_JOINT254_DIM; y++) {
+            for (u32 x = 0; x < TV_JOINT254_DIM; x++) {
+                f32 nx = 2.0f * ((f32)x + 0.5f) / (f32)TV_JOINT254_DIM - 1.0f;
+                f32 ny = 2.0f * ((f32)y + 0.5f) / (f32)TV_JOINT254_DIM - 1.0f;
+                f32 bind_x = nx / 1.1f;
+                f32 bind_y = ny / 0.9f;
+                if (fabsf(fabsf(bind_x) - 0.4f) < 0.015f ||
+                    fabsf(fabsf(bind_y) - 0.3f) < 0.015f)
+                    continue;
+                bool inside = fabsf(bind_x) < 0.4f && fabsf(bind_y) < 0.3f;
+                f32 threshold = (f32)bayer[(y & 3u) * 4u + (x & 3u)] + 0.5f;
+                bool keep = pass_i == 0u || (pass_i == 1u ? threshold <= 8.0f
+                                                           : threshold >= 8.0f);
+                bool actual_white = px[((usize)y * TV_JOINT254_DIM + x) * 4u] > 128u;
+                bool expected_white = inside && keep;
+                if (pass_i == 0u) current_checked++;
+                else fade_checked++;
+                if (actual_white != expected_white) {
+                    if (pass_i == 0u) {
+                        current_bad++;
+                        if (first_current_x < 0) {
+                            first_current_x = (i32)x; first_current_y = (i32)y;
+                        }
+                    } else {
+                        fade_bad++;
+                    }
+                }
+                if (!expected_white) continue;
+                usize vi = ((usize)y * TV_JOINT254_DIM + x) * 2u;
+                f32 got_x = tv_f16_to_f32(velocity[vi]);
+                f32 got_y = tv_f16_to_f32(velocity[vi + 1u]);
+                f32 want_x = nx - (0.8f * bind_x + 0.16f);
+                previous_checked++;
+                if (fabsf(got_x - want_x) > 0.0015f || fabsf(got_y) > 0.0015f) {
+                    previous_bad++;
+                    if (first_previous_x < 0) {
+                        first_previous_x = (i32)x; first_previous_y = (i32)y;
+                        first_previous_got[0] = got_x; first_previous_got[1] = got_y;
+                        first_previous_want[0] = want_x; first_previous_want[1] = 0.0f;
+                    }
+                }
+            }
+        }
+    }
+    if (upload_current_bad || current_bad || slot_bad) {
+        LOG_ERROR("FAIL: GPU joint254 current upload=%u pixels=%u slot=%u first_pixel=(%d,%d)",
+                  upload_current_bad, current_bad, slot_bad, first_current_x, first_current_y);
+        pass = false;
+    }
+    if (upload_previous_bad || previous_bad) {
+        LOG_ERROR("FAIL: GPU joint254 previous/MRT upload=%u pixels=%u "
+                  "first=(%d,%d) got={%.6f,%.6f} want={%.6f,%.6f}",
+                  upload_previous_bad, previous_bad, first_previous_x, first_previous_y,
+                  (double)first_previous_got[0], (double)first_previous_got[1],
+                  (double)first_previous_want[0], (double)first_previous_want[1]);
+        pass = false;
+    }
+    if (fade_bad) {
+        LOG_ERROR("FAIL: GPU joint254 LOD fade pixels=%u", fade_bad);
+        pass = false;
+    }
+    if (pass) {
+        LOG_INFO("GPU joint254: current=%u previous/MRT=%u LOD fade=%u components match; "
+                 "joints={254,253,1,0} weights={0.5,0.25,0.125,0.125}",
+                 current_checked, previous_checked, fade_checked);
+    }
+done:
+    if (rhi_handle_valid(fbo.fb)) rhi_mrt_fbo_destroy(dev, &fbo);
+    if (rhi_handle_valid(white)) rhi_texture_destroy(dev, white);
+    if (rhi_handle_valid(temporal)) rhi_buffer_destroy(dev, temporal);
+    if (rhi_handle_valid(ibo)) rhi_buffer_destroy(dev, ibo);
+    if (rhi_handle_valid(vbo)) rhi_buffer_destroy(dev, vbo);
+    if (bind) rhi_pipeline_bindings_destroy(dev, bind);
+    if (rhi_handle_valid(pipe)) rhi_pipeline_destroy(dev, pipe);
+    if (rhi_handle_valid(vs)) rhi_shader_destroy(dev, vs);
+    if (rhi_handle_valid(fs)) rhi_shader_destroy(dev, fs);
+    skeleton_shutdown(&sk);
+    return pass;
+}
+
 static bool tv_test_buffer_staging_contract(const TestRenderState *rs) {
     RHIDevice *dev = rs->device;
     bool pass = true;
@@ -7135,6 +7411,12 @@ int main(int argc, char **argv) {
     LOG_INFO("RESULT: GPU SKINNING TEST %s", gpuskin_pass ? "PASSED ✓" : "FAILED");
 
     LOG_INFO("============================================");
+    LOG_INFO("TEST: GPU SKINNING JOINT 254 CURRENT/PREVIOUS/LOD FADE");
+    LOG_INFO("============================================");
+    bool gpujoint254_pass = tv_test_gpu_skinning_joint254(&render, skin_sw, skin_sh);
+    LOG_INFO("RESULT: GPU JOINT 254 TEST %s", gpujoint254_pass ? "PASSED ✓" : "FAILED");
+
+    LOG_INFO("============================================");
     LOG_INFO("TEST: CMD UPDATE BUFFER ORDERING (C-BUF-3)");
     LOG_INFO("============================================");
     bool buforder_pass = tv_test_cmd_update_buffer_ordering(&render);
@@ -7255,7 +7537,7 @@ pbrf_pass ? "PASSED ✓" : "FAILED");
 
         /* R442: GL has no validation-layers concept — the VK VALIDATION GATE
          * is intentionally absent here; the pixel gates above are the check. */
-        bool all_pass = capability_pass && present_damage_pass && motion_rt1_pass && f16rt_pass && mipup_pass && sampc_pass && rebind_pass && geom_pass && sgeom_pass && restore_pass && bufstaging_pass && gpuskin_pass && buforder_pass && golden_pass && ibl_pass && idraw_pass && matarr_pass && dfi_pass && defarr_pass && gbf_pass && emi_pass && hdr_pass && nmap_pass && pbrf_pass && pbrc_pass && psh_pass && bindings_parity_pass && ui_orient_pass;
+        bool all_pass = capability_pass && present_damage_pass && motion_rt1_pass && f16rt_pass && mipup_pass && sampc_pass && rebind_pass && geom_pass && sgeom_pass && restore_pass && bufstaging_pass && gpuskin_pass && gpujoint254_pass && buforder_pass && golden_pass && ibl_pass && idraw_pass && matarr_pass && dfi_pass && defarr_pass && gbf_pass && emi_pass && hdr_pass && nmap_pass && pbrf_pass && pbrc_pass && psh_pass && bindings_parity_pass && ui_orient_pass;
         if (rhi_handle_valid(ibo)) rhi_buffer_destroy(render.device, ibo);
         if (rhi_handle_valid(vbo)) rhi_buffer_destroy(render.device, vbo);
         test_render_shutdown(&render);
@@ -8366,7 +8648,7 @@ pbrf_pass ? "PASSED ✓" : "FAILED");
     }
 #endif
 
-    bool all_pass = capability_pass && present_damage_pass && acceleration_structure_pass && blas_size_query_pass && motion_rt1_pass && f16rt_pass && mipup_pass && sampc_pass && rebind_pass && geom_pass && sgeom_pass && restore_pass && bufstaging_pass && gpuskin_pass && buforder_pass && stress_pass && draw_pass && inst_pass && fbo_pass &&
+    bool all_pass = capability_pass && present_damage_pass && acceleration_structure_pass && blas_size_query_pass && motion_rt1_pass && f16rt_pass && mipup_pass && sampc_pass && rebind_pass && geom_pass && sgeom_pass && restore_pass && bufstaging_pass && gpuskin_pass && gpujoint254_pass && buforder_pass && stress_pass && draw_pass && inst_pass && fbo_pass &&
 msaa_pass && ui_orient_pass && fs6_pass &&
 compute_pass && combined_pass && ibl_pass && pbrf_pass && unified_pass &&
 idraw_pass && matarr_pass && dfi_pass && defarr_pass && gbf_pass && emi_pass && hdr_pass && nmap_pass && pbrc_pass && psh_pass && golden_pass && bindings_parity_pass &&
