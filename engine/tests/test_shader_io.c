@@ -874,7 +874,7 @@ TEST(deferred_skinned_gbuffer_contract)
         ASSERT_NOT_NULL(strstr(shader, "v_velocity"));
         ASSERT_NOT_NULL(strstr(shader, "curr_ndc"));
         ASSERT_NOT_NULL(strstr(shader, "prev_ndc"));
-        ASSERT_NOT_NULL(strstr(shader, "512 +"));
+        ASSERT_NOT_NULL(strstr(shader, "1020 +"));
         ASSERT_NOT_NULL(strstr(shader, "u_prev_mvp *"));
         ASSERT_NOT_NULL(strstr(shader, "prev_skin"));
     }

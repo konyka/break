@@ -3771,9 +3771,9 @@ TEST(skinned_sidecar_reads_lighting_from_the_temporal_cbv) {
                      f32 col[3]; f32 col_pad;
                      f32 amb[3]; f32 amb_pad; } Temporal;
     /* The joint matrices are a raw buffer of float4: joint 0 is four column
-     * float4s, and the PREVIOUS joint matrices sit 512 elements further in
+     * float4s, and the PREVIOUS joint matrices sit 1020 float4 slots further in
      * (the offset the sidecar indexes). */
-    static float joints[516 * 4];
+    static float joints[1024 * 4];
     const RHIFormat formats[2] = {RHI_FORMAT_R8G8B8A8_UNORM, RHI_FORMAT_R16G16_SFLOAT};
     RHIMRTFBO fbo = rhi_mrt_fbo_create(g_dev, 8u, 8u, formats, 2u);
     RHITextureDesc tdesc;
@@ -3796,10 +3796,10 @@ TEST(skinned_sidecar_reads_lighting_from_the_temporal_cbv) {
 
     memset(joints, 0, sizeof(joints));
     joints[0] = 1.0f; joints[5] = 1.0f; joints[10] = 1.0f; joints[15] = 1.0f;
-    joints[512 * 4 + 0]  = 1.0f;
-    joints[512 * 4 + 5]  = 1.0f;
-    joints[512 * 4 + 10] = 1.0f;
-    joints[512 * 4 + 15] = 1.0f;
+    joints[1020 * 4 + 0]  = 1.0f;
+    joints[1020 * 4 + 5]  = 1.0f;
+    joints[1020 * 4 + 10] = 1.0f;
+    joints[1020 * 4 + 15] = 1.0f;
 
     memset(&t, 0, sizeof(t));
     t.cam[0] = 0.0f; t.cam[1] = 0.0f; t.cam[2] = -10.0f;
@@ -9049,7 +9049,7 @@ TEST(deferred_lighting_samples_the_point_shadow_cube) {
  * velocity is exactly +0.5 in x and 0 in y. u_model scales y by 1 (but
  * offsets nothing) and u_vp is identity; the albedo is the material binder's
  * t0 texture. What this pins: the joint fetch (indices and transpose), the
- * weight blend, the 512-texel previous-pose offset, and the u_vp fold. */
+ * weight blend, the 1020-texel previous-pose offset, and the u_vp fold. */
 TEST(deferred_gbuffer_skinned_sidecar_skins_and_writes_velocity) {
     typedef struct { f32 pos[3]; f32 nrm[3]; f32 uv[2]; u32 joints[4];
                      f32 weights[4]; } SkinVert;
@@ -9061,7 +9061,7 @@ TEST(deferred_gbuffer_skinned_sidecar_skins_and_writes_velocity) {
     };
 #undef R649_V
     static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-    static float joints[(512 + 12) * 4];
+    static float joints[(1020 + 12) * 4];
     static u8 rt0[8 * 8 * 4];
     static u16 rt3[8 * 8 * 4];
     DeferredSystem ds;
@@ -9074,7 +9074,7 @@ TEST(deferred_gbuffer_skinned_sidecar_skins_and_writes_velocity) {
     memset(joints, 0, sizeof(joints));
     for (j = 0; j < 3; ++j) {
         float *cur = &joints[j * 16];
-        float *prev = &joints[(512 + j * 4) * 4];
+        float *prev = &joints[(1020 + j * 4) * 4];
         cur[0] = cur[5] = cur[10] = cur[15] = 1.0f;
         prev[0] = prev[5] = prev[10] = prev[15] = 1.0f;
     }
@@ -10295,7 +10295,7 @@ TEST(clustered_inst_sidecar_places_two_instances_and_their_velocity) {
 
 /* R657: the SKINNED clustered variant (pbr_clustered_skin_hlsl.vert). Joints
  * are a structured buffer at t16 (current pose at float4 slot 0, previous
- * pose 512 slots in), bound with rhi_cmd_bind_storage_buffer(cmd, buf, 16)
+ * pose 1020 slots in), bound with rhi_cmd_bind_storage_buffer(cmd, buf, 16)
  * and filled through rhi_cmd_update_buffer, as main.c does.
  *
  * One quad (x in [-0.5, 0], y in [-0.5, 0.5], z = 0) weighted 0.5 / 0.5 on
@@ -10321,7 +10321,7 @@ TEST(clustered_skin_sidecar_blends_joints_and_writes_velocity) {
     };
 #undef R657_V
     static const float identity[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
-    static float joints[(512 + 12) * 4];
+    static float joints[(1020 + 12) * 4];
     static Mat4 cascades[4];
     static LightSystem ls;
     static u16 px[W * H * 4], rt1[W * H * 2];
@@ -10345,15 +10345,15 @@ TEST(clustered_skin_sidecar_blends_joints_and_writes_velocity) {
     memset(joints, 0, sizeof(joints));
     for (j = 0; j < 3; ++j) {
         float *cur = &joints[j * 16];
-        float *prev = &joints[(512 + j * 4) * 4];
+        float *prev = &joints[(1020 + j * 4) * 4];
         cur[0] = cur[5] = cur[10] = cur[15] = 1.0f;
         prev[0] = prev[5] = prev[10] = prev[15] = 1.0f;
     }
     joints[1 * 16 + 12] = 0.4f;                    /* joint 1 now: +0.4 x   */
-    joints[(512 + 1 * 4) * 4 + 12] = 0.1f;         /* joint 1 before: +0.1 x */
+    joints[(1020 + 1 * 4) * 4 + 12] = 0.1f;         /* joint 1 before: +0.1 x */
     joints[2 * 16 + 0] = 1.5f;                     /* joint 2 now: x scale  */
     joints[2 * 16 + 13] = 0.2f;                    /*   and +0.2 y          */
-    joints[(512 + 2 * 4) * 4 + 13] = 0.1f;         /* joint 2 before: +0.1 y */
+    joints[(1020 + 2 * 4) * 4 + 13] = 0.1f;         /* joint 2 before: +0.1 y */
 
     vs = rhi_shader_create_path(g_dev, "shaders/pbr_clustered_skin.vert", false);
     fs = rhi_shader_create_path(g_dev, "shaders/pbr_clustered.frag", true);
