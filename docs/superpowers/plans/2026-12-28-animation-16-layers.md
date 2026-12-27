@@ -39,13 +39,13 @@
 ```bash
 git -C /home/timeshift/opensource/snowflake-pin rev-parse HEAD
 # 必须输出 c72c6285fac34bd0e0f5c5086a1eb0468156d53d
-cmake -S . -B build-animation-16-layers \
-  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+cmake -S engine -B build-animation-16-layers \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENGINE_RHI_BACKEND=vulkan \
   -DBREAK_ENABLE_SNOWFLAKE=ON -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin
 cmake --build build-animation-16-layers -j2 \
   --target test_animation test_anim_locomotion test_public_api_cpp20 \
-  test_core_app_lifecycle_locomotion
+  core_app
 TMPDIR=/dev/shm ctest --test-dir build-animation-16-layers \
   --output-on-failure --no-tests=error -j2 \
   -R '^(test_animation|test_anim_locomotion|test_public_api_cpp20|test_core_app_lifecycle_locomotion)$'
@@ -286,7 +286,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-16-layers \
 ```bash
 cmake --build build-animation-16-layers -j2 \
   --target test_animation test_anim_locomotion test_public_api_cpp20 \
-  test_core_app_lifecycle_locomotion
+  core_app
 TMPDIR=/dev/shm ctest --test-dir build-animation-16-layers \
   --output-on-failure --no-tests=error -j2 \
   -R '^(test_animation|test_anim_locomotion|test_public_api_cpp20|test_core_app_lifecycle_locomotion)$'
@@ -419,22 +419,22 @@ git commit -m "docs: record 16 layer animation capacity"
 - [ ] **Step 1: 配置并运行 ASan/UBSan/LSan 与 TSan focused**
 
 ```bash
-cmake -S . -B build-a16-asan \
-  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+cmake -S engine -B build-a16-asan \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENGINE_RHI_BACKEND=vulkan \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
   -DENGINE_USE_ASAN=ON -DENGINE_USE_UBSAN=ON \
   -DBREAK_ENABLE_SNOWFLAKE=ON -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin
 cmake --build build-a16-asan -j2 \
   --target test_animation test_anim_locomotion test_public_api_cpp20 \
-  test_core_app_lifecycle_locomotion
+  core_app
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 \
 TMPDIR=/dev/shm ctest --test-dir build-a16-asan \
   --output-on-failure --no-tests=error -j2 \
   -R '^(test_animation|test_anim_locomotion|test_public_api_cpp20|test_core_app_lifecycle_locomotion)$'
 
-cmake -S . -B build-a16-tsan \
-  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+cmake -S engine -B build-a16-tsan \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENGINE_RHI_BACKEND=vulkan \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
   -DENGINE_USE_TSAN=ON -DBREAK_ENABLE_SNOWFLAKE=ON \
   -DCORE_APP_ENABLE_NETWORK=ON \
@@ -489,8 +489,8 @@ rm -rf build-a16-archive-src build-a16-archive \
 mkdir build-a16-archive-src
 git archive HEAD | tar -x -C build-a16-archive-src
 test ! -e build-a16-archive-src/.git
-cmake -S build-a16-archive-src -B build-a16-archive \
-  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+cmake -S build-a16-archive-src/engine -B build-a16-archive \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENGINE_RHI_BACKEND=vulkan \
   -DBREAK_ENABLE_SNOWFLAKE=ON -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin
 cmake --build build-a16-archive -j2 --target core_app
@@ -499,8 +499,8 @@ ctest --test-dir build-a16-archive -N \
 
 git clone --no-hardlinks --branch animation-16-layers \
   "$PWD" build-a16-clean-src
-cmake -S build-a16-clean-src -B build-a16-clean \
-  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+cmake -S build-a16-clean-src/engine -B build-a16-clean \
+  -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENGINE_RHI_BACKEND=vulkan \
   -DBREAK_ENABLE_SNOWFLAKE=ON -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin
 cmake --build build-a16-clean -j2 --target core_app
