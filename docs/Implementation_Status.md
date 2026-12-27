@@ -18478,5 +18478,13 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Step 3合同GREEN**：同步八份当前文档后，树半实际 **82 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半实际 **82 rows + 0 findings**；`git diff --check` 通过，生产与Task 1测试diff为0。
 - **Task 3 sanitizer与构建**：Clang **23.1.6** 按brief配置，ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**，TSan **2/2 PASS（0.03秒）**；原始日志无AddressSanitizer、LeakSanitizer、UBSan runtime error或ThreadSanitizer诊断，未关闭LSan。默认全部目标构建成功（**82.50秒**），独立fuzz树含 `test_core_app_checkpoint_mutator` 的31个显式目标构建成功（**29.18秒**）。
 - **Task 3完整本地门禁**：未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（723.31秒）**。四个SKIP逐项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS。独立fuzz **37/37 PASS（7.36秒）**，七项合同 **7/7 PASS（201.57秒）**，其中compat **49.77秒**、config **201.55秒**。
-- **Task 3详细证据**：完整命令、配置/构建耗时、普通CTest首轮取消片段和最终HEAD archive/clean收据见 `.superpowers/sdd/2026-12-28-animation-whole-layer-mask/task-3-report.md`。
+- **Task 3详细证据**：普通CTest首轮取消片段未计入结果，最终完整运行如上；最终HEAD archive/clean实测结论见下节，不把临时报告路径当作持久证据。
 - **持续开放**：本项只交付整层关节遮罩；每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。
+
+## 整层关节遮罩推送与远端收据（2026-12-28）
+
+- **普通集成与最终本地验证**：逐任务和whole-branch终审均通过，零Critical/Important/Minor finding。生产锚为 `b89a83e5ef2ac826dcdfc9f9e6f8bf77b05fc333`，最终HEAD为 `df9aa6e217916e3f2f2fdccef10a87f11dad21ee`。最终HEAD archive的 `core_app` 构建成功，compat/config注册 **0**，不写成测试PASS；同HEAD clean nested-`r` 构建成功，compat/config实际 **2/2 PASS（198.52秒）**。完整本地证据为ASan/UBSan/显式LSan **4/4**、TSan **2/2**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（723.31秒）**、fuzz **37/37**、七项合同 **7/7（201.57秒）** 和台账 **82 delivered + 14 open + 32 kept，0 findings**。
+- **合并与普通推送**：主工作树fast-forward `2684fd02..df9aa6e2`，合并结果四项focused加七项合同 **11/11 PASS（202.63秒）**；`051dbab3..df9aa6e2` 普通推送成功，本地与 `git ls-remote` 完整SHA一致，未强推。
+- **主CI实际终态**：run `52172027838` 为 `completed/failure`，28个job精确为 **22 success + 3 skipped + 3 cancelled + 0 failure job**，不能记为全绿。取消项为macOS Snowflake `161329129797`、iOS Simulator `161329129980` 和macOS native Metal `161329129986`，均 **0 steps**，相关验收 **NOT RUN**，取消原因未归因。三个条件skipped lane为Windows D3D12 GPU-runtime `161329131138`、Steam Deck `161329131226` 和Proton reference `161329131291`，不计PASS。
+- **Windows与Proton**：Windows D3D12 run `52172027739` 的WARP/debug-layer job `161329128976` 为 `completed/success`；`workflow_run` 触发的Proton run `52174301923` 中，`proton-compat` job `161336524309` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。它们是工作流兼容证据，不冒充整层遮罩的D3D12/Metal实机验收。
+- **持续开放**：macOS Snowflake零步骤取消，该SHA未触发QUIC Weak Network，二者均 **NOT RUN**。本CPU API切片没有新增GPU行为或实机验收。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、255以上关节、完整CryAnimation、多平台真实GPU、QNX、`#326` 和完整CryENGINE parity继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。

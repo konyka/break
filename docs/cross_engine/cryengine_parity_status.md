@@ -127,6 +127,8 @@
 
 证据补充（2026-12-28）：Task 3本地验证使用Clang **23.1.6**。ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；默认全部目标构建成功（**82.50秒**），独立fuzz树含 `test_core_app_checkpoint_mutator` 的31个显式目标构建成功（**29.18秒**）。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（723.31秒）**，四个SKIP为D3D12依赖门及三个core_app NM能力合同，不计执行PASS。独立fuzz **37/37 PASS（7.36秒）**，七项合同 **7/7 PASS（201.57秒）**。完整命令、取消片段和最终HEAD archive/clean收据见本切片Task 3 report。每层FIFO、多动画队列、额外Cry权重、完整virtual-layer调度、动态参考差分、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。
 
+整层遮罩推送与远端证据补充（2026-12-28）：最终HEAD `df9aa6e217916e3f2f2fdccef10a87f11dad21ee` 普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（202.63秒）**；最终HEAD archive `core_app` 构建成功、所选合同注册0，clean nested-`r` compat/config **2/2 PASS（198.52秒）**。主CI `52172027838` 为 `completed/failure`，精确 **22 success + 3 skipped + 3 cancelled + 0 failure job**；macOS Snowflake `161329129797`、iOS Simulator `161329129980` 和Metal `161329129986` 均零步骤取消，相关验收NOT RUN。Windows D3D12 `52172027739` 与Proton `52174301923` 成功且合同/收据步骤实际完成，但不冒充整层遮罩实机GPU验收；该SHA未触发QUIC。FIFO、多动画队列、完整virtual-layer调度、QNX、`#326` 和完整CryENGINE parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
