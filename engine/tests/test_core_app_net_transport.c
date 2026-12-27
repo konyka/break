@@ -36,6 +36,7 @@
 #include <signal.h>
 #include <stdatomic.h>
 #include <fcntl.h>
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -8692,6 +8693,307 @@ TEST(client_view_pitch_merges_within_the_standing_limits) {
     aspect_fixture_dispose(&fixture);
 }
 
+static void client_view_assert_snapshot_zero(const CoreAppNetClientViewSnapshot *snapshot) {
+    ASSERT_FALSE(snapshot->valid);
+    ASSERT_EQ(snapshot->slot, 0u);
+    ASSERT_EQ(snapshot->session_id, 0u);
+    ASSERT_EQ(snapshot->level_generation, 0u);
+    ASSERT_EQ(snapshot->yaw, 0u);
+    ASSERT_EQ(snapshot->pitch, 0);
+    ASSERT_EQ(snapshot->direction[0], 0.0f);
+    ASSERT_EQ(snapshot->direction[1], 0.0f);
+    ASSERT_EQ(snapshot->direction[2], 0.0f);
+}
+
+TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView connection;
+    CoreAppNetClientViewSnapshot snapshot;
+    const BreakConnectionKey key_a = 0x7e01u;
+    int slot_a;
+    int slot_b;
+    float length;
+    ASSERT_TRUE(client_view_start(&fixture, "core_app_client_view_snapshot_merge.port"));
+    ASSERT_TRUE(world_fixture_open(&fixture, key_a));
+    ASSERT_TRUE(world_fixture_welcome(&fixture, key_a));
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(slot_a >= 0);
+    slot_b = ((u32)slot_a + 1u) % CORE_APP_NET_MAX_CONNECTIONS;
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.transport, (u32)slot_a,
+                                                           &connection));
+    ASSERT_TRUE(connection.session_id != 0u);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.slot, (u32)slot_a);
+    ASSERT_EQ(snapshot.session_id, connection.session_id);
+    ASSERT_EQ(snapshot.level_generation, view.level_generation);
+    ASSERT_EQ(snapshot.yaw, 0x4000u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[0] - 1.0f) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[1]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2]) < 2e-6f);
+    length = sqrtf(snapshot.direction[0] * snapshot.direction[0] +
+                   snapshot.direction[1] * snapshot.direction[1] +
+                   snapshot.direction[2] * snapshot.direction[2]);
+    ASSERT_TRUE(fabsf(length - 1.0f) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[0]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[1]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] - 1.0f) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[0]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] - 1.0f) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 14565u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[0]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] - 1.0f) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_b, 19u, 0x2222u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] - 1.0f) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_b, 19u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 1u, 0x1234u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.session_id, connection.session_id);
+    ASSERT_EQ(snapshot.level_generation, view.level_generation);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[0]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[1]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] - 1.0f) < 2e-6f);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(client_view_snapshot_invalidates_on_close_reconnect_and_rebaseline) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView connection;
+    CoreAppNetClientViewSnapshot snapshot;
+    const BreakConnectionKey key_a = 0x7e11u;
+    const BreakConnectionKey key_b = 0x7e12u;
+    u64 old_session;
+    int slot_a;
+    int slot_b;
+    ASSERT_TRUE(client_view_start(&fixture, "core_app_client_view_snapshot_lifetime.port"));
+    ASSERT_TRUE(world_fixture_open(&fixture, key_a));
+    ASSERT_TRUE(world_fixture_welcome(&fixture, key_a));
+    slot_a = core_app_net_transport_world_slot_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(slot_a >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.transport, (u32)slot_a,
+                                                           &connection));
+    old_session = connection.session_id;
+    ASSERT_TRUE(old_session != 0u);
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.session_id, old_session);
+
+    core_app_net_transport_world_close_for_test(fixture.transport, key_a);
+    world_fixture_tick(&fixture);
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+
+    core_app_net_transport_world_disconnect_for_test(fixture.transport, key_a);
+    ASSERT_TRUE(world_fixture_open(&fixture, key_b));
+    ASSERT_TRUE(world_fixture_welcome(&fixture, key_b));
+    slot_b = core_app_net_transport_world_slot_for_test(fixture.transport, key_b);
+    ASSERT_EQ(slot_b, slot_a);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.transport, (u32)slot_b,
+                                                           &connection));
+    ASSERT_TRUE(connection.session_id != 0u);
+    ASSERT_NEQ(connection.session_id, old_session);
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_b, &snapshot),
+              BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 19u, 0x2000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_b, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.session_id, connection.session_id);
+    ASSERT_NEQ(snapshot.session_id, old_session);
+    ASSERT_EQ(snapshot.yaw, 0x2000u);
+
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.level_generation, 10u);
+    ASSERT_NOT_NULL(world_get_component(view.authoritative, view.prediction_slots[slot_b], 19u));
+    ASSERT_NOT_NULL(world_get_component(view.authoritative, view.prediction_slots[slot_b], 20u));
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_b, &snapshot),
+              BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 19u, 0x6000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_b, (u32)slot_b, 20u, 0u));
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_b, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.slot, (u32)slot_b);
+    ASSERT_EQ(snapshot.session_id, connection.session_id);
+    ASSERT_EQ(snapshot.level_generation, 10u);
+    ASSERT_EQ(snapshot.level_generation, view.level_generation);
+    ASSERT_EQ(snapshot.yaw, 0x6000u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(client_view_snapshot_rejects_invalid_arguments_and_disabled_view) {
+    AspectTransportFixture fixture;
+    AspectTransportFixture disabled;
+    CoreAppNetWorldTestView view;
+    CoreAppNetConnectionTestView connection;
+    CoreAppNetClientViewSnapshot snapshot;
+    const BreakConnectionKey key = 0x7e21u;
+    int slot;
+    ASSERT_TRUE(client_view_start(&fixture, "core_app_client_view_snapshot_arguments.port"));
+
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(NULL, 0u, &snapshot),
+              BREAK_RUNTIME_INVALID);
+    client_view_assert_snapshot_zero(&snapshot);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(fixture.transport, 0u, NULL),
+              BREAK_RUNTIME_INVALID);
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, CORE_APP_NET_MAX_CONNECTIONS, &snapshot),
+              BREAK_RUNTIME_INVALID);
+    client_view_assert_snapshot_zero(&snapshot);
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(fixture.transport, 0u, &snapshot),
+              BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+
+    memset(&disabled, 0, sizeof(disabled));
+    disabled.config.prediction = true;
+    ASSERT_TRUE(world_fixture_start_with(&disabled, "core_app_client_view_snapshot_disabled.port",
+                                         true, false));
+    ASSERT_TRUE(world_fixture_open(&disabled, key));
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(disabled.transport, 0u, &snapshot),
+              BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+    ASSERT_TRUE(transport_fixture_destroy(&disabled));
+    aspect_fixture_dispose(&disabled);
+
+    ASSERT_TRUE(client_view_start(&fixture, "core_app_client_view_snapshot_wrapping.port"));
+    ASSERT_TRUE(world_fixture_open(&fixture, key));
+    ASSERT_TRUE(world_fixture_welcome(&fixture, key));
+    slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
+    ASSERT_TRUE(slot >= 0);
+    ASSERT_TRUE(core_app_net_transport_connection_for_test(fixture.transport, (u32)slot,
+                                                           &connection));
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 19u, 4294904776u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 20u, 3126u));
+    world_fixture_tick(&fixture);
+    memset(&snapshot, 0xa5, sizeof(snapshot));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.slot, (u32)slot);
+    ASSERT_EQ(snapshot.session_id, connection.session_id);
+    ASSERT_EQ(snapshot.level_generation, view.level_generation);
+    ASSERT_EQ(snapshot.yaw, 4294904776u);
+    ASSERT_EQ(snapshot.pitch, 3126);
+    ASSERT_TRUE(fabsf(snapshot.direction[0] - 0.272432434f) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[1] - 0.295235022f) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] - 0.915760258f) < 2e-6f);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 /* ---- Level users on the transport (Task 3) ---- */
 
 static bool level_users_start(AspectTransportFixture *fixture, const char *name) {
@@ -12891,6 +13193,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_config_needs_exactly_one_key_source);
     RUN_TEST(client_view_merges_only_the_connections_own_slot);
     RUN_TEST(client_view_pitch_merges_within_the_standing_limits);
+    RUN_TEST(client_view_snapshot_reads_only_current_authoritative_merge);
+    RUN_TEST(client_view_snapshot_invalidates_on_close_reconnect_and_rebaseline);
+    RUN_TEST(client_view_snapshot_rejects_invalid_arguments_and_disabled_view);
     RUN_TEST(level_users_intents_follow_prediction_inputs);
     RUN_TEST(level_users_intents_absent_before_authentication);
     RUN_TEST(level_users_states_fill_the_slot_components);

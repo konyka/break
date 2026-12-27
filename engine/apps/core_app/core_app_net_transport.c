@@ -522,6 +522,7 @@ struct CoreAppNetTransport {
     BreakNetEntityMap *client_view_inbound_ids[CORE_APP_NET_MAX_CONNECTIONS];
     BreakNetEntityId client_view_slot_ids[CORE_APP_NET_MAX_CONNECTIONS];
     BreakAuthorityMerge *client_view_merge;
+    CoreAppNetClientViewSnapshot client_views[CORE_APP_NET_MAX_CONNECTIONS];
     u32 level_user_interest_radius;
     bool interest_cull_fixed_objects;
     bool prediction_interest_same_group;
@@ -1472,6 +1473,7 @@ static void net_client_view_destroy(CoreAppNetTransport *t) {
  * map (the peer's entities are its own, so the map belongs to the slot). */
 static void net_client_view_open(CoreAppNetTransport *t, u32 slot) {
     BreakNetEntityMapConfig map_config = {CORE_APP_NET_MAX_CONNECTIONS, 1u};
+    memset(&t->client_views[slot], 0, sizeof(t->client_views[slot]));
     if (!t->client_view_merge) return;
     if (t->client_view_inbound_ids[slot]) break_net_entity_map_destroy(t->client_view_inbound_ids[slot]);
     t->client_view_inbound_ids[slot] = NULL;
@@ -1488,6 +1490,7 @@ static void net_client_view_open(CoreAppNetTransport *t, u32 slot) {
 }
 
 static void net_client_view_close(CoreAppNetTransport *t, u32 slot) {
+    memset(&t->client_views[slot], 0, sizeof(t->client_views[slot]));
     if (!t->client_view_merge) return;
     (void)break_authority_merge_close(t->client_view_merge, slot);
     if (t->client_view_inbound_ids[slot]) break_net_entity_map_destroy(t->client_view_inbound_ids[slot]);
@@ -1498,6 +1501,7 @@ static void net_client_view_close(CoreAppNetTransport *t, u32 slot) {
  * replaces the slot's previous grant, so nothing from the old level stays,
  * and a closed slot already holds none. */
 static void net_client_view_rebaseline(CoreAppNetTransport *t) {
+    memset(t->client_views, 0, sizeof(t->client_views));
     if (!t->client_view_merge) return;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         if (t->world_open[i] &&
@@ -1518,11 +1522,54 @@ static void net_client_view_apply(CoreAppNetTransport *t, u32 slot) {
     result = break_authority_merge_apply(t->client_view_merge, slot, t->world_diagnostics[slot],
                                          t->client_view_inbound_ids[slot], 1u, &report);
     if (result == BREAK_WORLD_MERGE_OK && report.written != 0u) {
+        CoreAppNetClientViewSnapshot staged;
+        const u32 *yaw;
+        const i32 *pitch;
+        const f64 scale = 6.28318530717958647692 / 65536.0;
         t->world_stats.client_view_merged++;
+        memset(&staged, 0, sizeof(staged));
+        yaw = (const u32 *)world_get_component(
+            t->world_authoritative, t->world_prediction_slots[slot], 19u);
+        pitch = (const i32 *)world_get_component(
+            t->world_authoritative, t->world_prediction_slots[slot], 20u);
+        if (!yaw || !pitch) {
+            memset(&t->client_views[slot], 0, sizeof(t->client_views[slot]));
+            return;
+        }
+        staged.slot = slot;
+        staged.session_id = (u64)t->session_ids[slot];
+        staged.level_generation = t->world_level_generation;
+        staged.yaw = *yaw;
+        staged.pitch = *pitch;
+        {
+            const f64 yaw_radians = (f64)(staged.yaw & 0xffffu) * scale;
+            const f64 pitch_radians = (f64)staged.pitch * scale;
+            staged.direction[0] = (f32)(sin(yaw_radians) * cos(pitch_radians));
+            staged.direction[1] = (f32)sin(pitch_radians);
+            staged.direction[2] = (f32)(cos(yaw_radians) * cos(pitch_radians));
+        }
+        staged.valid = true;
+        t->client_views[slot] = staged;
     } else if (result == BREAK_WORLD_MERGE_REJECTED) {
         t->world_stats.client_view_rejected++;
         t->world_force_full[slot] = true;
     }
+}
+
+BreakRuntimeError core_app_net_transport_client_view_snapshot(
+    const CoreAppNetTransport *transport, u32 slot,
+    CoreAppNetClientViewSnapshot *out) {
+    CoreAppNetClientViewSnapshot snapshot;
+    if (out) memset(out, 0, sizeof(*out));
+    if (!transport || !out || slot >= CORE_APP_NET_MAX_CONNECTIONS) return BREAK_RUNTIME_INVALID;
+    snapshot = transport->client_views[slot];
+    if (!snapshot.valid || !transport->world_open[slot] || snapshot.session_id == 0u ||
+        snapshot.session_id != (u64)transport->session_ids[slot] ||
+        snapshot.level_generation != transport->world_level_generation) {
+        return BREAK_RUNTIME_OK;
+    }
+    *out = snapshot;
+    return BREAK_RUNTIME_OK;
 }
 
 static bool net_world_identity_create(CoreAppNetTransport *t) {

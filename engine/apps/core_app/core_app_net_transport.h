@@ -171,6 +171,20 @@ typedef struct CoreAppNetTransportConfig {
     bool aspect_identity;
 } CoreAppNetTransportConfig;
 
+typedef struct CoreAppNetClientViewSnapshot {
+    bool valid;
+    u32 slot;
+    u64 session_id;
+    u64 level_generation;
+    u32 yaw;
+    i32 pitch;
+    f32 direction[3];
+} CoreAppNetClientViewSnapshot;
+
+BreakRuntimeError core_app_net_transport_client_view_snapshot(
+    const CoreAppNetTransport *transport, u32 slot,
+    CoreAppNetClientViewSnapshot *out);
+
 /* Validates the configuration shape (every field present, exactly one of
  * psk_env and keyring_file, bind parses, prediction_interest_radius within
  * range, with its prerequisites, and no culling option with the legacy
