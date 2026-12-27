@@ -69,6 +69,7 @@ static void print_help(void) {
          "  --connect HOST:PORT (remote World/combat client; optional scenario fire input;"
          " received mirrors remain read-only; with --level-users it also sends scenario"
          " movement)\n"
+         "  --auto-fire (requires --connect and --scenario; repeat fire on new snapshots)\n"
          "  --client-ca PATH\n"
          "  --client-cert PATH\n"
          "  --client-key PATH\n"
@@ -794,6 +795,10 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
                 return cli_error("--client-key-id-hex requires exactly 16 hexadecimal digits");
             net_option_seen = true;
             remote_option_seen = true;
+        } else if (strcmp(argv[i], "--auto-fire") == 0) {
+            remote_config.automatic_fire = true;
+            net_option_seen = true;
+            remote_option_seen = true;
         } else if ((matched = take_value(argc, argv, &i, "--bind", &value)) != 0) {
             if (matched < 0) return cli_error("--bind requires HOST:PORT");
             net_config.bind = value;
@@ -1047,11 +1052,15 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
     if (remote_option_seen && !remote_endpoint)
         return cli_error("client options require --connect");
     if (remote_endpoint) {
+        remote_config.scenario_path = config.scenario_path;
+        remote_config.input_bindings_path = config.input_bindings_path;
         if (!config.network || !net_config.world_replication)
             return cli_error("--connect requires --network --world-replication");
         if (!remote_config.ca_file || !net_config.psk_env || !config.trace_path) {
             return cli_error("--connect requires --client-ca, --psk-env and --trace");
         }
+        if (remote_config.automatic_fire && !remote_config.scenario_path)
+            return cli_error("--auto-fire requires --scenario");
         if ((!remote_config.cert_file) != (!remote_config.key_file))
             return cli_error("--client-cert and --client-key must be provided together");
         if (!core_app_remote_parse_endpoint(remote_endpoint, remote_host,
@@ -1215,8 +1224,6 @@ static int core_app_cli_main(int argc, char **argv, BreakConsole *console,
 #endif
     if (remote_endpoint) {
 #if CORE_APP_NET_TRANSPORT
-        remote_config.scenario_path = config.scenario_path;
-        remote_config.input_bindings_path = config.input_bindings_path;
         result = run_remote_client(&remote_config, net_config.psk_env,
                                    config.max_frames, config.trace_path, &config,
                                    net_config.voice_relay, &exit_code);

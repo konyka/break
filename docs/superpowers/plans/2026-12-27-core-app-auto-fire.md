@@ -123,9 +123,12 @@ git commit -m "feat: add snapshot-driven automatic fire input"
 - Modify: `engine/apps/core_app/main.c`
 - Modify: `engine/tests/test_core_app_remote_launch.cmake`
 - Modify: `engine/tests/test_core_app_remote_server_launch.cmake`
+- Modify: `engine/tests/test_core_app_remote_projectile_production.cmake`
 - Create: `engine/tests/test_core_app_remote_auto_fire.cmake`
-- Create: `engine/tests/data/core_app_auto_fire_server.scenario`
+- Create: `engine/tests/data/core_app_remote_auto_fire_production.scenario`
 - Modify: `engine/CMakeLists.txt`
+- Modify: `docs/superpowers/specs/2026-12-27-core-app-auto-fire-design.md`
+- Modify: `docs/superpowers/plans/2026-12-27-core-app-auto-fire.md`
 
 **Interfaces:**
 - Consumes: Task 1 setter/stats、`CoreAppRemoteConfig`、既有 launcher。
@@ -133,9 +136,9 @@ git commit -m "feat: add snapshot-driven automatic fire input"
 
 - [ ] **Step 1: 写 CLI 和真实回路 RED**
 
-`core_app_auto_fire_server.scenario` 使用固定 seed/dt，仅 `40 quit`。新 CTest 脚本在同一 WORK_DIR 下分别运行 auto/default 两组合法真实 server+remote，预写 fire.report readiness，server launcher `COMBAT_PROJECTILE=0`，client launcher 传入同一 `core_app_remote_auto_fire.scenario`。
+生产客户端 `core_app_remote_auto_fire_production.scenario` 逐字继承 working reference 的 header、tick 55 `mouse-move` 和 tick 400 quit，仅把 tick 60 press 后的 release 改为 tick 65。直接 Task 1 测试继续使用 tick 1/6 fixture；生产测试复用动态 `core_app_remote_fire_view_server.scenario` 与同一 `core_app_remote_fire.bindings`，避免 TLS/AUTH 首 snapshot 跳过早期输入。新 CTest 在同一 WORK_DIR 下分别运行 auto/default 两组合法真实 server+remote，预写 fire.report readiness，server launcher `COMBAT_PROJECTILE=0`，client launcher 传入该生产 scenario 和 bindings。
 
-auto 组 `CLIENT_AUTO_FIRE=ON`，预期 `combat_shots=5`、fire_edges=1、fire_repeats=4、requests=ACK=5、pending=0、backpressure=0；default 组 shots=1、repeat=0、requests=ACK=1。两组的 BRCE SHOT/DAMAGE 行数分别为 5/1，tick 6 后无额外 SHOT。
+auto 组 `CLIENT_AUTO_FIRE=ON`，预期 `combat_shots=5`、fire_edges=1、fire_repeats=4、requests=ACK=5、pending=0、backpressure=0；default 组 shots=1、repeat=0、requests=ACK=1。两组的 BRCE SHOT/DAMAGE 行数分别为 5/1。release 只停止新 repeat，已排队 slot 可在 presented World 后续对齐时发送；同批 send 可共享 view_tick，跨批不得回退。测试断言 send 数量、sequence=1..N、view_tick 不回退，不固定发送 tick；最终 repeat=4 和五发证明 release 后没有新调度。
 
 另执行无 scenario 的正式 remote CLI，预期 exit 2 且 stderr 含 `--auto-fire requires --scenario`；不带 connect 的 `--auto-fire` 也失败。CTest 注册 `test_core_app_network_remote_auto_fire`，labels `network;snowflake;core_app;combat`，TIMEOUT=180，总数 733。
 
@@ -168,8 +171,11 @@ launcher：CLIENT_AUTO_FIRE 为 true 时给正式 remote 命令追加 `--auto-fi
 git add engine/apps/core_app/core_app_remote.h engine/apps/core_app/core_app_remote.c \
   engine/apps/core_app/main.c engine/tests/test_core_app_remote_launch.cmake \
   engine/tests/test_core_app_remote_server_launch.cmake \
+  engine/tests/test_core_app_remote_projectile_production.cmake \
   engine/tests/test_core_app_remote_auto_fire.cmake \
-  engine/tests/data/core_app_auto_fire_server.scenario engine/CMakeLists.txt
+  engine/tests/data/core_app_remote_auto_fire_production.scenario engine/CMakeLists.txt \
+  docs/superpowers/specs/2026-12-27-core-app-auto-fire-design.md \
+  docs/superpowers/plans/2026-12-27-core-app-auto-fire.md
 git commit -m "feat: enable automatic fire in remote core app"
 ```
 

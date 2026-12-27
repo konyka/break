@@ -283,9 +283,11 @@ if(RELOAD OR INFLIGHT)
     endif()
 endif()
 if(ASPECT_IDENTITY)
-    set(expected_aspect_identities "aspect_source_identity=1 aspect_target_identity=2\n")
+    set(expected_aspect_identities
+        "aspect_source_identity=1 aspect_target_identity=2 fire_repeats=0 fire_backpressure=0\n")
 else()
-    set(expected_aspect_identities "aspect_source_identity=0 aspect_target_identity=0\n")
+    set(expected_aspect_identities
+        "aspect_source_identity=0 aspect_target_identity=0 fire_repeats=0 fire_backpressure=0\n")
 endif()
 string(REGEX MATCH "event=network_client_stats[^\n]*\n"
     production_stats_line "${production_trace}")

@@ -88,9 +88,13 @@ flowchart TD
 
 ### 真实生产回路
 
-新增一个 CTest，使用真实 core_app 服务端和正式 remote client，服务端保持零冷却 hitscan。客户端 scenario 在 tick 1 按下、tick 6 松开，自动模式应产生 tick 1–5 共 **5 发**：edge=1、repeat=4、sent=ACK=5、pending=0，服务端 ammo/伤害事件精确 5。默认关闭的相同 scenario 为 1 发，作为对照；release 后无额外 SHOT。
+新增一个 CTest，使用真实 core_app 服务端和正式 remote client，复用 `core_app_remote_fire_view_server.scenario` 的动态 World 与 `core_app_remote_fire.bindings`，服务端保持零冷却 hitscan。直接输入测试仍用 tick 1–6 fixture 精确验证 tick 1–5 五发；生产回路不复用它，因为 TLS/AUTH 后首个 core snapshot 晚于 tick 1，既有首快照语义会跳过更早输入。
 
-新增客户端/静态服务端 scenario 各一，复用现有 TLS/AUTH launcher；CTest 预计 **732→733**，新增 CTest **1**。
+生产客户端 fixture 逐字继承已通过的 `core_app_remote_fire_production.scenario` header、tick 55 瞄准和 tick 400 退出，只改为 tick 60 按下、tick 65 松开。实际 accept_snapshot 每 tick 前进，因此产生 tick 60–64 共 **5 个 slot**：edge=1、repeat=4、sent=ACK=5、pending=0、backpressure=0，服务端 SHOT/DAMAGE 精确 5；默认关闭的相同 scenario 为 1 发/1 DAMAGE。
+
+动态 World 的 presented tick 必须与最新 core snapshot 对齐才能 prepare/send，所以已排队 slot 可以在 release 后发送；release 只保证不再生成新 repeat。同一 presented-view 批次可包含多个 slot 并共享 view_tick，跨批 view_tick 只能向前；生产测试断言 send 数量、sequence=1..N 和 view_tick 不回退，不猜固定发送 tick。最终 SHOT/DAMAGE 数和 repeat=4 证明 release 后没有新增调度。
+
+新增生产客户端 scenario 一个，复用动态 server fixture；CTest **732→733**，新增 CTest **1**。
 
 ### 最终门禁与文档
 

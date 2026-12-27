@@ -46,6 +46,7 @@ typedef struct CoreAppRemoteConfig {
     /* Receive the server's independent fixed-object/prediction-slot identity map. */
     bool world_identity;
     bool aspect_identity;
+    bool automatic_fire;
 } CoreAppRemoteConfig;
 
 typedef struct CoreAppRemoteStats {
@@ -183,6 +184,8 @@ typedef struct CoreAppRemoteStats {
     u64 voice_send_failures;
     u64 aspect_source_identity;
     u64 aspect_target_identity;
+    u64 fire_repeats;
+    u64 fire_backpressure;
 } CoreAppRemoteStats;
 
 typedef struct CoreAppRemoteCombatState {
