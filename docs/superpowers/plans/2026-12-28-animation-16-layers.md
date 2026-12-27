@@ -492,7 +492,7 @@ Critical/Important 逐项修复；行为修复先增加或恢复能判红的测�
 
 ```bash
 rm -rf build-a16-archive-src build-a16-archive \
-  build-a16-clean-src build-a16-clean
+  build-a16-clean-src
 mkdir build-a16-archive-src
 git archive HEAD | tar -x -C build-a16-archive-src
 test ! -e build-a16-archive-src/.git
@@ -506,17 +506,17 @@ ctest --test-dir build-a16-archive -N \
 
 git clone --no-hardlinks --branch animation-16-layers \
   "$PWD" build-a16-clean-src
-cmake -S build-a16-clean-src/engine -B build-a16-clean \
+cmake -S build-a16-clean-src/engine -B build-a16-clean-src/r \
   -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON -DENGINE_RHI_BACKEND=vulkan \
   -DBREAK_ENABLE_SNOWFLAKE=ON -DCORE_APP_ENABLE_NETWORK=ON \
   -DSNOWFLAKE_SOURCE_DIR=/home/timeshift/opensource/snowflake-pin
-cmake --build build-a16-clean -j2 --target core_app
-TMPDIR=/dev/shm ctest --test-dir build-a16-clean \
+cmake --build build-a16-clean-src/r -j2 --target core_app
+TMPDIR=/dev/shm ctest --test-dir build-a16-clean-src/r \
   --output-on-failure --no-tests=error -j2 \
   -R '^(test_core_app_contract_compat|test_core_app_ctest_config_contract)$'
 ```
 
-archive 的 compat/config 注册若为 0，则写构建成功和注册 0，不写 2/2；clean 必须实际 **2/2 PASS**。验证后删除这四个固定目录，不把构建产物带入提交。
+archive 的 compat/config 注册若为 0，则写构建成功和注册 0，不写 2/2；clean 必须实际 **2/2 PASS**。验证后删除 `build-a16-archive-src`、`build-a16-archive` 和包含内部 `r` 构建目录的 `build-a16-clean-src` 这三个固定顶层目录，不把构建产物带入提交。
 
 - [ ] **Step 5: 普通 fast-forward、推送与远端核对**
 
