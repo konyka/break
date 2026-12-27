@@ -6367,6 +6367,8 @@ endif()
             -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
             -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_level_users_vehicle.scenario
             -DLOG=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_level_users_vehicle.log
+            -DVIEW_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_level_users_vehicle_view.scenario
+            -DVIEW_LOG=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_level_users_vehicle_view.log
             -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_level_users_vehicle
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_level_users_vehicle.cmake)
     set_tests_properties(test_core_app_level_users_vehicle PROPERTIES

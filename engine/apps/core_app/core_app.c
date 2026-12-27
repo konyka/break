@@ -1568,9 +1568,20 @@ static BreakRuntimeError app_level_users_vehicle(CoreApp *app, u32 tick,
                 slot->character.ground_body = PHYSICS_BODY_HANDLE_INVALID;
             }
         } else if (!level->vehicle.occupied) {
+            const CoreAppLevelUserIntent *intent = NULL;
             const f32 dx = slot->character.position.e[0] - chassis->position.e[0];
             const f32 dz = slot->character.position.e[2] - chassis->position.e[2];
-            ok = dx * dx + dz * dz <= CORE_APP_VEHICLE_REACH * CORE_APP_VEHICLE_REACH &&
+            const bool reach = dx * dx + dz * dz <=
+                               CORE_APP_VEHICLE_REACH * CORE_APP_VEHICLE_REACH;
+            Vec3 eye = slot->character.position;
+            for (u32 i = 0u; i < events->applied_count; ++i) {
+                if (events->applied[i].slot == slot_index) {
+                    intent = &events->applied[i];
+                    break;
+                }
+            }
+            eye.e[1] += 0.25f;
+            ok = reach && core_app_level_user_view_target_allows(intent, eye, chassis->position) &&
                  vehicle_enter(&level->vehicle);
             if (ok) {
                 level->vehicle_remote_driver = slot_index + 1u;

@@ -1549,6 +1549,32 @@ static CoreAppLevelUserIntent level_intent(u32 slot, u64 session, i32 ax, i32 ay
     return intent;
 }
 
+TEST(level_user_view_target_allows_only_valid_dot_winner) {
+    const Vec3 eye = vec3(0.0f, 0.0f, 0.0f);
+    const Vec3 boundary = vec3(0.6f, 0.0f, 0.8f);
+    CoreAppLevelUserIntent intent = level_intent(0u, 7u, 0, 0);
+    ASSERT_FALSE(core_app_level_user_view_target_allows(NULL, eye, boundary));
+    ASSERT_TRUE(core_app_level_user_view_target_allows(&intent, eye, eye));
+
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED;
+    ASSERT_FALSE(core_app_level_user_view_target_allows(&intent, eye, boundary));
+
+    intent.view_flags = CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID;
+    intent.view_direction[0] = 1.0f;
+    ASSERT_TRUE(core_app_level_user_view_target_allows(&intent, eye, vec3(1.0f, 0.0f, 0.0f)));
+    ASSERT_FALSE(core_app_level_user_view_target_allows(&intent, eye, vec3(-1.0f, 0.0f, 0.0f)));
+    ASSERT_FALSE(core_app_level_user_view_target_allows(&intent, eye, eye));
+    ASSERT_TRUE(core_app_level_user_view_target_allows(&intent, eye, vec3(1000.0f, 0.0f, 0.0f)));
+
+    intent.view_direction[0] = 0.0f;
+    intent.view_direction[2] = 1.0f;
+    ASSERT_FALSE(core_app_level_user_view_target_allows(&intent, eye, boundary));
+    ASSERT_TRUE(core_app_level_user_view_target_allows(&intent, eye, vec3(0.59f, 0.0f, 0.8f)));
+    intent.view_direction[0] = 0.6f;
+    intent.view_direction[2] = 0.8f;
+    ASSERT_TRUE(core_app_level_user_view_target_allows(&intent, eye, boundary));
+}
+
 static bool level_users_fixture(SimFixture *fixture, CoreAppLevelUsers *users) {
     if (!sim_fixture_init(fixture)) return false;
     return core_app_level_users_reset(users, vec3(0.0f, 0.5f, 0.0f)) == BREAK_RUNTIME_OK;
@@ -7336,6 +7362,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(simulation_repeated_runs_are_bitwise_identical);
     RUN_TEST(simulation_ignores_wall_clock_pacing);
     RUN_TEST(accumulator_caps_substeps_and_records_dropped_time);
+    RUN_TEST(level_user_view_target_allows_only_valid_dot_winner);
     RUN_TEST(level_users_join_at_the_slot_spawn_offset);
     RUN_TEST(level_users_forward_input_moves_on_the_floor);
     RUN_TEST(level_users_idle_frames_reuse_the_last_input);

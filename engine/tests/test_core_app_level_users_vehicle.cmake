@@ -6,7 +6,7 @@
 # while it drives: the vehicle is freed, and the new session's press at 275
 # is an enter (refused: the new character spawned out of reach), never an
 # exit. The replay is offline, so the presses land on exact ticks.
-foreach(var CORE_APP ASSET_DIR SCENARIO LOG WORK_DIR)
+foreach(var CORE_APP ASSET_DIR SCENARIO LOG VIEW_SCENARIO VIEW_LOG WORK_DIR)
     if(NOT DEFINED ${var} OR "${${var}}" STREQUAL "")
         message(FATAL_ERROR "${var} is required")
     endif()
@@ -64,3 +64,30 @@ if(NOT trace MATCHES "event=level_user_leave tick=270 generation=1 slot=0\n" OR
     message(FATAL_ERROR "level users vehicle: a session swap did not free the vehicle")
 endif()
 message(STATUS "level users vehicle: enter 80, exit 140, refused 200, drive 250, freed 270")
+
+set(VIEW_WORK_DIR "${WORK_DIR}/view")
+file(REMOVE_RECURSE "${VIEW_WORK_DIR}")
+file(MAKE_DIRECTORY "${VIEW_WORK_DIR}")
+execute_process(
+    COMMAND ${CORE_APP_RUNNER} "${CORE_APP}" --render=record --audio=record --fixed-step
+        --assets "${ASSET_DIR}" --scenario "${VIEW_SCENARIO}"
+        --level-users-replay "${VIEW_LOG}" --trace "${VIEW_WORK_DIR}/replay.trace"
+    RESULT_VARIABLE view_rc OUTPUT_VARIABLE view_out ERROR_VARIABLE view_err TIMEOUT 120)
+set(view_trace "")
+if(EXISTS "${VIEW_WORK_DIR}/replay.trace")
+    file(READ "${VIEW_WORK_DIR}/replay.trace" view_trace)
+endif()
+if(NOT view_rc EQUAL 0)
+    message(FATAL_ERROR "level users vehicle view: rc=${view_rc}\n${view_out}\n${view_err}")
+endif()
+string(REGEX MATCHALL "event=level_user_vehicle_[a-z]+ tick=[0-9]+ generation=1 slot=0 ok=[01]"
+    view_events "${view_trace}")
+set(view_expected
+    "event=level_user_vehicle_enter tick=60 generation=1 slot=0 ok=1"
+    "event=level_user_vehicle_exit tick=70 generation=1 slot=0 ok=1"
+    "event=level_user_vehicle_enter tick=80 generation=1 slot=0 ok=0"
+    "event=level_user_vehicle_enter tick=90 generation=1 slot=0 ok=1")
+if(NOT "${view_events}" STREQUAL "${view_expected}")
+    message(FATAL_ERROR "level users vehicle view: events\nexpected=${view_expected}\nactual=${view_events}")
+endif()
+message(STATUS "level users vehicle view: enter 60, exit 70, refused 80, enter 90")

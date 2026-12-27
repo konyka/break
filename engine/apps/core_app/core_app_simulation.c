@@ -290,6 +290,41 @@ static bool level_user_view_valid(const CoreAppLevelUserIntent *intent) {
            fabsf(sqrtf(x * x + y * y + z * z) - 1.0f) <= 1e-4f;
 }
 
+bool core_app_level_user_view_target_allows(
+    const CoreAppLevelUserIntent *intent, Vec3 eye, Vec3 target) {
+    Vec3 to_target;
+    Vec3 view;
+    f32 target_length;
+    f32 view_length;
+    if (!intent) return false;
+    if (intent->view_flags == 0u) return true;
+    if (intent->view_flags !=
+        (CORE_APP_LEVEL_USER_VIEW_REQUIRED | CORE_APP_LEVEL_USER_VIEW_VALID)) {
+        return false;
+    }
+    to_target = vec3(target.e[0] - eye.e[0], target.e[1] - eye.e[1],
+                     target.e[2] - eye.e[2]);
+    view = vec3(intent->view_direction[0], intent->view_direction[1], intent->view_direction[2]);
+    target_length = sqrtf(to_target.e[0] * to_target.e[0] +
+                          to_target.e[1] * to_target.e[1] +
+                          to_target.e[2] * to_target.e[2]);
+    view_length = sqrtf(view.e[0] * view.e[0] + view.e[1] * view.e[1] +
+                        view.e[2] * view.e[2]);
+    if (!isfinite(target_length) || !isfinite(view_length) ||
+        target_length <= 1e-6f || view_length <= 1e-6f) {
+        return false;
+    }
+    to_target.e[0] /= target_length;
+    to_target.e[1] /= target_length;
+    to_target.e[2] /= target_length;
+    view.e[0] /= view_length;
+    view.e[1] /= view_length;
+    view.e[2] /= view_length;
+    return to_target.e[0] * view.e[0] + to_target.e[1] * view.e[1] +
+               to_target.e[2] * view.e[2] >
+           0.8f;
+}
+
 BreakRuntimeError core_app_level_users_apply(CoreAppLevelUsers *users, PhysicsWorld *physics,
                                              const CoreAppLevelUserIntent *intents, u32 count,
                                              CoreAppLevelUserEvents *events) {

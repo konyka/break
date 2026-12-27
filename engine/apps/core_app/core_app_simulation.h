@@ -132,6 +132,9 @@ typedef struct CoreAppLevelUserEvents {
  * and leaves the table untouched. */
 BreakRuntimeError core_app_level_users_reset(CoreAppLevelUsers *users, Vec3 spawn);
 
+bool core_app_level_user_view_target_allows(
+    const CoreAppLevelUserIntent *intent, Vec3 eye, Vec3 target);
+
 /* One level tick. An intent is dropped (counted in rejected, otherwise as if
  * absent) when its slot is >= CORE_APP_LEVEL_USERS_MAX or not above the last
  * kept slot, when it is present with session 0, or when |ax| or |ay| exceeds
