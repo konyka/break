@@ -1,7 +1,7 @@
 # Animation 单位区间 Additive Weight 设计
 
 日期：2026-12-28
-状态：设计已确认，待书面规格审查与 TDD 实施。
+状态：Task 1–3 已按 TDD 实现、独立审查并普通推送；完整本地门禁、合并复验及实际远端收据见 `docs/Implementation_Status.md`。本切片只关闭有限单位区间 additive weight，长期 CryENGINE parity 目标保持进行中。
 基线：`11927c540f30e6df3aea12684f094716d79a9663`。
 
 ## 1. 目标与参考映射

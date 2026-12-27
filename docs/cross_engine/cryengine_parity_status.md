@@ -134,6 +134,8 @@
 
 Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan。默认全部目标构建成功（**80.62秒**），brief全部31个显式fuzz相关目标构建成功（**28.09秒**）；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（722.05秒）**，独立fuzz **37/37 PASS（6.92秒）**，七项合同 **7/7 PASS（200.43秒）**。四个SKIP仍为D3D12依赖门及三个core_app NM能力合同，不计执行PASS。whole-branch自审未发现Critical/Important/Minor，未保留生产或功能测试改动。最终tree/Git台账、source encoding、diff、文档提交和精确HEAD archive/clean实际结果见 `.superpowers/sdd/2026-12-28-animation-additive-weight/task-3-report.md`，未执行结果不预写。原始数值parity、FIFO、多动画队列、完整五因子权重链、动态参考差分、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，长期goal不complete。
 
+Additive weight推送与远端证据补充（2026-12-28）：最终HEAD `9f2a3fd41205b94e14f6e795264f6ec1c6adaf94` 普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（202.27秒）**；最终HEAD archive `core_app` 构建成功、所选合同注册0，clean nested-`r` compat/config **2/2 PASS（196.28秒）**。主CI `52185768791` 为 `completed/success`，精确 **25 success + 3 skipped + 0 cancelled + 0 failure**；Windows D3D12 `52185768740` 和Proton `52187260811` 成功且合同/收据步骤实际完成。macOS Snowflake `161373576153` 虽success，但Snowflake checkout/build/socket/identity/fuzz步骤全skipped，远端Snowflake仍NOT RUN；Metal/iOS构建合同成功不冒充additive weight专用真实GPU验收，该SHA未触发QUIC。原始越界数值、完整五因子权重链、FIFO/多动画队列、QNX、`#326` 和完整CryENGINE parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
