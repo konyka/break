@@ -120,6 +120,8 @@
 
 证据补充（2026-12-28）：`7f2f1c39` 的16层CPU混合容量完成Task 3本地门禁。Clang **23.1.6** ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；默认全部目标和原30个 `fuzz_` 目标构建成功。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（720.14秒）**，新增注册 **0**；四个SKIP为D3D12依赖门及三个core_app NM能力合同。独立fuzz首轮因 `test_core_app_checkpoint_mutator` 有 `fuzz` 标签但未列入显式构建清单，实际为 **36 PASS + 1 Not Run / 37（6.71秒）**，未写成37/37。`43c7d09064f89b148da89dd8d49968f36b832581` 仅修正plan/brief清单，补建该目标后完整fuzz复跑 **37/37 PASS（6.65秒）**，七项合同 **7/7 PASS（199.43秒）**。每层FIFO/多动画队列、完整virtual-layer调度、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，长期goal不complete。
 
+推送与远端证据补充（2026-12-28）：最终HEAD `aed5126858cce3d62ebb1958301965f3caac09c4` 普通推送并与 `ls-remote` 核对一致，合并结果focused+七项合同 **11/11 PASS（203.39秒）**；最终HEAD archive `core_app` 构建成功、所选合同注册0，clean clone compat/config **2/2 PASS（196.77秒）**。主CI `52160200149` 为 `completed/failure`，精确 **22 success + 3 skipped + 3 cancelled + 0 failure job**；Windows Clang headless `161291098071` 的测试步骤中途取消，macOS Snowflake `161291098124` 与Metal `161291098159` 零步骤取消，相关完整验收不得计PASS。Windows D3D12 `52160200334` 和Proton `52162617958` 成功，实际合同/收据步骤完成，但不冒充16层实机GPU验收；该SHA未触发QUIC。FIFO、多动画队列、完整virtual-layer调度、QNX、`#326` 和完整CryENGINE parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |

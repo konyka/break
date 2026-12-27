@@ -1,7 +1,7 @@
 # Animation 16 层 CPU 混合容量设计
 
 日期：2026-12-28
-状态：设计已确认，待书面规格审查与 TDD 实施。
+状态：Task 1–3 已按 TDD 实现、独立审查并普通推送；完整本地门禁、合并复验及实际远端收据见 `docs/Implementation_Status.md`。本切片只关闭 16 层 CPU 混合容量，长期 CryENGINE parity 目标保持进行中。
 基线：`7f4dc66d53b5263bc1a48f2580de39f1821f9014`。
 
 ## 1. 目标与证据边界
