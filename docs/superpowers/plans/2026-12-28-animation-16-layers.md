@@ -32,7 +32,7 @@
 
 **Interfaces:**
 - Consumes: 现有 `AnimationLayer`、`AnimBlendState`、`AnimLoco1D`、`init_translation_clip`、`test_event_cb` 和 `init_constant_x_clip`。
-- Produces: `#define ANIM_MAX_LAYERS 16`；现有动画 API 接受层 0–15，`anim_loco1d_init/apply` 接受相邻层对 14/15。
+- Produces: `#define ANIM_MAX_LAYERS        16`；现有动画 API 接受层 0–15，`anim_loco1d_init/apply` 接受相邻层对 14/15。
 
 - [ ] **Step 1: 建立隔离树和未改测试基线**
 
@@ -349,11 +349,11 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-16-layers \
 
 - [ ] **Step 2: 先改交付合同并取得唯一缺行 RED**
 
-取得实际引入 `#define ANIM_MAX_LAYERS 16` 的八位生产 SHA，不能使用可能位于其后的测试或文档修复提交：
+取得实际引入 `#define ANIM_MAX_LAYERS        16` 的八位生产 SHA，不能使用可能位于其后的测试或文档修复提交：
 
 ```bash
 TASK1_SHA8=$(git log --reverse --format='%H' \
-  -S'#define ANIM_MAX_LAYERS 16' -- engine/src/animation/animation.h \
+  -G'^#define ANIM_MAX_LAYERS[[:space:]]+16$' -- engine/src/animation/animation.h \
   | head -n 1 | cut -c1-8)
 test "${#TASK1_SHA8}" -eq 8
 printf "    ('%s', 'Cry兼容16层CPU动画混合容量'),\n" "$TASK1_SHA8"
@@ -372,7 +372,7 @@ python3 engine/tests/test_status_ledger.py
 在 `cryengine_parity_status.md` 的 255 关节行后插入由下面命令实际打印的完整行；使用 Edit 原样插入，不手写或猜测 SHA：
 
 ```bash
-printf '| Cry兼容16层CPU动画混合容量 | `%s` | `engine/src/animation/animation.h` | `#define ANIM_MAX_LAYERS 16` | `test_animation` |\n' "$TASK1_SHA8"
+printf '| Cry兼容16层CPU动画混合容量 | `%s` | `engine/src/animation/animation.h` | `#define ANIM_MAX_LAYERS        16` | `test_animation` |\n' "$TASK1_SHA8"
 ```
 
 其余文档写入以下已验证事实，不预写全量或远端结果：
