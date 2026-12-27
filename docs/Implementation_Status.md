@@ -18427,3 +18427,10 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **最终完整复验**：`d740c49afe4326bd38619a284b2ab43329e205d0` 未过滤CTest **734 = 730 PASS + 4 既有 SKIP + 0 FAIL（730.22秒）**。主工作树普通fast-forward到同一SHA，合并结果的animation/compression/scene/glTF/LOD/Vulkan/shader_io与七项合同合计 **14/14 PASS（222.52秒）**。
 - **真实Vulkan joint254**：主工作树Vulkan构建的 `test_vulkan` 使用 **Intel(R) UHD Graphics (TGL GT1)**、`shaders/skinned_vk.vert`、`FORWARD_MRT+LOD_FADE`，三次pass均 `end=0 present=0 drain=0 readback=1/1`、slot=32640 bytes。current **3844项像素覆盖检查**、previous/MRT **896个像素各2个速度分量**、LOD fade **7688项像素dither检查**全部匹配，`RESULT: GPU JOINT 254 TEST PASSED`。这补足了上一节分支阶段的Vulkan NOT RUN；**D3D12、Metal仍NOT RUN**，不把静态HLSL/MSL fixture当运行证据。
+
+## 255关节容量推送与远端收据（2026-12-28）
+
+- **普通集成与推送**：逐任务、glTF源计数修复、whole-branch及计数措辞fix wave均审查通过。`a38634dcd64fd6e8cef3bb4700cd6b9083b06da7` 补录上述真实Vulkan证据后，最终七项合同 **7/7 PASS（194.33秒）**；`d04a36ba..a38634dc` 普通推送成功，本地与 `git ls-remote` 完整SHA一致，未强推。最终本地证据包括OpenGL与Vulkan joint254、ASan **6/6**、TSan CPU **5/5**、完整 **734 = 730 PASS + 4 SKIP + 0 FAIL**、fuzz **37/37**、archive/clean及台账 **80 delivered + 14 open + 32 kept，0 findings**。
+- **主CI实际终态**：run `52143365522` 为 `completed/failure`，28个job精确为 **21 success + 3 skipped + 4 cancelled + 0 failure job**。取消项为macOS Snowflake `161237252922`、macOS native Metal `161237253005`、macOS Redis `161237253042`、macOS Cocoa+MoltenVK `161237253069`，均 **0 steps**，相关验收 **NOT RUN**，取消原因未归因。三个条件skipped lane为Windows D3D12 GPU-runtime `161237254270`、Steam Deck real-GPU benchmark `161237254515` 和Proton reference `161237255009`，不计PASS。
+- **Windows与Proton**：Windows D3D12 run `52143365456` 的WARP/debug-layer job `161237252401` 为 `completed/success`；`workflow_run` 触发的Proton run `52145662064` 中，`proton-compat` job `161244562785` 为 `completed/success`，Proton/vkd3d合同及收据步骤实际执行成功。它们是工作流兼容证据，不冒充joint254 D3D12实机验收。
+- **平台与持续开放**：macOS Snowflake被取消且零步骤，该SHA未触发QUIC Weak Network，二者均 **NOT RUN**。高关节真实证据仍限本地Intel OpenGL/Vulkan；D3D12、Metal高关节运行 **NOT RUN**。16 virtual layers、255以上关节、完整CryAnimation、多平台真实GPU、完整资产链、QNX、`#326` 和完整CryENGINE parity继续开放，长期goal不complete。本纯远端收据提交自身的工作流不循环追加。
