@@ -8824,6 +8824,51 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
     ASSERT_TRUE(fabsf(snapshot.direction[0]) < 2e-6f);
     ASSERT_TRUE(fabsf(snapshot.direction[1]) < 2e-6f);
     ASSERT_TRUE(fabsf(snapshot.direction[2] - 1.0f) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 49152u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 49152u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[0] + 1.0f) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[1]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2]) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 32768u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, 0u));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 32768u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_TRUE(fabsf(snapshot.direction[0]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[1]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] + 1.0f) < 2e-6f);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 20u, (u32)(i32)-8192));
+    world_fixture_tick(&fixture);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, -8192);
+    ASSERT_TRUE(fabsf(snapshot.direction[0]) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[1] + 0.707106781f) < 2e-6f);
+    ASSERT_TRUE(fabsf(snapshot.direction[2] - 0.707106781f) < 2e-6f);
     ASSERT_TRUE(transport_fixture_destroy(&fixture));
     aspect_fixture_dispose(&fixture);
 }
