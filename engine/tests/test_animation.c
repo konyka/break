@@ -1375,7 +1375,147 @@ TEST(skeleton_joint_count_clamps_at_255)
     skeleton_shutdown(&sk);
 }
 
+TEST(animation_16_layers_initialize_and_reject_layer_16)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 255u);
+    ASSERT_EQ(ANIM_MAX_LAYERS, 16u);
+    for (u32 layer = 0u; layer < 16u; ++layer) {
+        ASSERT_FLOAT_EQ(st.layers[layer].speed, 1.0f, 0.0f);
+        ASSERT_FLOAT_EQ(st.layers[layer].weight, 0.0f, 0.0f);
+        ASSERT_EQ(st.layers[layer].mode, ANIM_BLEND_OVERRIDE);
+        ASSERT_TRUE(st.layers[layer].looping);
+        ASSERT_FALSE(st.layers[layer].active);
+        for (u32 joint = 0u; joint < 255u; ++joint)
+            ASSERT_EQ(st.layers[layer].joint_enabled[joint], 1u);
+    }
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 15u, 254u, false));
+    ASSERT_FALSE(anim_layer_joint_enabled(&st, 15u, 254u));
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 15u, 254u, true));
+
+    AnimBlendState before;
+    memcpy(&before, &st, sizeof(st));
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, 16u, 0u, false));
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, 17u, 0u, false));
+    ASSERT_FALSE(anim_layer_joint_enabled(&st, 16u, 0u));
+    anim_layer_play(&st, 16u, 0u, 1.0f, false);
+    anim_layer_set_weight(&st, 16u, 1.0f);
+    anim_layer_set_bone_mask(&st, 16u, 1u);
+    anim_layer_set_mode(&st, 16u, ANIM_BLEND_ADDITIVE);
+    anim_layer_stop(&st, 16u);
+    anim_crossfade(&st, 16u, 1u, 1.0f);
+    ASSERT_TRUE(memcmp(&st, &before, sizeof(st)) == 0);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(high_layers_preserve_override_order)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 8, 0, 0, 8, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_play(&st, 7u, 1u, 1.0f, false);
+    anim_layer_play(&st, 8u, 0u, 1.0f, false);
+    anim_layer_play(&st, 15u, 1u, 1.0f, false);
+    anim_layer_set_weight(&st, 0u, 1.0f);
+    anim_layer_set_weight(&st, 7u, 0.5f);
+    anim_layer_set_weight(&st, 8u, 0.5f);
+    anim_layer_set_weight(&st, 15u, 0.25f);
+    ASSERT_EQ(st.layer_count, 16u);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    /* 4 -> lerp(4,8,.5)=6 -> lerp(6,4,.5)=5 -> lerp(5,8,.25)=5.75. */
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 5.75f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(layer_15_additive_and_joint_254_mask)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 255u);
+    init_translation_clip(&g_clips[0], 254u, 1.0f, 5, 0, 0, 5, 0, 0);
+    init_translation_clip(&g_clips[1], 254u, 1.0f, 3, 0, 0, 3, 0, 0);
+    anim_layer_play(&st, 8u, 0u, 1.0f, false);
+    anim_layer_play(&st, 15u, 1u, 1.0f, false);
+    anim_layer_set_mode(&st, 15u, ANIM_BLEND_ADDITIVE);
+    anim_layer_set_weight(&st, 15u, 0.5f);
+    ASSERT_EQ(st.layer_count, 16u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 6.5f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 15u, 254u, false));
+    ASSERT_TRUE(anim_layer_joint_enabled(&st, 8u, 254u));
+    ASSERT_TRUE(anim_layer_joint_enabled(&st, 14u, 254u));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 5.0f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 15u, 254u, true));
+    anim_layer_set_bone_mask(&st, 15u, 1ULL << 0);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 6.5f, 1e-6f);
+    anim_layer_set_bone_mask(&st, 15u, 0u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 6.5f, 1e-6f);
+    ASSERT_FALSE(anim_layer_set_joint_enabled(&st, 15u, 255u, false));
+    anim_blend_state_destroy(&st);
+}
+
+TEST(layer_15_crossfade_and_high_layer_events)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 0, 0, 0, 20, 0, 0);
+    init_translation_clip(&g_clips[2], 0u, 1.0f, 30, 0, 0, 30, 0, 0);
+    anim_clip_add_event(&g_clips[0], 0.25f, "high_layer");
+    ASSERT_EQ(g_clips[0].event_count, 1u);
+    g_evt_count = 0;
+    anim_set_event_callback(&st, test_event_cb, NULL);
+
+    anim_layer_play(&st, 15u, 0u, 1.0f, false);
+    anim_crossfade(&st, 15u, 1u, 1.0f);
+    ASSERT_EQ(st.layer_count, 16u);
+    ASSERT_TRUE(st.crossfade.active);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 7.5f, 1e-5f);
+    ASSERT_EQ(g_evt_count, 1);
+    ASSERT_STR_EQ(g_evt_name, "high_layer");
+    ASSERT_FLOAT_EQ(g_evt_time, 0.25f, 0.001f);
+    anim_blend_evaluate(&st, 0.6f, g_clips, 3u);
+    ASSERT_FALSE(st.crossfade.active);
+    ASSERT_EQ(st.layers[15].clip_index, 1u);
+    ASSERT_EQ(g_evt_count, 1);
+
+    anim_crossfade(&st, 15u, 0u, 1.0f);
+    anim_layer_play(&st, 15u, 0u, 1.0f, false);
+    ASSERT_FALSE(st.crossfade.active);
+    anim_crossfade(&st, 15u, 1u, 1.0f);
+    anim_layer_stop(&st, 15u);
+    ASSERT_FALSE(st.crossfade.active);
+
+    anim_layer_play(&st, 8u, 0u, 1.0f, false);
+    anim_layer_play(&st, 15u, 0u, 1.0f, false);
+    anim_crossfade(&st, 15u, 1u, 1.0f);
+    anim_crossfade(&st, 8u, 2u, 1.0f);
+    ASSERT_EQ(st.layers[15].clip_index, 1u);
+    ASSERT_EQ(st.crossfade.layer_index, 8u);
+    ASSERT_TRUE(st.crossfade.active);
+
+    anim_blend_state_init(&st, 4u);
+    g_evt_count = 0;
+    anim_set_event_callback(&st, test_event_cb, NULL);
+    anim_layer_play(&st, 8u, 0u, 1.0f, false);
+    anim_blend_evaluate(&st, 0.6f, g_clips, 3u);
+    ASSERT_EQ(g_evt_count, 1);
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(animation_16_layers_initialize_and_reject_layer_16);
+    RUN_TEST(high_layers_preserve_override_order);
+    RUN_TEST(layer_15_additive_and_joint_254_mask);
+    RUN_TEST(layer_15_crossfade_and_high_layer_events);
     RUN_TEST(joint_enable_covers_255_joint_capacity);
     RUN_TEST(skeleton_255_joint_parent_socket_and_ik);
     RUN_TEST(skeleton_joint_count_clamps_at_255);

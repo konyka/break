@@ -17,7 +17,7 @@
 #include <math/math.h>
 #include <animation/skeleton.h>
 
-#define ANIM_MAX_LAYERS        8
+#define ANIM_MAX_LAYERS        16
 #define ANIM_MAX_IK_TARGETS    8
 #define ANIM_BLEND_MAX_BONES   SKELETON_MAX_JOINTS
 

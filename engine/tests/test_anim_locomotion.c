@@ -186,6 +186,38 @@ TEST(loco_layers_are_evaluated_into_the_pose) {
     anim_blend_state_destroy(&state);
 }
 
+TEST(loco_uses_layers_14_and_15)
+{
+    init_constant_x_clip(&g_loco_clips[0], 2.0f);
+    init_constant_x_clip(&g_loco_clips[1], 6.0f);
+    AnimLocoSample samples[2] = {{0.0f, 0u}, {4.0f, 1u}};
+    AnimLoco1D loco;
+    ASSERT_TRUE(anim_loco1d_init(&loco, 14u, samples, 2u));
+    AnimBlendState state;
+    anim_blend_state_init(&state, 4u);
+    anim_loco1d_apply(&loco, &state, 1.0f);
+    ASSERT_EQ(state.layer_count, 16u);
+    ASSERT_EQ(state.layers[14].clip_index, 0u);
+    ASSERT_EQ(state.layers[15].clip_index, 1u);
+    ASSERT_FLOAT_EQ(state.layers[14].weight, 0.75f, 1e-6f);
+    ASSERT_FLOAT_EQ(state.layers[15].weight, 0.25f, 1e-6f);
+    anim_blend_evaluate(&state, 0.0f, g_loco_clips, 2u);
+    ASSERT_FLOAT_EQ(state.local_positions[0].e[0], 2.625f, 1e-5f);
+
+    AnimLoco1D rejected;
+    memset(&rejected, 0x33, sizeof(rejected));
+    ASSERT_FALSE(anim_loco1d_init(&rejected, 15u, samples, 2u));
+    const unsigned char *bytes = (const unsigned char *)&rejected;
+    for (u32 i = 0u; i < sizeof(rejected); ++i) ASSERT_EQ(bytes[i], 0x33u);
+
+    AnimBlendState before;
+    memcpy(&before, &state, sizeof(state));
+    loco.layer = 15u;
+    anim_loco1d_apply(&loco, &state, 1.0f);
+    ASSERT_TRUE(memcmp(&before, &state, sizeof(state)) == 0);
+    anim_blend_state_destroy(&state);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(loco_blends_walk_and_run);
     RUN_TEST(loco_picks_the_bracketing_pair_of_three_samples);
@@ -194,4 +226,5 @@ TEST_MAIN_BEGIN()
     RUN_TEST(loco_rejects_bad_speeds_and_configurations);
     RUN_TEST(loco_rejects_a_layer_index_that_wraps);
     RUN_TEST(loco_layers_are_evaluated_into_the_pose);
+    RUN_TEST(loco_uses_layers_14_and_15);
 TEST_MAIN_END()
