@@ -1,0 +1,16 @@
+core-app-scenario 1
+seed 1
+fixed-dt-ns 16666667
+100 key a 1
+150 key a 0
+160 key e 1
+161 key e 0
+170 mouse-move 0.1 0
+200 key e 1
+201 key e 0
+220 key e 1
+221 key e 0
+230 mouse-move 21 0
+260 key e 1
+261 key e 0
+350 quit
