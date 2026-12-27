@@ -1511,7 +1511,122 @@ TEST(layer_15_crossfade_and_high_layer_events)
     anim_blend_state_destroy(&st);
 }
 
+TEST(whole_layer_joint_mask_values_and_atomic_bounds)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 255u);
+    ASSERT_TRUE(anim_layer_set_joint_enabled(&st, 14u, 64u, false));
+    const u64 legacy_mask = (1ULL << 0) | (1ULL << 63);
+    anim_layer_set_bone_mask(&st, 15u, legacy_mask);
+    const u8 values[4] = {0u, 2u, 1u, 3u};
+    for (u32 i = 0u; i < 4u; ++i) {
+        ASSERT_TRUE(anim_layer_set_all_joints_enabled(&st, 15u, values[i]));
+        ASSERT_TRUE(anim_layer_set_all_joints_enabled(&st, 15u, values[i]));
+        const u8 expected = (u8)(values[i] & 1u);
+        for (u32 joint = 0u; joint < 255u; ++joint)
+            ASSERT_EQ(st.layers[15].joint_enabled[joint], expected);
+        ASSERT_FALSE(anim_layer_joint_enabled(&st, 14u, 64u));
+        ASSERT_EQ(st.layers[15].bone_mask, legacy_mask);
+    }
+
+    AnimBlendState before;
+    memcpy(&before, &st, sizeof(st));
+    ASSERT_FALSE(anim_layer_set_all_joints_enabled(NULL, 0u, 0u));
+    ASSERT_FALSE(anim_layer_set_all_joints_enabled(&st, 16u, 0u));
+    ASSERT_FALSE(anim_layer_set_all_joints_enabled(&st, 17u, 1u));
+    ASSERT_FALSE(anim_layer_set_all_joints_enabled(&st, UINT32_MAX, 1u));
+    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    anim_blend_state_destroy(&st);
+
+    AnimBlendState small;
+    anim_blend_state_init(&small, 4u);
+    memset(small.layers[15].joint_enabled + 4u, 0xa7, 251u);
+    memset(small.layers[14].joint_enabled, 0x5c, 255u);
+    ASSERT_TRUE(anim_layer_set_all_joints_enabled(&small, 15u, 0u));
+    for (u32 joint = 0u; joint < 4u; ++joint)
+        ASSERT_EQ(small.layers[15].joint_enabled[joint], 0u);
+    for (u32 joint = 4u; joint < 255u; ++joint)
+        ASSERT_EQ(small.layers[15].joint_enabled[joint], 0xa7u);
+    for (u32 joint = 0u; joint < 255u; ++joint)
+        ASSERT_EQ(small.layers[14].joint_enabled[joint], 0x5cu);
+    ASSERT_TRUE(anim_layer_set_all_joints_enabled(&small, 15u, 3u));
+    for (u32 joint = 0u; joint < 4u; ++joint)
+        ASSERT_EQ(small.layers[15].joint_enabled[joint], 1u);
+    for (u32 joint = 4u; joint < 255u; ++joint)
+        ASSERT_EQ(small.layers[15].joint_enabled[joint], 0xa7u);
+    anim_blend_state_destroy(&small);
+
+    AnimBlendState empty;
+    anim_blend_state_init(&empty, 0u);
+    memcpy(&before, &empty, sizeof(empty));
+    ASSERT_TRUE(anim_layer_set_all_joints_enabled(&empty, 15u, 2u));
+    ASSERT_TRUE(memcmp(&before, &empty, sizeof(empty)) == 0);
+    anim_blend_state_destroy(&empty);
+}
+
+TEST(whole_layer_joint_mask_controls_evaluated_pose)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 255u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 4, 0, 0, 4, 0, 0);
+    const f32 times[2] = {0.0f, 1.0f};
+    const f32 v63[2][4] = {{6, 0, 0, 0}, {6, 0, 0, 0}};
+    const f32 v64[2][4] = {{8, 0, 0, 0}, {8, 0, 0, 0}};
+    const f32 v254[2][4] = {{10, 0, 0, 0}, {10, 0, 0, 0}};
+    anim_clip_add_channel(&g_clips[0], 63u, ANIM_PATH_TRANSLATION, 2u,
+                          times, (const f32 *)v63);
+    anim_clip_add_channel(&g_clips[0], 64u, ANIM_PATH_TRANSLATION, 2u,
+                          times, (const f32 *)v64);
+    anim_clip_add_channel(&g_clips[0], 254u, ANIM_PATH_TRANSLATION, 2u,
+                          times, (const f32 *)v254);
+    init_translation_clip(&g_clips[1], 1u, 1.0f, 12, 0, 0, 12, 0, 0);
+    anim_layer_play(&st, 14u, 1u, 1.0f, false);
+    anim_layer_play(&st, 15u, 0u, 1.0f, false);
+    ASSERT_EQ(st.layer_count, 16u);
+
+    ASSERT_TRUE(anim_layer_set_all_joints_enabled(&st, 15u, 0u));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[1].e[0], 12.0f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_set_all_joints_enabled(&st, 15u, 1u));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 6.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 8.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 10.0f, 1e-6f);
+
+    anim_layer_set_bone_mask(&st, 15u, 1ULL << 0);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 8.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 10.0f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_set_all_joints_enabled(&st, 15u, 2u));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[1].e[0], 12.0f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_set_all_joints_enabled(&st, 15u, 3u));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[63].e[0], 0.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[64].e[0], 8.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[254].e[0], 10.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[1].e[0], 12.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(whole_layer_joint_mask_values_and_atomic_bounds);
+    RUN_TEST(whole_layer_joint_mask_controls_evaluated_pose);
     RUN_TEST(animation_16_layers_initialize_and_reject_layer_16);
     RUN_TEST(high_layers_preserve_override_order);
     RUN_TEST(layer_15_additive_and_joint_254_mask);

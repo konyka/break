@@ -170,6 +170,14 @@ bool anim_layer_set_joint_enabled(AnimBlendState *state, u32 layer,
     return true;
 }
 
+bool anim_layer_set_all_joints_enabled(AnimBlendState *state,
+                                       u32 layer, u8 value) {
+    if (!state || layer >= ANIM_MAX_LAYERS) return false;
+    memset(state->layers[layer].joint_enabled, value & 1u,
+           state->bone_count * sizeof(state->layers[layer].joint_enabled[0]));
+    return true;
+}
+
 bool anim_layer_joint_enabled(const AnimBlendState *state,
                               u32 layer, u32 joint) {
     if (!state || layer >= ANIM_MAX_LAYERS || joint >= state->bone_count ||

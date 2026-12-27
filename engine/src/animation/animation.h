@@ -93,6 +93,8 @@ void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight);
 void anim_layer_set_bone_mask(AnimBlendState *state, u32 layer, u64 mask);
 bool anim_layer_set_joint_enabled(AnimBlendState *state, u32 layer,
                                   u32 joint, bool enabled);
+bool anim_layer_set_all_joints_enabled(AnimBlendState *state,
+                                       u32 layer, u8 value);
 bool anim_layer_joint_enabled(const AnimBlendState *state,
                               u32 layer, u32 joint);
 void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode);
