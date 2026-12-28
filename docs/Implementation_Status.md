@@ -18680,3 +18680,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Fuzz与合同**：独立fuzz树31个显式目标构建成功，fuzz **37/37 PASS（6.97秒）**；七项合同 **7/7 PASS（204.96秒）**，compat **49.65秒**、config **200.16秒**。台账 **88 delivered + 14 open + 32 kept + 9 documents，0 findings**，source encoding **5416 files PASS**。
 - **Whole-branch终审**：独立审查 `6f7fc1da..f65f45d3` 无Critical/Important/Minor，确认成功出口告警、真实LogSink、失败清理、旧断言保留、模型路径差异和开放边界。
 - **后续边界**：精确文档HEAD archive/clean、合并复验和远端结果由本文文末收据补录，未执行结果不预写。模型资源路径前缀、八项活动执行窗口、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity继续开放，长期goal不complete。
+
+## FIFO超16项告警推送与远端收据（2026-12-28）
+
+- **生产与最终本地证据**：生产锚为 `9bf9ffd8fe103489ab3098eff21495544b0d6a12`，审查清理为 `b0bdd8291c89524a4fbb1956772e5d52e9d2be9b`，最终交付HEAD为 `c0e5d8952210dfdb216a688be3fe1da161f38e37`。最终animation **83/83**、locomotion **9/9**、focused **4/4**；ASan+UBSan+显式LSan **4/4（0.11秒）**、TSan **2/2（0.03秒）**；普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（720.09秒）**，fuzz **37/37（6.97秒）**，七项合同 **7/7（204.96秒）**，台账 **88 delivered + 14 open + 32 kept + 9 documents，0 findings**。逐任务、scoped和whole-branch审查均无剩余finding。
+- **精确HEAD archive/clean**：`c0e5d895` archive无 `.git`，`core_app` 构建成功，compat/config注册 **0**，不计PASS；同HEAD clean nested-`r` 构建成功，compat/config实际 **2/2 PASS（202.94秒）**。临时导出已删除。
+- **合并与普通推送**：主工作树fast-forward `6f7fc1da..c0e5d895`，合并结果四项focused加七项合同 **11/11 PASS（202.46秒）**；`b4bb1f95..c0e5d895` 普通推送成功，本地完整SHA与 `git ls-remote` 一致，未强推。
+- **主CI实际终态**：run `52258379224` 为 `completed/failure`，28个job精确为 **24 success + 3 skipped + 1 cancelled + 0 failure job**，不能记为全绿或业务测试失败。唯一取消为macOS Cocoa+MoltenVK `161605937461`，**0 steps**，相关验收 **NOT RUN**。三个条件skipped lane为Windows D3D12 GPU-runtime `161605939517`、Steam Deck `161605939796`、Proton reference `161605940133`，均0 steps且不计PASS。
+- **Windows与Proton**：Windows D3D12 run `52258379206` 的WARP/debug-layer job `161605939368` 为 `completed/success`，headless/合同、WARP runtime、push-constant和Agility检查实际成功；Real GPU步骤为placeholder。Proton run `52261314410` 的 `proton-compat` job `161615603885` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。两者均不冒充真实GPU验收。
+- **Snowflake、QUIC与持续开放**：macOS Snowflake job `161605937801` 虽success，但Snowflake checkout、依赖、configure/build、复制/socket、identity-directory及fuzz步骤全部skipped，远端Snowflake **NOT RUN**。该SHA未触发QUIC Weak Network，QUIC **NOT RUN**。**模型资源路径前缀、八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。

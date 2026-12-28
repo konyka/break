@@ -179,6 +179,8 @@ FIFO超16项告警证据补充（2026-12-28）：`9bf9ffd8fe103489ab3098eff21495
 
 FIFO告警 Task 3完整门禁补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无诊断且未关闭LSan。默认全部目标构建成功；普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（720.09秒）**，fuzz **37/37（6.97秒）**，七项合同 **7/7（204.96秒）**，compat/config分别 **49.65/200.16秒**。Whole-branch独立终审 `6f7fc1da..f65f45d3` 无finding；archive/clean、合并复验和远端结果由随后收据补录，未执行结果不预写。模型路径前缀、八项活动窗口、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
 
+FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489ab3098eff21495544b0d6a12`、审查清理 `b0bdd8291c89524a4fbb1956772e5d52e9d2be9b` 和最终交付 `c0e5d8952210dfdb216a688be3fe1da161f38e37` 已普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（202.46秒）**。最终本地animation **83/83**、locomotion **9/9**、ASan+UBSan+显式LSan **4/4**、TSan **2/2**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（720.09秒）**、fuzz **37/37**、七项合同 **7/7（204.96秒）**。最终HEAD archive注册0，同HEAD clean nested-`r` compat/config **2/2 PASS（202.94秒）**。主CI `52258379224` 为 `completed/failure`，精确 **24 success + 3 skipped + 1 cancelled + 0 failure job**；唯一取消是macOS Cocoa `161605937461` 零步骤。Windows `52258379206` 和Proton `52261314410` 成功且合同/WARP/Proton-vkd3d步骤实际执行，但不冒充真实GPU验收。Snowflake job `161605937801` 的实际构建/socket/identity/fuzz步骤均skipped，**NOT RUN**；该SHA未触发QUIC，**NOT RUN**。模型路径前缀、八项活动执行窗口、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放，长期goal不complete。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
