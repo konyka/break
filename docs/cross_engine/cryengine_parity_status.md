@@ -170,6 +170,8 @@ Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显
 
 动态FIFO TDD与变异证据（2026-12-28）：缺字段/类型取得编译RED；存储后新增推进/生命周期为animation **80 PASS + 2 FAIL / 82**、locomotion **8 PASS + 1 FAIL / 9**，修复及审查补测后focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。独立审查2 Important+1 Minor由 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14` 补齐并scoped复审关闭，三项补测变异分别 **81 PASS + 1 FAIL / 82**。Task 2九类变异依次实际为 **77+5、80+2、78+4、80+2、80+2、81+1 / 82**，locomotion **8+1 / 9**，OOM预提交capacity **81+1 / 82**；destroy删除free由LSan实际报告 **576 bytes/5 allocations**，恢复后ASan/LSan **82/82** 且无诊断，所有临时diff为0。17项真实FIFO、尾项0.75/true最终成为当前项、loop计时0.375/0.875、求值与容量复用零realloc、OOM/尺寸上限/溢出完整状态原子性和destroy全清零均有直接断言。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、超16项性能告警、动态参考差分和完整CryAnimation/CryENGINE parity**保持开放，长期goal不complete。
 
+动态FIFO Task 3完整门禁补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan。默认全部目标构建成功；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（719.60秒）**，四个SKIP仍为D3D12依赖门和三个core_app NM能力合同。独立fuzz **37/37 PASS（6.97秒）**，七项合同 **7/7 PASS（198.90秒）**，compat/config分别 **49.56/194.40秒**。Whole-branch独立终审 `954462ae..afb4962a` 无Critical/Important/Minor；archive/clean、合并复验和远端结果尚未执行，不预写。八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |

@@ -18644,3 +18644,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异9——destroy不释放**：Clang ASan+显式 `ASAN_OPTIONS=detect_leaks=1` 实际报告 **576 bytes / 5 allocations**；恢复free后直接ASan/LSan **82/82**，无AddressSanitizer/LeakSanitizer/UBSan诊断，未关闭LSan。
 - **恢复与合同**：全部临时变异恢复后Git diff为0，focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。合同-only RED唯一finding为缺 `415341cc` 交付行，输出 **86 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **87 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **87 rows + 0 findings**，`git diff --check`通过。
 - **当前验证边界与开放项**：Task 1/2完成focused和destroy专项ASan/LSan；完整普通CTest、完整四项sanitizer、TSan、fuzz、archive/clean和远端验收由Task 3执行，不预写结果。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、超16项性能告警、动态参考差分、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。
+
+## 动态FIFO完整本地门禁与全分支终审（2026-12-28）
+
+- **Sanitizer**：Clang **23.1.6**；ASan+UBSan+显式 `ASAN_OPTIONS=detect_leaks=1` focused **4/4 PASS（0.11秒）**，TSan **2/2 PASS（0.03秒）**。原始输出无AddressSanitizer、LeakSanitizer、UBSan runtime error或ThreadSanitizer诊断，未关闭LSan。
+- **完整构建与普通回归**：默认全部目标构建成功；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（719.60秒）**。四个SKIP逐项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS。
+- **Fuzz与合同**：独立fuzz树31个显式目标构建成功，fuzz **37/37 PASS（6.97秒）**；七项合同 **7/7 PASS（198.90秒）**，其中compat **49.56秒**、config **194.40秒**。台账保持 **87 delivered + 14 open + 32 kept + 9 documents，0 findings**，source encoding **5414 files PASS**。
+- **Whole-branch独立终审**：审查 `954462ae..afb4962a` 全部17个文件及所需完整生产文件，未发现Critical/Important/Minor；确认真实动态FIFO、逐项推进、事件/fade-done顺序、OOM/溢出、所有权、生产无测试钩子和开放边界。结论Ready for final gates；最终合并仍需archive/clean、合并复验和实际远端收据。
+- **后续边界**：精确文档HEAD的archive/clean、合并后11项和普通推送/远端CI尚未执行，不预写。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、超16项告警、真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity**保持开放，长期goal不complete。
