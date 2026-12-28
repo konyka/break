@@ -131,7 +131,7 @@ sequenceDiagram
 
 ## 6. TDD 与变异验证
 
-先在现有 `test_animation`/`test_anim_locomotion` 增加真实行为测试，在缺字段、helper 或测试钩子时取得编译 RED，再实现最小存储与推进。保留现有 78 个 animation 和 9 个 locomotion 用例，不放宽旧断言，不新增 CTest 注册。
+先在现有 `test_animation`/`test_anim_locomotion` 增加真实行为测试，在缺字段、helper 或测试钩子时取得编译 RED，再实现最小存储与推进。保留现有 78 个 animation 和 9 个 locomotion 用例；其中旧“第三项因满队列而拒绝”的断言必须改为成功并检查首尾顺序，这是本切片有意改变的能力边界，其他旧断言不放宽。不新增 CTest 注册。
 
 新增覆盖：
 
