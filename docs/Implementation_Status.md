@@ -18752,3 +18752,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异10——active_count漏tail**：animation **90 PASS + 5 FAIL / 95**、locomotion **9 PASS + 1 FAIL / 10**。
 - **恢复与合同**：全部恢复后focused **4/4 PASS**、animation **95/95**、locomotion **10/10**，Git临时diff为0。合同-only RED唯一finding为缺 `80f90312` 行，输出 **89 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **90 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **90 rows + 0 findings**。
 - **验证边界与开放项**：完整普通CTest、sanitizer、TSan、fuzz、archive/clean和远端验收由Task 3执行，不预写。**四到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。
+
+## 三项活动Transition终审修复与最终本地门禁（2026-12-28）
+
+- **Whole-branch Important与RED**：第三项clip缺失时，非零下层seeded pose及第三项weight被跳过。新增非基层回归，基层位置2、90°Z、scale2，层2当前4/第二8，第三项99缺失；旧生产实际 **95 PASS + 1 FAIL / 96**。
+- **修复与复审**：`c402ba1fee948c47ed6b452bc18c8ce8203ffbe3` 让第三项数组始终seed，仅clip有效时采样并无条件累计TRS。手算位置 **22/7**、scale **12/7**、nlerp z/w **0.53827497/0.84276928**，scoped复审ADDRESSED且无新增finding。最终focused **4/4 PASS**、animation **96/96**、locomotion **10/10**。
+- **修复后Sanitizer**：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无诊断且未关闭LSan。
+- **修复后完整回归**：默认全部目标构建成功；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（733.59秒）**。四个SKIP为D3D12依赖门和三个core_app NM能力合同。此前run不计最终验收。
+- **Fuzz与合同**：独立fuzz树31个显式目标构建成功，fuzz **37/37 PASS（6.56秒）**；七项合同 **7/7 PASS（199.58秒）**，compat **49.34秒**、config **194.82秒**。台账 **90 delivered + 14 open + 32 kept + 9 documents，0 findings**，source encoding **5420 files PASS**。
+- **后续边界**：最终文档HEAD archive/clean、合并复验和远端结果由本文文末收据补录。三项override活动已交付；**四到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、真实GPU、QNX、`#326` 和完整parity**继续开放，长期goal不complete。

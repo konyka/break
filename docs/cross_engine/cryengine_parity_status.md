@@ -195,6 +195,8 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 
 三项活动审查与变异补充（2026-12-28）：缺字段编译RED后，存储实现求值实际 **90 PASS + 4 FAIL / 94**；修复及nlerp独立期望后animation **94/94**。独立审查发现第二项lookup缺失会连第三项跳过，实际 **94 PASS + 1 FAIL / 95**；`beb483832c725e4755b847d311832ea1bed9fb3a` 以seeded-pose语义解耦，手算64/7，提升全部元数据亦有非零dt断言，最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**，scoped复审无新增finding。Task 2十类变异依次为 **91+4、92+3、90+5、93+2、92+3、92+3、93+2、94+1、94+1、90+5 / 95**，最后一项locomotion **9+1 / 10**；OOM无条件变异探索曾导致后续旧FIFO越界abort，不计有效行为证据，改为仅第三项扩容路径后安全取得94+1。全部恢复且Git diff为0。三项override已交付，**四到八项、additive、复杂flags、fade/crossfade完整组合、deferred queue和完整parity**保持开放，长期goal不complete。
 
+三项活动终审与最终门禁补充（2026-12-28）：whole-branch审查发现第三项缺失会跳过下层seeded pose和weight，旧生产回归 **95 PASS + 1 FAIL / 96**；`c402ba1fee948c47ed6b452bc18c8ce8203ffbe3` 让third数组始终seed并无条件累计，手算22/7、12/7及nlerp分量，scoped复审关闭且无新增finding。最终focused **4/4**、animation **96/96**、locomotion **10/10**；修复后ASan+UBSan+显式LSan **4/4（0.11秒）**、TSan **2/2（0.03秒）**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（733.59秒）**、fuzz **37/37（6.56秒）**、七项合同 **7/7（199.58秒）**。此前run不计最终验收。archive/clean、合并复验和远端结果由随后收据补录。三项override已交付，四到八项、additive、复杂flags、fade/crossfade组合、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
