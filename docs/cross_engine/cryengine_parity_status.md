@@ -92,6 +92,7 @@
 | Cry兼容整层关节遮罩 | `b89a83e5` | `engine/src/animation/animation.h` | `anim_layer_set_all_joints_enabled` | `test_animation` |
 | Cry兼容单位区间additive weight | `755268d3` | `engine/src/animation/animation.h` | `anim_layer_set_additive_weight` | `test_animation` |
 | Cry兼容二值multilayer门控 | `d26b0bd0` | `engine/src/animation/animation.h` | `anim_layer_set_multilayer_disabled` | `test_animation` |
+| Cry兼容线性layer blend包络 | `22fb2500` | `engine/src/animation/animation.h` | `anim_layer_fade_in` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -142,6 +143,10 @@ Additive weight推送与远端证据补充（2026-12-28）：最终HEAD `9f2a3fd
 Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；ASan/TSan配置分别 **4.79/4.78秒**、目标构建分别 **19.38/0.96秒**。默认全部目标构建成功（**82.60秒**），独立fuzz树配置 **4.45秒**、brief全部31个显式目标构建成功（**29.22秒**）。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（723.92秒）**，独立fuzz **37/37 PASS（7.38秒）**，七项合同 **7/7 PASS（203.65秒）**，其中compat **50.21秒**、config **203.64秒**。四个SKIP仍为D3D12依赖门及三个core_app NM能力合同，不计执行PASS；仅见既有Lua `tmpnam`链接警告。本地自审未发现新的Critical/Important，Task 2已登记的golden-explanation Minor按控制器要求defer到最终review fix wave，本次未保留生产或功能测试改动。最终tree/Git台账、source encoding、diff、文档提交和精确HEAD archive/clean实际结果见 `.superpowers/sdd/2026-12-28-animation-multilayer-gate/task-3-report.md`，未执行结果不预写。多基础动画分数汇总、from/to独立flags、任意浮点multilayer、动态blending、transition/FIFO与多动画队列、动态参考差分、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，长期goal不complete。
 
 Multilayer门控推送与远端证据补充（2026-12-28）：最终HEAD `4bedd9821a7a4062012a66903448824dfeabeff0` 普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（203.39秒）**；最终HEAD七项合同 **7/7（186.42秒）**，archive `core_app` 构建成功、所选合同注册0，clean nested-`r` compat/config **2/2 PASS（188.74秒）**。主CI `52200351187` 为 `completed/failure`，精确 **22 success + 3 skipped + 3 cancelled + 0 failure job**；macOS Cocoa+MoltenVK `161420468497`、Snowflake `161420468566` 和iOS `161420468635` 均零步骤取消，相关验收NOT RUN。Windows D3D12 `52200351222` 与Proton `52202694348` 成功且合同/收据步骤实际完成，但不冒充multilayer门控专用真实GPU验收；该SHA未触发QUIC。分数汇总、from/to独立flags、动态blending、transition/FIFO、QNX、`#326` 和完整CryENGINE parity保持开放。
+
+证据补充（2026-12-28）：`22fb25004f305dd0b4896a2621d5633b3bb0a5e2` 交付层1–15的独立 `layer_blend`/`layer_blend_time` 与 `anim_layer_fade_in`/`anim_layer_fade_out`。NULL、层0/16+、负duration、NaN和±Inf在写入前原子拒绝；fade-in复用play并恢复先前blend，fade-out只清active，到零当帧继续采样，后续帧冻结clip time。求值以 `max(duration,0.00001)` 计算active方向 `±dt/time` 并clamp **[0,1]**，零duration在dt=0不变、正dt到端点。手算覆盖fade-in **4/5/6/8**、fade-out **7/6**、中途恢复 **0.75/7**、clip-crossfade **9.25→4** 和零duration additive **6→4**。layer/additive weight后乘layer blend再经multilayer门控，override/additive共用，层0不更新也不乘包络。旧play/stop、fresh crossfade和locomotion显式迁移为即时1/0与time=0；公开定长struct调用方必须整体重编译，默认行为和两个旧golden不变。
+
+Task 2九类变异（第7类override-only/additive-only双向，第8类play、fresh-crossfade、locomotion分别）均RED并精确恢复，恢复后focused **4/4 PASS**、直接animation **68/68**、locomotion **8/8**。合同-only RED实际exit 1，唯一finding为缺本交付行，输出 **84 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **85 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **85 rows + 0 findings**，`git diff --check` 通过。本Task 2未运行完整CTest、sanitizer、fuzz、archive或远端验收。**基础层fade、负duration、per-animation transition、多动画FIFO与到零队列移除、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。
 
 ## 仍开放
 

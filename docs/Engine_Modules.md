@@ -965,6 +965,7 @@ typedef struct {
     u32    clip_index;
     f32    time, speed, weight, additive_weight;
     bool   disable_multilayer; /* 默认 false；仅层 0 屏蔽层 1–15 */
+    f32    layer_blend, layer_blend_time;
     AnimBlendMode mode;
     u64    bone_mask;   /* 0 = 不过滤；非 0 时低 0..63 按位过滤，高关节直通 */
     u8     joint_enabled[ANIM_MAX_JOINTS]; /* 默认 1；按层显式禁用 0..254 */
@@ -994,11 +995,13 @@ typedef struct {
 
 `d26b0bd0` 在 `additive_weight` 后增加 `bool disable_multilayer` 和 `anim_layer_set_multilayer_disabled`。全部层默认 **false**；有效层0–15只写目标层，NULL或非法层原子失败。只有层0 flag在additive-weight乘法后把层1–15有效权重置0，层0基础层保留，其他层flag不参与门控。真实override/additive在允许、禁用、恢复时为 **5/4/5** 与 **6/4/6**；play重置目标flag，stop/crossfade保持，crossfade中点/完成后为 **6/8**。公开struct再次改变布局，所有调用方必须整体重编译；默认输出和两个旧golden不变。
 
+`22fb2500` 在 `disable_multilayer` 后增加 `f32 layer_blend`、`f32 layer_blend_time` 和 `anim_layer_fade_in`/`anim_layer_fade_out`。仅层1–15与有限非负duration有效，非法输入原子失败；fade-in保留先前blend，fade-out到零当帧仍采样、后续冻结time。求值使用 `max(duration,0.00001)`、active方向 `±dt/time` 和 `[0,1]` clamp，零duration在dt=0不变、正dt到端点。手算覆盖 **4/5/6/8**、**7/6**、恢复 **0.75/7**、clip-crossfade **9.25→4** 和零duration additive **6→4**。layer/additive weight后乘layer blend再经multilayer门控，override/additive共用，层0豁免；旧play/stop、fresh crossfade和locomotion迁移为即时1/0与time=0。公开struct再次改变布局，所有调用方必须整体重编译，默认输出和两个旧golden不变。
+
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **64/64**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。八类multilayer-gate变异（第4类双向）均RED并精确恢复。多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分和完整CryAnimation/CryENGINE parity仍开放。
+**当前单元测试：** `tests/test_animation.c` **68/68**、locomotion **8/8**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类layer-blend变异（第7类双向、第8类三个旧入口分别）均RED并精确恢复。基础层fade、负duration、per-animation transition、多动画FIFO与到零队列移除、动态参考差分和完整CryAnimation/CryENGINE parity仍开放。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）

@@ -273,3 +273,13 @@ Task 2七类变异（第4类双向）均RED并精确恢复，最终focused **4/4
 层0基础层保留，非基础层在additive-weight乘法后接受0/1门控，override与additive共用。手算场景在允许、禁用、恢复时分别为override **5/4/5**、additive **6/4/6**，并与layer/additive weight、mask和crossfade组合。play重置目标flag，stop和crossfade保持；crossfade中点/完成后为 **6/8**。Task 2八类变异（第4类双向）均RED并恢复，最终focused **4/4 PASS**、直接animation **64/64**，默认输出和两个旧golden不变。
 
 本项不交付**多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分或完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的线性layer blend包络
+
+`22fb25004f305dd0b4896a2621d5633b3bb0a5e2` 为层1–15增加独立 `layer_blend`/`layer_blend_time` 和 `anim_layer_fade_in`/`anim_layer_fade_out`。NULL、层0/16+、负duration、NaN和±Inf在写入前原子拒绝；fade-in保留当前blend并复用play语义，fade-out保留clip、time、weight、additive weight、mask、multilayer flag及clip-crossfade状态，只把active设为false并记录duration。公开定长struct再次变化，所有树内和外部调用方必须整体重编译。
+
+求值在跳过采样前更新非基础层包络：`time=max(duration,0.00001)`，active增 `dt/time`、inactive减 `dt/time`，再clamp到 **[0,1]**。fade-out到零当帧仍采样并推进time，后续帧跳过且time冻结；duration=0在dt=0不变，正dt到端点。最终有效权重为clamp后的layer weight乘additive weight和layer blend，再接受既有层0 multilayer门控，override/additive均生效，层0不更新也不乘该包络。
+
+手算序列覆盖fade-in **4/5/6/8** 与blend **0/0.25/0.5/1**、fade-out **7/6**、中途从0.5恢复后到 **0.75/7**，以及clip-crossfade中点10在fade-out后为 **9.25**、到零后4；零duration additive为 **6→4**。旧play/stop、fresh crossfade和locomotion显式迁移为即时1/0与time=0，旧输出和两个golden保持。Task 2九类变异（第7类双向、第8类三个旧入口分别）均RED并恢复，最终focused **4/4 PASS**、animation **68/68**、locomotion **8/8**。
+
+**基础层fade、负duration、per-animation transition、多动画FIFO与到零队列移除、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

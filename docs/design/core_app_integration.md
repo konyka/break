@@ -3705,3 +3705,11 @@ Task 2七类变异（第4类双向）均RED并精确恢复，恢复后包含core
 真实override/additive姿态在允许、禁用、恢复时为 **5/4/5** 与 **6/4/6**，门控位于additive-weight乘法之后，并与mask和crossfade组合。play重置目标flag，stop/crossfade保持；crossfade中点/完成后基础姿态为 **6/8**。公开struct布局变化要求core_app及全部树内/外部调用方整体重编译；`test_public_api_cpp20` 和 `core_app` 均已重新构建。本切片没有新增core_app CLI、资产配置、动态分配或正式关卡接线。
 
 Task 2八类变异（第4类双向）均RED并精确恢复，恢复后包含core_app locomotion生命周期的focused **4/4 PASS**、直接animation **64/64**，默认行为和两个旧golden不变。**多基础动画分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：线性layer blend包络的core_app重编译边界
+
+最终生产 `22fb25004f305dd0b4896a2621d5633b3bb0a5e2` 在 `AnimationLayer.disable_multilayer` 后增加 `f32 layer_blend` 和 `f32 layer_blend_time`，公开 `anim_layer_fade_in`/`anim_layer_fade_out`。有效层为 **1–15**，duration必须有限且非负；NULL、基础层、层16/17/`UINT32_MAX`、负数、NaN和±Inf返回false且完整状态不变。公开 `AnimationLayer`/`AnimBlendState` 布局变化要求core_app及所有树内/外部调用方整体重编译；`test_public_api_cpp20` 和 `core_app` 均已重新构建，本切片没有新增core_app CLI、资产配置或动态分配。
+
+非基础层按 `max(duration,0.00001)` 计算线性 `±dt/time` 并clamp **[0,1]**，最终权重在layer/additive weight后乘layer blend，再经multilayer门控，override/additive共用。fade-out到零当帧继续采样，后续帧time冻结；零duration在dt=0不变、正dt到端点。手算覆盖 **4/5/6/8**、fade-out **7/6**、中途恢复 **0.75/7**、clip-crossfade组合 **9.25→4** 和零duration additive **6→4**。
+
+旧play/stop设即时blend 1/0与time=0，fresh crossfade只在blend≤0时设1/0，locomotion按active同步1/0并清time；旧调用方和正式关卡无需增加字段初始化，旧golden不变。Task 2九类变异（第7类双向、第8类play/fresh-crossfade/locomotion分别）均RED并精确恢复，恢复后focused **4/4 PASS**、animation **68/68**、locomotion **8/8**。**基础层fade、负duration、per-animation transition、多动画FIFO/到零队列移除、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

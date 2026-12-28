@@ -2162,3 +2162,11 @@ BANM/BSCN接受255/254并严格拒绝256/255；glTF对更多源关节继续保�
 层0基础层始终保留，override/additive在additive-weight乘法后共同接受0/1门控；真实结果为 **5→4→5** 和 **6→4→6**。play重置目标flag，stop/crossfade保持，crossfade中点/完成后为 **6/8**。公开struct变化要求整体重编译，默认行为和旧golden不变。Task 2八类变异（第4类双向）均RED并恢复，最终focused **4/4 PASS**、直接animation **64/64**。
 
 仍开放的是**多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分及完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层、完整权重链或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭Cry兼容线性layer blend包络缺口
+
+最终生产 `22fb25004f305dd0b4896a2621d5633b3bb0a5e2` 增加每层 `layer_blend`/`layer_blend_time` 与 `anim_layer_fade_in`/`anim_layer_fade_out`，只关闭非基础层缺少独立线性包络的窄缺口。API仅接受层 **1–15** 和有限非负duration，NULL、层0/16+、负数、NaN和±Inf原子失败。fade-in从先前blend恢复，fade-out在active=false后继续采样至零，随后冻结clip time；公开struct布局变化要求整体重编译。
+
+求值以 `time=max(duration,0.00001)` 更新 `clamp(blend±dt/time,0,1)`，零duration在dt=0不变、正dt到端点。手算验证fade-in **4/5/6/8**、fade-out **7/6**、中途恢复 **0.75/7**、clip-crossfade **9.25→4** 和零duration additive **6→4**。layer/additive weight之后乘layer blend，再由multilayer门控屏蔽，override/additive共用；层0不参与包络。旧play/stop、fresh crossfade和locomotion均迁移到即时1/0与time=0，默认输出和两个旧golden保持。
+
+Task 2九类变异（第7类双向，第8类play、fresh-crossfade、locomotion分别）均RED并精确恢复，最终focused **4/4 PASS**、animation **68/68**、locomotion **8/8**。仍开放的是**基础层fade、负duration、per-animation transition、多动画FIFO与到零后的队列移除、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

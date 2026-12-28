@@ -203,3 +203,15 @@ NULL或层16及更大索引返回 `false`，在写入前拒绝并保持整个 `A
 新增字段改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，树内及外部调用方必须整体重编译；没有动态分配。Task 1缺字段/符号编译RED后取得focused **4/4 PASS**、直接animation **64/64**，两个旧golden哈希不变；Task 2八类变异（第4类override-only与additive-only双向）均RED并精确恢复，恢复后再次为 **4/4** 与 **64/64**。默认true的孤立变异在默认值和五个旧姿态断言处RED，两个旧golden均未RED：blending golden经 `anim_layer_play` 重置flag而保持GREEN；IK golden直接调用 `anim_ik_two_bone`，不执行 `AnimBlendState` 求值，因此也保持GREEN。
 
 本项只交付单基础clip的二值门控。**多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分及完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容线性layer blend包络
+
+最终生产 `22fb25004f305dd0b4896a2621d5633b3bb0a5e2` 在 `AnimationLayer.disable_multilayer` 后新增固定 `f32 layer_blend` 与 `f32 layer_blend_time`，并新增 `anim_layer_fade_in`/`anim_layer_fade_out`。fade API只接受层 **1–15** 和有限非负duration；NULL、层0、16/17/`UINT32_MAX`、负数、NaN和±Inf返回 `false`，全部验证先于写入，完整 `AnimBlendState` 逐字节不变。fade-in复用play的clip/time/speed/loop/weight、multilayer重置和同层clip-crossfade取消语义后恢复先前blend；fade-out只清 `active` 并记录duration。
+
+初始化将层0 blend设为 **1**、层1–15设为 **0**，全部time为 **0**。非基础层求值使用 `time=max(layer_blend_time,0.00001)`，active时 `blend=clamp(blend+dt/time,0,1)`，inactive时 `blend=clamp(blend-dt/time,0,1)`。`had_pose` 在更新前快照，因此fade-out到零的当帧仍采样并推进clip time，后续帧才跳过且time保持冻结；层0不更新也不乘包络。duration=0没有单独分支：dt=0保持当前blend，正dt经下限到达端点。
+
+基础4、目标8、duration=1时，dt **0/0.25/0.25/0.5** 对应blend **0/0.25/0.5/1** 和override输出 **4/5/6/8**；fade-out两个0.25步为 **7/6**，从blend 0.5重新fade-in后下一步为 **0.75/7**。与clip crossfade组合时，中点10在fade-out 0.25后为blend **0.75**、输出 **9.25**，再到零恢复基础4。零duration additive场景在dt=0保持 **6**，正dt到零后为 **4**。最终非基础层权重依次使用clamp后的layer weight、`additive_weight`、`layer_blend`，再由层0 multilayer门控屏蔽；override和additive共用。
+
+旧入口保持即时语义：play设blend=1/time=0，stop设0/0，fresh-layer crossfade仅在blend≤0时设1/0而保留进行中的正blend，locomotion按active同步1/0并清time。新增字段改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，所有树内和外部调用方必须整体重编译；旧调用方无需手工初始化新字段，默认输出和两个旧golden不变。
+
+Task 2九类变异（第7类override-only/additive-only双向，第8类play、fresh-crossfade、locomotion分别）均取得RED并精确恢复；恢复后focused **4/4 PASS**、直接animation **68/68**、locomotion **8/8**。仍开放的是**基础层fade、负duration、per-animation transition、多动画FIFO与到零后的队列移除、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
