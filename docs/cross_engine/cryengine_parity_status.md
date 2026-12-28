@@ -186,6 +186,8 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 
 两项活动TDD与审查补充（2026-12-28）：缺API/字段取得编译RED，激活后求值实际animation **84 PASS + 3 FAIL / 87**、locomotion **9 PASS + 1 FAIL / 10**；修复及审查补测后focused **4/4 PASS**、animation **88/88**、locomotion **10/10**。`a247d3c49dfe263a26fbcd49da04e9f5f0f14ce3` 增加非零time TRS（7/1.5/45°Z）、第二项正反loop-wrap、完整周期事件和其他层crossfade原子性；完整周期修复前实际 **87 PASS + 1 FAIL / 88**，三个定向变异亦均RED并恢复。Task 2九类有效行为变异计数依次为 **85+3、87+1、85+3、86+2、87+1、85+3、87+1、87+1、87+1 / 88**，覆盖线性权重、无fabs、重置time、漏事件、旧到尾、提前提升、第三项、active_count和零duration NaN；全部恢复且Git diff为0。两项override活动已交付，**三到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue和完整parity**保持开放，长期goal不complete。
 
+两项活动终审与最终门禁补充（2026-12-28）：whole-branch审查发现预淡出no-pose提前提升/复活Important，旧生产回归 **88 PASS + 1 FAIL / 89**；`3dad90dca3bba00eeac0820b7e33fd2bbdf3b510` 分离双活动no-pose并在提升时保留inactive/layer_blend，scoped复审关闭且无新增finding。最终focused **4/4**、animation **89/89**、locomotion **10/10**；修复后ASan+UBSan+显式LSan **4/4（0.12秒）**、TSan **2/2（0.03秒）**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（727.60秒）**、fuzz **37/37（7.48秒）**、七项合同 **7/7（198.42秒）**。修复前完整run不计最终验收。archive/clean、合并复验和远端结果由随后收据补录。三到八项、additive活动、复杂flags、fade/crossfade组合、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |

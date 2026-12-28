@@ -18711,3 +18711,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异9——删除零duration下限**：实际 **87 PASS + 1 FAIL / 88**，dt=0的priority `isfinite` 因NaN明确RED；未使用会被NaN绕过的普通浮点近似断言。
 - **恢复与合同**：全部变异恢复后Git diff为0，focused **4/4 PASS**、animation **88/88**、locomotion **10/10**。合同-only RED唯一finding为缺 `ea621756` 行，输出 **88 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **89 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **89 rows + 0 findings**。
 - **验证边界与开放项**：完整普通CTest、sanitizer、TSan、fuzz、archive/clean和远端验收由Task 3执行，不预写。**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。
+
+## 两项活动Transition终审修复与最终本地门禁（2026-12-28）
+
+- **Whole-branch Important与RED**：终审发现预淡出非基础层在blend到零且p<1时，普通no-pose分支提前提升并复活层。新增 `animation_two_active_transition_prefadeout_no_revive`，旧生产实际 **88 PASS + 1 FAIL / 89**，第二帧priority被重置。
+- **修复与复审**：`3dad90dca3bba00eeac0820b7e33fd2bbdf3b510` 将双活动no-pose与普通FIFO分离，旧time冻结而第二项priority/time/event继续，p<1不提升；p=1提升也恢复旧inactive/layer_blend/layer_blend_time。回归覆盖四次dt=.25、第二项0.5事件和后续无队列清理，scoped复审ADDRESSED且无新增finding。最终focused **4/4 PASS**、animation **89/89**、locomotion **10/10**。
+- **修复后Sanitizer**：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.12秒）**、TSan **2/2 PASS（0.03秒）**，无诊断且未关闭LSan。修复前结果未复用。
+- **修复后完整回归**：默认全部目标构建成功；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（727.60秒）**。四个SKIP为D3D12依赖门和三个core_app NM能力合同，不计执行PASS。修复前完整run只作历史，不计最终验收。
+- **Fuzz与合同**：独立fuzz树31个显式目标构建成功，fuzz **37/37 PASS（7.48秒）**；七项合同 **7/7 PASS（198.42秒）**，compat **53.37秒**、config **198.41秒**。台账 **89 delivered + 14 open + 32 kept + 9 documents，0 findings**，source encoding **5418 files PASS**。
+- **后续边界**：最终文档HEAD archive/clean、合并复验和远端结果由本文文末收据补录。两项override活动已交付；**三到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、真实GPU、QNX、`#326` 和完整parity**继续开放，长期goal不complete。
