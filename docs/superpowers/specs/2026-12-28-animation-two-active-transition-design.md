@@ -146,8 +146,8 @@ weight1 = S(raw1) / (S(raw0)+S(raw1));
 至少覆盖：
 
 1. **Shaping与独立time**：负transition_time默认1秒；dt依次0.25/0.25/1.0，旧speed1、新speed0.5，断言4.4/6/8及旧time0.25/0.5/1.5、新time0.125/0.25/0.75；第三次同时覆盖priority过冲夹取，提升后保留0.75。
-2. **事件与旧项到尾**：旧duration1、新duration4、transition4，dt=1时p=0.25，两项事件均触发且旧结尾仍采样，随后因旧到尾提升，新time=1。
-3. **dt=0、零duration和反向dt**：dt=0保持两项；transition_time=0先以dt=0显式断言priority和输出均为有限值，再断言priority=0、旧姿态4和active_count=2，随后以正dt经0.0001下限一次到1；负dt使用fabs推进priority而播放时间按符号推进/夹取。layer weight=0时仍推进两项time/priority并在完成时提升。
+2. **事件与旧项到尾**：旧duration1、新duration4、transition4，新事件放在0.5以落入既有半开事件区间，dt=1时p=0.25，两项事件均触发且旧结尾仍采样，随后因旧到尾提升，新time=1。
+3. **dt=0、零duration和反向dt**：dt=0保持两项；transition_time=0先以dt=0显式断言priority和输出均为有限值，再断言priority=0、旧姿态4和active_count=2，随后以正dt经0.0001下限一次到1；负dt使用fabs推进priority而播放时间按符号推进/夹取，反向姿态测试使用基础层以隔离既有非基础层layer_blend包络。layer weight=0时仍推进两项time/priority并在完成时提升。
 4. **active_count与原子拒绝**：普通顺序队列count=2/active_count=1；双活动为2/2。已有待播/tail、第三项、additive、同层crossfade、weight>0但无pose、NaN/±Inf transition_time均原子失败。
 5. **清理和兼容**：play/stop/locomotion清活动字段；同层fade/crossfade冲突拒绝；16层、255关节、mask、additive_weight、multilayer、动态FIFO、告警和两个旧golden保持。
 

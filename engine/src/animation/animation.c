@@ -138,6 +138,11 @@ static void clear_queued(AnimationLayer *L) {
     L->queued_looping = false;
     L->has_queued_clip = false;
     L->queued_tail_count = 0u;
+    L->queued_time = 0.0f;
+    L->queued_transition_priority = 0.0f;
+    L->queued_transition_weight = 0.0f;
+    L->queued_transition_time = 0.0f;
+    L->queued_transition_active = false;
 }
 
 static bool grow_queued_tail(AnimationLayer *L) {
@@ -186,6 +191,7 @@ void anim_blend_state_init(AnimBlendState *state, u32 bone_count) {
         state->layers[i].layer_blend = (i == 0u) ? 1.0f : 0.0f;
         state->layers[i].layer_blend_time = 0.0f;
         state->layers[i].mode    = ANIM_BLEND_OVERRIDE;
+        state->layers[i].transition_weight = 1.0f;
         state->layers[i].looping = true;
         memset(state->layers[i].joint_enabled, 1,
                sizeof(state->layers[i].joint_enabled));
@@ -214,6 +220,7 @@ static void play_current(AnimBlendState *state, u32 layer, u32 clip_index,
     L->active     = true;
     L->layer_blend = 1.0f;
     L->layer_blend_time = 0.0f;
+    L->transition_weight = 1.0f;
     if (L->weight <= 0.0f) L->weight = 1.0f;
     if (layer >= state->layer_count) state->layer_count = layer + 1;
     /* R351: cancel in-flight crossfade on this layer so fade_done cannot
@@ -236,10 +243,48 @@ u32 anim_layer_queue_count(const AnimBlendState *state, u32 layer) {
            (L->has_queued_clip ? 1u : 0u) + L->queued_tail_count;
 }
 
+u32 anim_layer_queue_active_count(const AnimBlendState *state, u32 layer) {
+    if (!state || layer >= ANIM_MAX_LAYERS) return 0u;
+    const AnimationLayer *L = &state->layers[layer];
+    return (layer_has_current(L) ? 1u : 0u) +
+           (L->queued_transition_active ? 1u : 0u);
+}
+
+bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
+                                 u32 clip_index, f32 speed, bool loop,
+                                 f32 transition_time) {
+    if (!state || layer >= ANIM_MAX_LAYERS || !isfinite(transition_time))
+        return false;
+    AnimationLayer *L = &state->layers[layer];
+    if (L->queued_transition_active || L->has_queued_clip ||
+        L->queued_tail_count > 0u) return false;
+    if (!layer_has_current(L)) {
+        anim_layer_play(state, layer, clip_index, speed, loop);
+        return true;
+    }
+    if ((layer == 0u && !L->active) ||
+        (layer > 0u && !L->active && L->layer_blend <= 0.0f)) return false;
+    if (L->mode != ANIM_BLEND_OVERRIDE) return false;
+    if (state->crossfade.active && state->crossfade.layer_index == layer)
+        return false;
+    L->queued_clip_index = clip_index;
+    L->queued_speed = speed;
+    L->queued_looping = loop;
+    L->has_queued_clip = true;
+    L->queued_time = 0.0f;
+    L->queued_transition_priority = 0.0f;
+    L->queued_transition_weight = 0.0f;
+    L->queued_transition_time = transition_time;
+    L->queued_transition_active = true;
+    L->transition_weight = 1.0f;
+    return true;
+}
+
 bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
                            u32 clip_index, f32 speed, bool loop) {
     if (!state || layer >= ANIM_MAX_LAYERS) return false;
     AnimationLayer *L = &state->layers[layer];
+    if (L->queued_transition_active) return false;
     if (!layer_has_current(L)) {
         anim_layer_play(state, layer, clip_index, speed, loop);
         return true;
@@ -267,6 +312,14 @@ static void promote_queued(AnimBlendState *state, u32 layer) {
     u32 clip = L->queued_clip_index;
     f32 speed = L->queued_speed;
     bool loop = L->queued_looping;
+    if (L->queued_transition_active) {
+        f32 queued_time = L->queued_time;
+        clear_queued(L);
+        play_current(state, layer, clip, speed, loop);
+        L->time = queued_time;
+        L->transition_weight = 1.0f;
+        return;
+    }
     if (L->queued_tail_count > 0u) {
         L->queued_clip_index = L->queued_tail[0].clip_index;
         L->queued_speed = L->queued_tail[0].speed;
@@ -336,6 +389,8 @@ bool anim_layer_joint_enabled(const AnimBlendState *state,
 
 void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
+    if (state->layers[layer].queued_transition_active &&
+        mode != ANIM_BLEND_OVERRIDE) return;
     state->layers[layer].mode = mode;
 }
 
@@ -347,6 +402,7 @@ void anim_layer_stop(AnimBlendState *state, u32 layer) {
     L->weight = 0.0f;
     L->layer_blend = 0.0f;
     L->layer_blend_time = 0.0f;
+    L->transition_weight = 0.0f;
     /* R351: stop must cancel crossfade or fade_done would revive clip_index. */
     if (state->crossfade.active && state->crossfade.layer_index == layer)
         state->crossfade.active = false;
@@ -363,6 +419,7 @@ bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
                         f32 duration) {
     if (!layer_fade_valid(state, layer, duration)) return false;
     AnimationLayer *L = &state->layers[layer];
+    if (L->queued_transition_active) return false;
     u32 qclip = L->queued_clip_index;
     f32 qspeed = L->queued_speed;
     bool qloop = L->queued_looping;
@@ -384,6 +441,7 @@ bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
 bool anim_layer_fade_out(AnimBlendState *state,
                          u32 layer, f32 duration) {
     if (!layer_fade_valid(state, layer, duration)) return false;
+    if (state->layers[layer].queued_transition_active) return false;
     state->layers[layer].active = false;
     state->layers[layer].layer_blend_time = duration;
     return true;
@@ -395,6 +453,7 @@ bool anim_layer_fade_out(AnimBlendState *state,
 
 void anim_crossfade(AnimBlendState *state, u32 layer, u32 new_clip, f32 duration) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
+    if (state->layers[layer].queued_transition_active) return;
     /* R352: one global crossfade slot — commit any in-flight fade on another
      * layer before overwrite, else that layer stays mid-transition forever. */
     if (state->crossfade.active && state->crossfade.layer_index != layer) {
@@ -444,20 +503,23 @@ void anim_set_event_callback(AnimBlendState *state, AnimEventCallback cb,
 /* Per-frame evaluation                                              */
 /* ----------------------------------------------------------------- */
 
-static void advance_layer_time(AnimationLayer *L, f32 dt, f32 duration) {
-    L->time += dt * L->speed;
+static void advance_time_value(f32 *time, f32 speed, bool looping,
+                               f32 dt, f32 duration) {
+    *time += dt * speed;
     if (duration > 0.0f) {
-        if (L->looping) {
-            L->time = fmodf(L->time, duration);
-            if (L->time < 0.0f) L->time += duration;
-        } else if (L->time > duration) {
-            L->time = duration;
-        } else if (L->time < 0.0f) {
-            /* R352: negative speed on non-looping layers must clamp to origin
-             * (symmetric with the duration clamp above). */
-            L->time = 0.0f;
+        if (looping) {
+            *time = fmodf(*time, duration);
+            if (*time < 0.0f) *time += duration;
+        } else if (*time > duration) {
+            *time = duration;
+        } else if (*time < 0.0f) {
+            *time = 0.0f;
         }
     }
+}
+
+static void advance_layer_time(AnimationLayer *L, f32 dt, f32 duration) {
+    advance_time_value(&L->time, L->speed, L->looping, dt, duration);
 }
 
 /* R101: Fire animation events whose timestamps fall in [t0, t1).
@@ -477,6 +539,49 @@ static void fire_events_in_range(const AnimClip *clip, f32 t0, f32 t1,
                                   state->event_user_data);
         }
     }
+}
+
+static void fire_clip_events(const AnimClip *clip, f32 prev, f32 now,
+                             f32 speed, bool looping, f32 dt, f32 duration,
+                             AnimBlendState *state) {
+    if (!state->event_callback || !clip || clip->event_count == 0) return;
+    f32 adv = dt * speed;
+    if (adv >= 0.0f) {
+        if (now > prev) {
+            bool at_end = !looping && duration > 0.0f && now >= duration;
+            fire_events_in_range(clip, prev, now, at_end, state);
+        } else if (now < prev && looping && duration > 0.0f) {
+            fire_events_in_range(clip, prev, duration, true, state);
+            fire_events_in_range(clip, 0.0f, now, false, state);
+        }
+    } else {
+        if (now < prev) {
+            fire_events_in_range(clip, now, prev, false, state);
+        } else if (now > prev && looping && duration > 0.0f) {
+            fire_events_in_range(clip, 0.0f, prev, false, state);
+            fire_events_in_range(clip, now, duration, true, state);
+        }
+    }
+}
+
+static f32 transition_shape(f32 w) {
+    f32 x = clampf(w, 0.0f, 1.0f) - 0.5f;
+    return x / (0.5f + 2.0f * x * x) + 0.5f;
+}
+
+static f32 update_two_active_weights(AnimationLayer *L, f32 dt) {
+    f32 time = L->queued_transition_time;
+    if (time < 0.0f) time = 1.0f;
+    if (time == 0.0f) time = 0.0001f;
+    f32 p = L->queued_transition_priority + fabsf(dt) / time;
+    p = clampf(p, 0.0f, 1.0f);
+    L->queued_transition_priority = p;
+    f32 s0 = transition_shape(1.0f - p);
+    f32 s1 = transition_shape(p);
+    f32 sum = s0 + s1;
+    L->transition_weight = s0 / sum;
+    L->queued_transition_weight = s1 / sum;
+    return p;
 }
 
 void anim_blend_evaluate(AnimBlendState *state, f32 dt,
@@ -528,55 +633,39 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
 
         const AnimClip *clip = clip_at(clips, clip_count, L->clip_index);
         f32 dur = clip ? clip->duration : 0.0f;
+        bool two_active = L->queued_transition_active;
+        f32 transition_p = 0.0f;
+        const AnimClip *queued_clip = NULL;
+        f32 queued_dur = 0.0f;
+        f32 queued_prev = 0.0f;
+        if (two_active) {
+            transition_p = update_two_active_weights(L, dt);
+            queued_clip = clip_at(clips, clip_count, L->queued_clip_index);
+            queued_dur = queued_clip ? queued_clip->duration : 0.0f;
+            queued_prev = L->queued_time;
+        }
         f32 prev_time = L->time;
         advance_layer_time(L, dt, dur);
-
-        /* R101: Fire events that fall in the time interval crossed this frame.
-         * For looping clips that wrapped, fire two ranges: [prev, dur) + [0, now). */
-        if (state->event_callback && clip && clip->event_count > 0) {
-            /* R427: key the ranges off the direction of travel (dt*speed), not
-             * just time order — with negative speed a looping wrap made
-             * L->time < prev_time look like a forward wrap and fired nearly the
-             * whole timeline ([prev, dur) + [0, time)) backwards. */
-            f32 adv = dt * L->speed;
-            if (adv >= 0.0f) {
-                if (L->time > prev_time) {
-                    /* R246: include the endpoint only when a non-looping clip has
-                     * just been clamped to its duration this frame, so an event at
-                     * et == duration fires exactly once (subsequent frames no longer
-                     * advance past prev_time == duration). */
-                    bool at_end = (!L->looping && dur > 0.0f && L->time >= dur);
-                    fire_events_in_range(clip, prev_time, L->time, at_end, state);
-                } else if (L->time < prev_time && L->looping && dur > 0.0f) {
-                    /* Forward wrap. R427: the tail range is end-inclusive so an
-                     * event at exactly et == duration fires (once per loop; the
-                     * [0, time) head range can never reach it). */
-                    fire_events_in_range(clip, prev_time, dur, true, state);
-                    fire_events_in_range(clip, 0.0f, L->time, false, state);
-                }
-            } else {
-                /* R427: reverse playback — fire the events crossed going down. */
-                if (L->time < prev_time) {
-                    /* No wrap: crossed (time, prev] backwards. End-exclusive at
-                     * `prev` (that event fired when crossed into this interval),
-                     * inclusive at `time` (the next frame's range starts below). */
-                    fire_events_in_range(clip, L->time, prev_time, false, state);
-                } else if (L->time > prev_time && L->looping && dur > 0.0f) {
-                    /* Backward wrap through 0/dur: crossed [0, prev) before the
-                     * wrap and [time, dur] after it (end-inclusive so an event
-                     * at et == duration fires; the [0, prev) range can't). */
-                    fire_events_in_range(clip, 0.0f, prev_time, false, state);
-                    fire_events_in_range(clip, L->time, dur, true, state);
-                }
-            }
+        fire_clip_events(clip, prev_time, L->time, L->speed, L->looping,
+                         dt, dur, state);
+        if (two_active) {
+            advance_time_value(&L->queued_time, L->queued_speed,
+                               L->queued_looping, dt, queued_dur);
+            fire_clip_events(queued_clip, queued_prev, L->queued_time,
+                             L->queued_speed, L->queued_looping,
+                             dt, queued_dur, state);
         }
+        bool transition_done = two_active &&
+            (transition_p >= 1.0f ||
+             (L->active && !L->looping && dur > 0.0f && L->time >= dur));
 
         if (L->weight <= 0.0f) {
-            if (layer_has_queued(L) && L->active && !L->looping &&
+            if (transition_done) promote_mask |= 1u << li;
+            if (!two_active && layer_has_queued(L) && L->active && !L->looping &&
                 dur > 0.0f && L->time >= dur) {
                 promote_mask |= 1u << li;
             }
-            if (layer_has_queued(L) && li > 0u && !L->active &&
+            if (!two_active && layer_has_queued(L) && li > 0u && !L->active &&
                 L->layer_blend <= 0.0f) {
                 promote_mask |= 1u << li;
             }
@@ -608,6 +697,27 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         }
         if (clip) clip_sample(clip, L->time, sample_pos, sample_rot,
                               sample_scl, state->bone_count);
+
+        if (two_active && queued_clip) {
+            Vec3 queued_pos[ANIM_BLEND_MAX_BONES];
+            Quat queued_rot[ANIM_BLEND_MAX_BONES];
+            Vec3 queued_scl[ANIM_BLEND_MAX_BONES];
+            memcpy(queued_pos, state->local_positions, bc * sizeof(Vec3));
+            memcpy(queued_rot, state->local_rotations, bc * sizeof(Quat));
+            memcpy(queued_scl, state->local_scales, bc * sizeof(Vec3));
+            clip_sample(queued_clip, L->queued_time, queued_pos, queued_rot,
+                        queued_scl, state->bone_count);
+            for (u32 b = 0; b < state->bone_count; ++b) {
+                sample_pos[b] = vec3_add(
+                    vec3_scale(sample_pos[b], L->transition_weight),
+                    vec3_scale(queued_pos[b], L->queued_transition_weight));
+                sample_rot[b] = quat_nlerp(sample_rot[b], queued_rot[b],
+                                           L->queued_transition_weight);
+                sample_scl[b] = vec3_add(
+                    vec3_scale(sample_scl[b], L->transition_weight),
+                    vec3_scale(queued_scl[b], L->queued_transition_weight));
+            }
+        }
 
         if (state->crossfade.active && state->crossfade.layer_index == li) {
             /* R269 (CORRECTNESS): during the fade L->clip_index is still the
@@ -683,11 +793,12 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             }
         }
 
-        if (layer_has_queued(L) && L->active && !L->looping &&
+        if (transition_done) promote_mask |= 1u << li;
+        if (!two_active && layer_has_queued(L) && L->active && !L->looping &&
             dur > 0.0f && L->time >= dur) {
             promote_mask |= 1u << li;
         }
-        if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
+        if (!two_active && li > 0u && !L->active && L->layer_blend <= 0.0f) {
             if (layer_has_queued(L)) {
                 promote_mask |= 1u << li;
             } else {

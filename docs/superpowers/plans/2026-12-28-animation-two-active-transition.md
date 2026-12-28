@@ -231,12 +231,12 @@ sample_scl[b] = vec3_add(vec3_scale(sample_scl[b], L->transition_weight),
 
 - [ ] **Step 6: 双事件、旧项到尾、dt=0/零duration/负dt与locomotion RED/GREEN**
 
-新增 `animation_two_active_transition_events_and_old_end`：旧clip duration1、常量4、事件 `old_end@1`，新clip duration4、常量8、事件 `new_1@1`，transition_time4。用四项字符串数组捕获顺序。dt=1后断言：
+新增 `animation_two_active_transition_events_and_old_end`：旧clip duration1、常量4、事件 `old_end@1`，新clip duration4、常量8、事件 `new_mid@0.5`（避开半开区间右端点），transition_time4。用四项字符串数组捕获顺序。dt=1后断言：
 
 ```c
 ASSERT_EQ(event_count, 2u);
 ASSERT_STR_EQ(event_names[0], "old_end");
-ASSERT_STR_EQ(event_names[1], "new_1");
+ASSERT_STR_EQ(event_names[1], "new_mid");
 ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.4f, 1e-6f);
 ASSERT_EQ(st.layers[1].clip_index, 1u);
 ASSERT_FLOAT_EQ(st.layers[1].time, 1.0f, 1e-6f);
@@ -245,7 +245,7 @@ ASSERT_FLOAT_EQ(st.layers[1].time, 1.0f, 1e-6f);
 新增 `animation_two_active_transition_zero_duration_and_reverse_dt`：
 
 - transition_time=0先以dt=0调用 `ASSERT_TRUE(isfinite(st.layers[1].queued_transition_priority))` 和 `ASSERT_TRUE(isfinite(st.local_positions[0].e[0]))`，再断言priority=0、输出4、两个time=0和active_count=2，随后以dt=0.1使priority到1、输出8并提升；
-- 独立state旧time=0.5，第二项非loop，transition_time1，dt=-0.25后p=0.25、输出4.4、旧time=0.25、queued_time=0、active_count=2；
+- 独立state在基础层设旧time=0.5，第二项非loop，transition_time1，dt=-0.25后p=0.25、输出4.4、旧time=0.25、queued_time=0、active_count=2；基础层用于隔离非基础层既有layer_blend包络。
 - 同一state将layer weight设0后evaluate 0.25，断言p=0.5、旧time=0.5、queued_time=0.25、weight仍为0且active_count=2；再evaluate 0.5，断言提升后新time=0.75、weight恢复1、active_count=1，dt=0输出8；
 - dt=0在第二项刚激活时输出4、两个time和priority均为0、active_count=2。
 
@@ -326,7 +326,7 @@ git commit -m "feat: add two active animation transition"
 1. 用线性 `1-p/p` 替代shaping：p=0.25时4.4断言RED。
 2. priority使用dt而非fabs：负dt断言RED。
 3. 提升时把新time重置0：0.75断言RED。
-4. 不推进/触发第二项事件：new_1和事件顺序RED。
+4. 不推进/触发第二项事件：new_mid和事件顺序RED。
 5. 旧项到尾不提升：旧到尾用例RED。
 6. 在当前帧事件/采样前提升：旧结尾、事件或4.4输出RED。
 7. 允许第三项覆盖第二项：完整state原子断言RED。

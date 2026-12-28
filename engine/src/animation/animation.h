@@ -56,6 +56,12 @@ typedef struct {
     AnimQueuedClip *queued_tail;
     u32           queued_tail_count;
     u32           queued_tail_capacity;
+    f32           transition_weight;
+    f32           queued_time;
+    f32           queued_transition_priority;
+    f32           queued_transition_weight;
+    f32           queued_transition_time;
+    bool          queued_transition_active;
 } AnimationLayer;
 
 typedef struct {
@@ -109,6 +115,10 @@ void anim_blend_state_destroy(AnimBlendState *state);
 /* ---- Layer operations ---- */
 void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index, f32 speed, bool loop);
 u32 anim_layer_queue_count(const AnimBlendState *state, u32 layer);
+u32 anim_layer_queue_active_count(const AnimBlendState *state, u32 layer);
+bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
+                                 u32 clip_index, f32 speed, bool loop,
+                                 f32 transition_time);
 bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
                            u32 clip_index, f32 speed, bool loop);
 bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
