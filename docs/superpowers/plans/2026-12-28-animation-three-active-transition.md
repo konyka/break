@@ -19,7 +19,7 @@
 - 三项独立time/speed/loop/event/TRS；每次evaluate最多移除一个队首，提升保留第三项全部元数据。
 - zero-weight继续推进；预淡出no-pose推进第二/第三项且不复活，普通顺序FIFO不变。
 - 公开struct布局变化要求整体重编译；两项89项animation、10项locomotion基线及旧golden保持。
-- 新用例只加入现有test_animation/test_anim_locomotion，CTest注册703不变；最终预期animation 95/95、locomotion 10/10。
+- 新用例只加入现有test_animation/test_anim_locomotion，CTest注册703不变；最终预期animation 96/96、locomotion 10/10。
 - 不改资产、GPU、网络或Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；QNX暂停，`#326`未复现、未归因。
 - 每个生产任务独立审查，最后whole-branch审查；Critical/Important必须TDD修复并范围化复审。
 
@@ -198,6 +198,8 @@ static Quat blend_rotation_weighted(Quat base, Quat next,
 
 新增 `animation_three_active_missing_second_still_samples_third`：当前clip0有效、第二项索引99缺失、第三项clip2有效，weights 1/7/1/7/5/7时缺失第二项以seed 0参与，手算64/7；旧实现连第三项也跳过而实际94 PASS+1 FAIL/95。修复为第二项数组始终seed，仅在其clip有效时采样，第三项累计不再依赖第二项lookup；无第三项的两项缺失路径仍输出旧4。提升用例同时锁定第三项speed/loop/trans_time/weight，并以非零dt验证提升后time/priority。
 
+新增 `animation_three_active_missing_third_uses_seeded_pose`：基层位置2、90°Z、scale2，层2当前4/第二8显式identity/scale1，第三项99缺失；weights 1/7/1/7/5/7手算位置22/7、scale12/7和nlerp z/w0.53827497/0.84276928。旧实现跳过第三项贡献而实际95 PASS+1 FAIL/96。修复为third数组始终seed、仅clip有效时采样并无条件累计。
+
 新增 `animation_three_active_zero_weight_and_prefadeout`：
 
 - 正常三项将layer weight设0，推进后断言三项time/priority继续、weight仍0，完成时每次只提升一项。
@@ -230,7 +232,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-three-active \
 git diff --check
 ```
 
-预期 **4/4、95/95、10/10**，CTest注册703。独立Task 1审查重点为真实三项weight/TRS/event、OOM、两次出队、第三项元数据和预淡出。通过后：
+预期 **4/4、96/96、10/10**，CTest注册703。独立Task 1审查重点为真实三项weight/TRS/event、OOM、两次出队、第三项元数据和预淡出。通过后：
 
 ```bash
 git add engine/src/animation/animation.h engine/src/animation/animation.c \
@@ -253,7 +255,7 @@ git commit -m "feat: add three active animation transition"
 - Modify: `docs/Implementation_Status.md`
 
 **Interfaces:**
-- Consumes: Task 1生产SHA、RED/GREEN、focused4/4、animation95/95、locomotion10/10。
+- Consumes: Task 1生产SHA、RED/GREEN、focused4/4、animation96/96、locomotion10/10。
 - Produces: 第 **90** 个delivered“Cry兼容三项活动override transition”；14 open、32 kept和9个合同文档不变，四到八项仍开放。
 
 - [ ] **Step 1: 十类变异分别RED并精确恢复**
@@ -279,7 +281,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-three-active \
   -R '^(test_animation|test_anim_locomotion)$'
 ```
 
-全部恢复后核对生产和Task 1测试diff为0，复跑 **4/4、95/95、10/10**。
+全部恢复后核对生产和Task 1测试diff为0，复跑 **4/4、96/96、10/10**。
 
 - [ ] **Step 2: 合同-only RED**
 

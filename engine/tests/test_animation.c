@@ -3098,7 +3098,46 @@ TEST(animation_three_active_missing_second_still_samples_third)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_three_active_missing_third_uses_seeded_pose)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 4.0f, 2, 0, 0, 2, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 4.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[2], 0u, 4.0f, 8, 0, 0, 8, 0, 0);
+    f32 times[2] = {0.0f, 4.0f};
+    f32 base_rot[2][4] = {
+        {0, 0, 0.70710678f, 0.70710678f},
+        {0, 0, 0.70710678f, 0.70710678f},
+    };
+    f32 identity_rot[2][4] = {{0, 0, 0, 1}, {0, 0, 0, 1}};
+    f32 base_scale[2][4] = {{2, 2, 2, 0}, {2, 2, 2, 0}};
+    f32 unit_scale[2][4] = {{1, 1, 1, 0}, {1, 1, 1, 0}};
+    anim_clip_add_channel(&g_clips[0], 0u, ANIM_PATH_ROTATION, 2u,
+                          times, (const f32 *)base_rot);
+    anim_clip_add_channel(&g_clips[0], 0u, ANIM_PATH_SCALE, 2u,
+                          times, (const f32 *)base_scale);
+    for (u32 i = 1u; i < 3u; ++i) {
+        anim_clip_add_channel(&g_clips[i], 0u, ANIM_PATH_ROTATION, 2u,
+                              times, (const f32 *)identity_rot);
+        anim_clip_add_channel(&g_clips[i], 0u, ANIM_PATH_SCALE, 2u,
+                              times, (const f32 *)unit_scale);
+    }
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 2u, 1u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 2u, 2u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 2u, 99u, 1.0f, false, 1.0f));
+    anim_blend_evaluate(&st, 0.5f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 22.0f/7.0f, 2e-5f);
+    ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 12.0f/7.0f, 2e-5f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.53827497f, 2e-4f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.84276928f, 2e-4f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 2u), 3u);
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(animation_three_active_missing_third_uses_seeded_pose);
     RUN_TEST(animation_three_active_missing_second_still_samples_third);
     RUN_TEST(animation_three_active_weights_times_and_two_step_removal);
     RUN_TEST(animation_three_active_first_completes_before_third);
