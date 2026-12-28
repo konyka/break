@@ -218,7 +218,31 @@ TEST(loco_uses_layers_14_and_15)
     anim_blend_state_destroy(&state);
 }
 
+TEST(loco_apply_clears_queued_clips)
+{
+    init_constant_x_clip(&g_loco_clips[0], 2.0f);
+    init_constant_x_clip(&g_loco_clips[1], 6.0f);
+    AnimLocoSample samples[2] = {{0.0f, 0u}, {4.0f, 1u}};
+    AnimLoco1D loco;
+    ASSERT_TRUE(anim_loco1d_init(&loco, 0u, samples, 2u));
+    AnimBlendState state;
+    anim_blend_state_init(&state, 4u);
+    ASSERT_TRUE(anim_layer_queue_clip(&state, 0u, 0u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&state, 0u, 1u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&state, 1u, 0u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&state, 1u, 1u, 1.0f, false));
+    anim_loco1d_apply(&loco, &state, 1.0f);
+    ASSERT_FALSE(state.layers[0].has_queued_clip);
+    ASSERT_FALSE(state.layers[1].has_queued_clip);
+    ASSERT_EQ(anim_layer_queue_count(&state, 0u), 1u);
+    ASSERT_EQ(anim_layer_queue_count(&state, 1u), 1u);
+    anim_blend_evaluate(&state, 0.0f, g_loco_clips, 2u);
+    ASSERT_FLOAT_EQ(state.local_positions[0].e[0], 2.625f, 1e-5f);
+    anim_blend_state_destroy(&state);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(loco_apply_clears_queued_clips);
     RUN_TEST(loco_blends_walk_and_run);
     RUN_TEST(loco_picks_the_bracketing_pair_of_three_samples);
     RUN_TEST(loco_clamps_below_the_slowest_sample);

@@ -40,6 +40,10 @@ typedef struct {
     u8            joint_enabled[ANIM_BLEND_MAX_BONES];
     bool          looping;
     bool          active;
+    u32           queued_clip_index;
+    f32           queued_speed;
+    bool          queued_looping;
+    bool          has_queued_clip;
 } AnimationLayer;
 
 typedef struct {
@@ -92,6 +96,9 @@ void anim_blend_state_destroy(AnimBlendState *state);
 
 /* ---- Layer operations ---- */
 void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index, f32 speed, bool loop);
+u32 anim_layer_queue_count(const AnimBlendState *state, u32 layer);
+bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
+                           u32 clip_index, f32 speed, bool loop);
 bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
                         u32 clip_index, f32 speed, bool loop,
                         f32 duration);

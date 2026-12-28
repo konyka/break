@@ -101,6 +101,17 @@ static const AnimClip *clip_at(const AnimClip *clips, u32 count, u32 idx) {
     return &clips[idx];
 }
 
+static void clear_queued(AnimationLayer *L) {
+    L->queued_clip_index = 0u;
+    L->queued_speed = 0.0f;
+    L->queued_looping = false;
+    L->has_queued_clip = false;
+}
+
+static bool layer_has_current(const AnimationLayer *L) {
+    return L->active || L->weight > 0.0f;
+}
+
 /* ----------------------------------------------------------------- */
 /* Blend state lifecycle                                             */
 /* ----------------------------------------------------------------- */
@@ -140,6 +151,7 @@ void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
                      f32 speed, bool loop) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
     AnimationLayer *L = &state->layers[layer];
+    clear_queued(L);
     L->disable_multilayer = false;
     L->clip_index = clip_index;
     L->time       = 0.0f;
@@ -154,6 +166,29 @@ void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
      * overwrite the clip_index/time we just set. */
     if (state->crossfade.active && state->crossfade.layer_index == layer)
         state->crossfade.active = false;
+}
+
+u32 anim_layer_queue_count(const AnimBlendState *state, u32 layer) {
+    if (!state || layer >= ANIM_MAX_LAYERS) return 0u;
+    const AnimationLayer *L = &state->layers[layer];
+    return (layer_has_current(L) ? 1u : 0u) +
+           (L->has_queued_clip ? 1u : 0u);
+}
+
+bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
+                           u32 clip_index, f32 speed, bool loop) {
+    if (!state || layer >= ANIM_MAX_LAYERS) return false;
+    AnimationLayer *L = &state->layers[layer];
+    if (L->has_queued_clip) return false;
+    if (!layer_has_current(L)) {
+        anim_layer_play(state, layer, clip_index, speed, loop);
+        return true;
+    }
+    L->queued_clip_index = clip_index;
+    L->queued_speed = speed;
+    L->queued_looping = loop;
+    L->has_queued_clip = true;
+    return true;
 }
 
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight) {
@@ -214,10 +249,12 @@ void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode) {
 
 void anim_layer_stop(AnimBlendState *state, u32 layer) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
-    state->layers[layer].active = false;
-    state->layers[layer].weight = 0.0f;
-    state->layers[layer].layer_blend = 0.0f;
-    state->layers[layer].layer_blend_time = 0.0f;
+    AnimationLayer *L = &state->layers[layer];
+    clear_queued(L);
+    L->active = false;
+    L->weight = 0.0f;
+    L->layer_blend = 0.0f;
+    L->layer_blend_time = 0.0f;
     /* R351: stop must cancel crossfade or fade_done would revive clip_index. */
     if (state->crossfade.active && state->crossfade.layer_index == layer)
         state->crossfade.active = false;
@@ -233,10 +270,20 @@ bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
                         u32 clip_index, f32 speed, bool loop,
                         f32 duration) {
     if (!layer_fade_valid(state, layer, duration)) return false;
-    f32 blend = state->layers[layer].layer_blend;
+    AnimationLayer *L = &state->layers[layer];
+    u32 qclip = L->queued_clip_index;
+    f32 qspeed = L->queued_speed;
+    bool qloop = L->queued_looping;
+    bool qvalid = L->has_queued_clip;
+    f32 blend = L->layer_blend;
     anim_layer_play(state, layer, clip_index, speed, loop);
-    state->layers[layer].layer_blend = blend;
-    state->layers[layer].layer_blend_time = duration;
+    L = &state->layers[layer];
+    L->queued_clip_index = qclip;
+    L->queued_speed = qspeed;
+    L->queued_looping = qloop;
+    L->has_queued_clip = qvalid;
+    L->layer_blend = blend;
+    L->layer_blend_time = duration;
     return true;
 }
 
@@ -363,6 +410,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
     Vec3 sample_pos[ANIM_BLEND_MAX_BONES];
     Quat sample_rot[ANIM_BLEND_MAX_BONES];
     Vec3 sample_scl[ANIM_BLEND_MAX_BONES];
+    u32 promote_mask = 0u;
 
     for (u32 li = 0; li < state->layer_count && li < ANIM_MAX_LAYERS; li++) {
         AnimationLayer *L = &state->layers[li];
@@ -374,6 +422,8 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             L->layer_blend += L->active ? dt / time : -dt / time;
             L->layer_blend = clampf(L->layer_blend, 0.0f, 1.0f);
         }
+        if (!had_pose && L->has_queued_clip)
+            promote_mask |= 1u << li;
         if (!had_pose || L->weight <= 0.0f) continue;
 
         const AnimClip *clip = clip_at(clips, clip_count, L->clip_index);
@@ -520,6 +570,18 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                 state->local_scales[b] = s;
             }
         }
+
+        if (L->has_queued_clip && !L->looping &&
+            dur > 0.0f && L->time >= dur) {
+            promote_mask |= 1u << li;
+        }
+        if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
+            if (L->has_queued_clip) {
+                promote_mask |= 1u << li;
+            } else {
+                L->weight = 0.0f;
+            }
+        }
     }
 
     if (fade_done) {
@@ -537,6 +599,16 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                 L->time = fmodf(L->time, to->duration);
         }
         state->crossfade.active = false;
+    }
+
+    for (u32 li = 0; li < ANIM_MAX_LAYERS; li++) {
+        if (!(promote_mask & (1u << li))) continue;
+        AnimationLayer *L = &state->layers[li];
+        u32 clip_index = L->queued_clip_index;
+        f32 speed = L->queued_speed;
+        bool loop = L->queued_looping;
+        clear_queued(L);
+        anim_layer_play(state, li, clip_index, speed, loop);
     }
 }
 
