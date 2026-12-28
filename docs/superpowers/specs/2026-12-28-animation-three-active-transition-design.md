@@ -94,7 +94,7 @@ weights  = 1/7, 1/7, 5/7
 
 ## 5. 独立时间、事件与TRS采样
 
-三项分别lookup自己的clip/duration，按各自time/speed/loop推进，并使用共享事件helper处理正向、反向、loop-wrap和完整周期。
+三项分别lookup自己的clip/duration，按各自time/speed/loop推进，并使用共享事件helper处理正向、反向、loop-wrap和完整周期。第二项lookup缺失但第三项有效时，第三项仍必须独立采样，缺失第二项以现有override seeded pose参与权重；无第三项时的两项缺失行为保持不变。当前4、缺失第二项seed 0、第三项12且weights 1/7/1/7/5/7时，手算输出 **64/7**。
 
 位置和缩放按三个归一化weight求加权和。旋转采用累计weight归一化的nlerp：加入每项时以 `next_weight/(accumulated_weight+next_weight)` 插值；若累计weight为0且下一项非零，直接取下一项旋转。无第三项时退化为原两项nlerp。手算必须使用分量线性插值后归一化，不得把nlerp误当作角度线性的slerp。
 

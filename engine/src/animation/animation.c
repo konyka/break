@@ -830,15 +830,17 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         if (clip) clip_sample(clip, L->time, sample_pos, sample_rot,
                               sample_scl, state->bone_count);
 
-        if (two_active && queued_clip) {
+        if (two_active && (queued_clip || three_active)) {
             Vec3 queued_pos[ANIM_BLEND_MAX_BONES];
             Quat queued_rot[ANIM_BLEND_MAX_BONES];
             Vec3 queued_scl[ANIM_BLEND_MAX_BONES];
             memcpy(queued_pos, state->local_positions, bc * sizeof(Vec3));
             memcpy(queued_rot, state->local_rotations, bc * sizeof(Quat));
             memcpy(queued_scl, state->local_scales, bc * sizeof(Vec3));
-            clip_sample(queued_clip, L->queued_time, queued_pos, queued_rot,
-                        queued_scl, state->bone_count);
+            if (queued_clip) {
+                clip_sample(queued_clip, L->queued_time, queued_pos, queued_rot,
+                            queued_scl, state->bone_count);
+            }
             for (u32 b = 0; b < state->bone_count; ++b) {
                 sample_pos[b] = vec3_add(
                     vec3_scale(sample_pos[b], L->transition_weight),

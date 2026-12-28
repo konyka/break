@@ -2882,7 +2882,7 @@ TEST(animation_three_active_weights_times_and_two_step_removal)
     }
     ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
     ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 1u, 0.5f, false, 1.0f));
-    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 2u, 0.25f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 2u, 0.25f, true, 1.0f));
     anim_blend_evaluate(&st, 0.5f, g_clips, 3u);
     ASSERT_FLOAT_EQ(st.layers[1].time, 0.5f, 1e-6f);
     ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.25f, 1e-6f);
@@ -2898,12 +2898,20 @@ TEST(animation_three_active_weights_times_and_two_step_removal)
     ASSERT_EQ(st.layers[1].queued_clip_index, 2u);
     ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.25f, 1e-6f);
     ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_speed, 0.25f, 0.0f);
+    ASSERT_TRUE(st.layers[1].queued_looping);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_time, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 1.0f, 0.0f);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
     ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
     anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
     ASSERT_EQ(st.layers[1].clip_index, 2u);
     ASSERT_FLOAT_EQ(st.layers[1].time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].speed, 0.25f, 0.0f);
+    ASSERT_TRUE(st.layers[1].looping);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.375f, 1e-6f);
     anim_blend_state_destroy(&st);
 }
 
@@ -2925,8 +2933,18 @@ TEST(animation_three_active_first_completes_before_third)
     ASSERT_EQ(st.layers[1].queued_clip_index, 2u);
     ASSERT_FLOAT_EQ(st.layers[1].queued_time, 1.0f, 1e-6f);
     ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_speed, 1.0f, 0.0f);
+    ASSERT_FALSE(st.layers[1].queued_looping);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_time, 4.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 0.1f, 1e-6f);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
     ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
+    anim_blend_evaluate(&st, 0.25f, g_clips, 3u);
+    ASSERT_EQ(st.layers[1].clip_index, 1u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 1.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 1.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 0.3125f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
     anim_blend_state_destroy(&st);
 }
 
@@ -3056,7 +3074,32 @@ TEST(animation_three_active_zero_weight_and_prefadeout)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_three_active_missing_second_still_samples_third)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 4.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[2], 0u, 4.0f, 12, 0, 0, 12, 0, 0);
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, 0u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, 99u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, 2u, 1.0f, false, 1.0f));
+    anim_blend_evaluate(&st, 0.5f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.layers[0].queued_tail[0].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 64.0f/7.0f, 1e-5f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 3u);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, 0u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, 99u, 1.0f, false, 1.0f));
+    anim_blend_evaluate(&st, 0.5f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 2u);
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(animation_three_active_missing_second_still_samples_third);
     RUN_TEST(animation_three_active_weights_times_and_two_step_removal);
     RUN_TEST(animation_three_active_first_completes_before_third);
     RUN_TEST(animation_three_active_time_varying_trs_and_events);
