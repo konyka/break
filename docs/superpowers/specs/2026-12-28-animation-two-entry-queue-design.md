@@ -74,7 +74,7 @@ u32 anim_layer_queue_count(const AnimBlendState *state, u32 layer);
 
 1. 当前项 active、非 looping、clip 有效且 duration>0，本帧推进后 time>=duration。
 2. 当前项因 fade-out inactive，layer_blend 已到 0。
-3. 当前项已经 inactive/blend=0 且有待播项（包括在空当前项上后续入队），无需再采样旧项。
+3. 当前项已经 inactive/blend=0 且有待播项，无需再采样旧项。
 
 looping 当前项不自动推进；调用方可 stop/clear 后重新 queue。
 
