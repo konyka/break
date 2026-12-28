@@ -422,9 +422,15 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             L->layer_blend += L->active ? dt / time : -dt / time;
             L->layer_blend = clampf(L->layer_blend, 0.0f, 1.0f);
         }
-        if (!had_pose && L->has_queued_clip)
-            promote_mask |= 1u << li;
-        if (!had_pose || L->weight <= 0.0f) continue;
+        if (!had_pose) {
+            if (L->has_queued_clip) {
+                promote_mask |= 1u << li;
+            } else if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
+                L->weight = 0.0f;
+            }
+            continue;
+        }
+        if (L->weight <= 0.0f && !L->has_queued_clip) continue;
 
         const AnimClip *clip = clip_at(clips, clip_count, L->clip_index);
         f32 dur = clip ? clip->duration : 0.0f;
@@ -469,6 +475,18 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                     fire_events_in_range(clip, L->time, dur, true, state);
                 }
             }
+        }
+
+        if (L->weight <= 0.0f) {
+            if (L->has_queued_clip && L->active && !L->looping &&
+                dur > 0.0f && L->time >= dur) {
+                promote_mask |= 1u << li;
+            }
+            if (L->has_queued_clip && li > 0u && !L->active &&
+                L->layer_blend <= 0.0f) {
+                promote_mask |= 1u << li;
+            }
+            continue;
         }
 
         /* Seed the scratch buffer for bones the clip won't address.
@@ -571,7 +589,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             }
         }
 
-        if (L->has_queued_clip && !L->looping &&
+        if (L->has_queued_clip && L->active && !L->looping &&
             dur > 0.0f && L->time >= dur) {
             promote_mask |= 1u << li;
         }
