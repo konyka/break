@@ -265,3 +265,11 @@ Task 1五个新用例在旧8层实现上全部RED，最终直接animation **56/5
 初始化值为层0 **0**、层1–15 **1**；层0求值不乘该字段，其他层使用 `clamp(weight,0,1) * additive_weight`，override和additive路径都生效。直接姿态断言覆盖 **4.5** 的override与 **5** 的additive，crossfade为 **1.5/2**；play/stop保持0.25。公开定长struct新增字段，所有树内和外部调用方必须整体重编译；默认1与层0豁免使旧行为和两个golden哈希不变。
 
 Task 2七类变异（第4类双向）均RED并精确恢复，最终focused **4/4 PASS**、直接animation **61/61**。本项只交付独立单位区间乘子；**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的二值multilayer门控
+
+`d26b0bd0afc668cc51838cf957cd37d9f68bda46` 为每层增加固定 `bool disable_multilayer` 和 `anim_layer_set_multilayer_disabled`。有效层 **0–15** 仅修改目标层；NULL或非法层原子失败。初始化全部为 **false**，只有层0的flag控制层1–15，其他层flag不影响权重。公开定长struct再次变化，所有树内和外部调用方必须整体重编译。
+
+层0基础层保留，非基础层在additive-weight乘法后接受0/1门控，override与additive共用。手算场景在允许、禁用、恢复时分别为override **5/4/5**、additive **6/4/6**，并与layer/additive weight、mask和crossfade组合。play重置目标flag，stop和crossfade保持；crossfade中点/完成后为 **6/8**。Task 2八类变异（第4类双向）均RED并恢复，最终focused **4/4 PASS**、直接animation **64/64**，默认输出和两个旧golden不变。
+
+本项不交付**多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分或完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -18512,6 +18512,26 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Task 3 whole-branch审查**：独立终审发现1个Minor历史措辞问题，`9f2a3fd41205b94e14f6e795264f6ec1c6adaf94` 明确whole-branch/Task 1 BASE与Task 1生产/Task 2 BASE后，scoped复审零finding；生产代码不变。最终HEAD archive/clean实测见下节，不把临时报告路径当作持久证据。
 - **持续开放**：本项只交付独立有限单位区间additive weight；**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。
 
+## Cry兼容二值multilayer门控（2026-12-28）
+
+- **范围与提交**：Task 1 BASE为 `e81268111f2512d9ca698dcaf99c727de9e92507`，Task 1生产HEAD及Task 2 BASE为 `d26b0bd0afc668cc51838cf957cd37d9f68bda46`，Task 1审查无问题；新增 `AnimationLayer.disable_multilayer` 与 `anim_layer_set_multilayer_disabled`。Task 2只执行八类变异（第4类双向）、合同和第84行文档同步，最终不保留生产或Task 1测试差异。
+- **字段、API与原子性**：字段紧随 `additive_weight`，全部16层默认 **false**。有效层 **0–15** 及重复写入只修改目标层；NULL、层16/17/`UINT32_MAX` 返回 `false` 且完整状态逐字节不变。其他层可以保存flag，但只有层0参与门控。
+- **初始化、求值与组合**：非基础层在clamp后layer weight与additive weight乘法之后再乘二值0/1门控，override和additive共用；层0基础姿态不乘。底层4、上层样本8、两种weight均0.5时，override为 **5→4→5**，additive为 **6→4→6**。mask和crossfade结果继续与门控组合。
+- **生命周期与兼容性**：play重置目标层flag为false，stop及gradual/instant crossfade保持；crossfade from/to共用目标层当前flag，中点/完成后的基础姿态为 **6/8**。公开 `AnimationLayer`/`AnimBlendState` 固定布局变化，所有调用方必须整体重编译；默认false保持旧行为和两个golden哈希。
+- **Task 1 RED/GREEN**：三个新用例先在缺字段和setter符号时得到编译RED；最小实现后四项focused **4/4 PASS**、直接animation **64/64**，61个旧用例及旧golden保持通过。
+- **变异1——init默认true**：仅把初始化默认值改为true。CTest失败，直接 **58 PASS + 6 FAIL / 64**；`:1732` 默认值首先RED，另有五个旧姿态断言RED。两个旧golden因play重置flag而保持GREEN，不写成golden RED。恢复false后diff为0。
+- **变异2——层0也执行门控**：仅删除门控的 `li > 0u` 条件。直接 **62 PASS + 2 FAIL / 64**；`:1774` 的override基础层4被屏蔽为0，`:1818` 的crossfade中点6也变为0。恢复条件后diff为0。
+- **变异3——evaluate完全忽略门控**：仅删除求值门控。直接 **62 PASS + 2 FAIL / 64**；`:1774` 的禁用后override 4/5断言和`:1818` 的6/8断言RED。恢复门控后diff为0。
+- **变异4——两条求值路径分别漏门控**：override-only方向只对 `ANIM_BLEND_OVERRIDE` 门控，直接 **63 PASS + 1 FAIL / 64**，`:1790` 的additive禁用后4/6断言RED（实际6）。精确恢复后，additive-only方向只对 `ANIM_BLEND_ADDITIVE` 门控，直接 **62 PASS + 2 FAIL / 64**，`:1774` 的override 4/5与`:1818` 的crossfade 6/8断言RED。恢复共享门控后diff为0。
+- **变异5——错用当前层flag**：仅把 `state->layers[0].disable_multilayer` 改为 `L->disable_multilayer`。直接 **62 PASS + 2 FAIL / 64**；其他层flag隔离的前置5.0断言仍通过，随后层0控制的`:1774`与`:1818` RED。恢复层0读取后diff为0。
+- **变异6——play不重置**：仅删除 `anim_layer_play` 的flag重置。直接 **63 PASS + 1 FAIL / 64**，`:1809` 的重新play后false断言RED。恢复重置后diff为0。
+- **变异7——stop临时重置false**：仅在 `anim_layer_stop` 增加flag清零。直接 **63 PASS + 1 FAIL / 64**，`:1807` 的stop后true断言RED。删除临时清零后diff为0。
+- **变异8——setter同时写另一层**：setter额外写 `(layer+1)%16` 的flag。直接 **62 PASS + 2 FAIL / 64**，`:1739` 的逐字节expected `memcmp` 首先检出跨层写入，`:1770` 的隔离姿态也RED。恢复只写目标层后diff为0。
+- **恢复后GREEN**：每项各自恢复均核对 `animation.c` SHA-256为 `03d4f6d16cea427c1361a43a6ade31744287eb8299074bce462b3e2f45a892d6`，`animation.h` 与 `test_animation.c` 也保持Task 1哈希且Git diff为0。最终构建 `test_animation`、`test_anim_locomotion`、`test_public_api_cpp20`、`core_app`，focused **4/4 PASS**，直接animation **64 passed, 0 failed, 64 total**；仅见既有Lua `tmpnam` 链接警告。
+- **Step 2合同-only RED**：按brief的 `git log -G` 命令得到 `d26b0bd0`。只给 `test_status_ledger.py` 增加 `('d26b0bd0', 'Cry兼容二值multilayer门控')` 后，直接运行实际exit 1，唯一finding为缺该交付行；输出 **83 delivered + 14 open + 32 kept + 9 documents + 1 finding**。
+- **Step 3合同GREEN**：同步八份当前文档后，树半实际 **84 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半实际 **84 rows + 0 findings**；`git diff --check` 通过，生产与Task 1测试diff为0。
+- **持续开放**：本项只交付单基础clip二值门控；**多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。本Task 2未运行完整CTest、sanitizer、fuzz、archive或远端验收，不预写这些结果。
+
 ## Additive weight推送与远端收据（2026-12-28）
 
 - **普通集成与最终本地验证**：逐任务审查通过；whole-branch终审唯一Minor历史措辞问题由 `9f2a3fd41205b94e14f6e795264f6ec1c6adaf94` 修复并scoped复审关闭，最终零finding。生产锚为 `755268d38ac79bea4b4ea2bd71cd4f300c4839bf`，本地验证文档为 `c459cefb9b7063f0ced1facd4d12a463a7282a1c`，最终HEAD为 `9f2a3fd4`。最终HEAD archive `core_app` 构建成功、compat/config注册 **0**；同HEAD clean nested-`r` 构建成功，compat/config实际 **2/2 PASS（196.28秒）**。完整本地证据为ASan/UBSan/显式LSan **4/4**、TSan **2/2**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（722.05秒）**、fuzz **37/37**、七项合同 **7/7（200.43秒）** 和台账 **83 delivered + 14 open + 32 kept，0 findings**。

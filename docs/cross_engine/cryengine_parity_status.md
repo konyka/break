@@ -91,6 +91,7 @@
 | Cry兼容16层CPU动画混合容量 | `7f2f1c39` | `engine/src/animation/animation.h` | `#define ANIM_MAX_LAYERS        16` | `test_animation` |
 | Cry兼容整层关节遮罩 | `b89a83e5` | `engine/src/animation/animation.h` | `anim_layer_set_all_joints_enabled` | `test_animation` |
 | Cry兼容单位区间additive weight | `755268d3` | `engine/src/animation/animation.h` | `anim_layer_set_additive_weight` | `test_animation` |
+| Cry兼容二值multilayer门控 | `d26b0bd0` | `engine/src/animation/animation.h` | `anim_layer_set_multilayer_disabled` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -135,6 +136,8 @@
 Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan。默认全部目标构建成功（**80.62秒**），brief全部31个显式fuzz相关目标构建成功（**28.09秒**）；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（722.05秒）**，独立fuzz **37/37 PASS（6.92秒）**，七项合同 **7/7 PASS（200.43秒）**。四个SKIP仍为D3D12依赖门及三个core_app NM能力合同，不计执行PASS。whole-branch自审未发现Critical/Important/Minor，未保留生产或功能测试改动。最终tree/Git台账、source encoding、diff、文档提交和精确HEAD archive/clean实际结果见 `.superpowers/sdd/2026-12-28-animation-additive-weight/task-3-report.md`，未执行结果不预写。原始数值parity、FIFO、多动画队列、完整五因子权重链、动态参考差分、255以上关节、多平台真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，长期goal不complete。
 
 Additive weight推送与远端证据补充（2026-12-28）：最终HEAD `9f2a3fd41205b94e14f6e795264f6ec1c6adaf94` 普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（202.27秒）**；最终HEAD archive `core_app` 构建成功、所选合同注册0，clean nested-`r` compat/config **2/2 PASS（196.28秒）**。主CI `52185768791` 为 `completed/success`，精确 **25 success + 3 skipped + 0 cancelled + 0 failure**；Windows D3D12 `52185768740` 和Proton `52187260811` 成功且合同/收据步骤实际完成。macOS Snowflake `161373576153` 虽success，但Snowflake checkout/build/socket/identity/fuzz步骤全skipped，远端Snowflake仍NOT RUN；Metal/iOS构建合同成功不冒充additive weight专用真实GPU验收，该SHA未触发QUIC。原始越界数值、完整五因子权重链、FIFO/多动画队列、QNX、`#326` 和完整CryENGINE parity保持开放。
+
+证据补充（2026-12-28）：`d26b0bd0afc668cc51838cf957cd37d9f68bda46` 交付每层 `bool disable_multilayer` 与 `anim_layer_set_multilayer_disabled`。全部层默认false，有效层0–15只写目标层，NULL或非法层原子失败；只有层0 flag在additive-weight乘法后屏蔽层1–15，基础层保留，其他层flag隔离。真实override **5→4→5**、additive **6→4→6**，play重置目标flag，stop/crossfade保持，crossfade中点/完成后 **6/8**。公开定长struct须整体重编译，默认行为和两个旧golden不变。Task 1 focused **4/4**、direct **64/64**；Task 2八类变异（第4类双向）均RED并精确恢复，恢复后再次为 **4/4** 与 **64/64**。默认true孤立变异的两个旧golden因play重置而GREEN，未伪记为golden RED。合同-only RED实际exit 1，唯一finding为缺本交付行，输出 **83 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **84 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **84 rows + 0 findings**，`git diff --check` 通过。多基础动画分数汇总、from/to独立flags、任意浮点multilayer、动态blending、transition/FIFO与多动画队列、动态参考差分和完整CryAnimation/CryENGINE parity继续开放。
 
 ## 仍开放
 

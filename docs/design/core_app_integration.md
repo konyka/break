@@ -3697,3 +3697,11 @@ BANM/BSCN分别接受255/254并拒绝256/255；glTF保留源Scene、告警、Ske
 层0初始化为 **0** 且求值不乘，层1–15初始化为 **1** 并在现有clamp后的layer weight上乘算，override和additive均覆盖。手算姿态为 **4.5/5**，crossfade为 **1.5/2**；play、stop和crossfade保持0.25。公开 `AnimationLayer`/`AnimBlendState` 布局变化要求core_app及所有树内/外部调用方整体重编译；`test_public_api_cpp20` 和 `core_app` 均重新构建，旧golden不变。本切片没有新增core_app CLI、资产配置或动态分配，也不表示正式关卡已使用该乘子。
 
 Task 2七类变异（第4类双向）均RED并精确恢复，恢复后包含core_app locomotion生命周期的focused **4/4 PASS**、直接animation **61/61**。**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：二值multilayer门控的core_app重编译边界
+
+最终生产 `d26b0bd0afc668cc51838cf957cd37d9f68bda46` 在 `AnimationLayer.additive_weight` 后增加 `bool disable_multilayer`，并新增 `anim_layer_set_multilayer_disabled`。全部层默认false；有效层 **0–15** 只写目标层，NULL或非法层返回false且完整状态不变。只有层0 flag屏蔽层1–15，层0基础层和其他层自身flag均不改变其权重。
+
+真实override/additive姿态在允许、禁用、恢复时为 **5/4/5** 与 **6/4/6**，门控位于additive-weight乘法之后，并与mask和crossfade组合。play重置目标flag，stop/crossfade保持；crossfade中点/完成后基础姿态为 **6/8**。公开struct布局变化要求core_app及全部树内/外部调用方整体重编译；`test_public_api_cpp20` 和 `core_app` 均已重新构建。本切片没有新增core_app CLI、资产配置、动态分配或正式关卡接线。
+
+Task 2八类变异（第4类双向）均RED并精确恢复，恢复后包含core_app locomotion生命周期的focused **4/4 PASS**、直接animation **64/64**，默认行为和两个旧golden不变。**多基础动画分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

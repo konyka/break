@@ -2154,3 +2154,11 @@ BANM/BSCN接受255/254并严格拒绝256/255；glTF对更多源关节继续保�
 层0默认 **0** 且不乘，层1–15默认 **1** 并与clamp后的现有weight相乘，override/additive都生效。真实手算姿态为 **4.5/5**，crossfade为 **1.5/2**，play/stop保持0.25；公开struct布局变化要求整体重编译，默认行为和旧golden不变。Task 2七类变异（第4类双向）均RED并恢复，最终focused **4/4 PASS**、直接animation **61/61**。
 
 仍开放的是**原始越界/NaN/±Inf数值parity、每层FIFO/多动画队列、完整五因子权重链（含全局multilayer、动态blending和transition）、动态参考差分及完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层、完整权重链或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭Cry兼容二值multilayer门控缺口
+
+最终生产 `d26b0bd0afc668cc51838cf957cd37d9f68bda46` 增加每层 `bool disable_multilayer` 和 `anim_layer_set_multilayer_disabled`，只关闭单基础clip下缺少二值multilayer开关的窄缺口。全部层默认false；层 **0–15** 的成功调用只写目标层，NULL、层16及更大索引原子拒绝。只有层0 flag控制层1–15，其他层flag被存储但不参与门控。
+
+层0基础层始终保留，override/additive在additive-weight乘法后共同接受0/1门控；真实结果为 **5→4→5** 和 **6→4→6**。play重置目标flag，stop/crossfade保持，crossfade中点/完成后为 **6/8**。公开struct变化要求整体重编译，默认行为和旧golden不变。Task 2八类变异（第4类双向）均RED并恢复，最终focused **4/4 PASS**、直接animation **64/64**。
+
+仍开放的是**多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分及完整CryAnimation/CryENGINE parity**；本项不声称完整虚拟层、完整权重链或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
