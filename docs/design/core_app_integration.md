@@ -3735,3 +3735,9 @@ Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、animat
 `9bf9ffd8fe103489ab3098eff21495544b0d6a12` 只在动画FIFO成功超过16项后增加WARN诊断，不改变core_app CLI、资产、正式关卡接线、网络或队列所有权。`core_app`、公开C++20 API和core_app locomotion已整体重编译并通过；最终focused **4/4 PASS**、animation **83/83**、locomotion **9/9**。
 
 第16项静默，17项起每次成功追加一条WARN；失败入队不告警，129项无ERROR/FATAL或新容量限制。Break不持有Cry模型路径，资源路径前缀不在本项交付内。八项活动执行窗口、复杂flags、独立transition、deferred queue和完整parity仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：两项活动transition的core_app重编译边界
+
+`ea62175676b1b1fac10ce0459203a0fc0c1d6fcb` 扩展公开 `AnimationLayer`/`AnimBlendState` 布局，新增两项活动override transition及查询API。core_app、公开C++20 API和core_app locomotion均已整体重编译并通过；最终focused **4/4 PASS**、animation **88/88**、locomotion **10/10**。动态FIFO所有权不变，没有新增core_app CLI、资产、正式关卡或网络接线。
+
+新路径只覆盖库内两项override活动，完整八项活动窗口、additive、复杂flags和deferred queue未交付；fade/crossfade冲突在首切片显式拒绝，不宣称Cry完整组合行为。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

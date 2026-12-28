@@ -247,3 +247,15 @@ Task 1缺字段/类型编译RED后，存储阶段取得 **80/80**；新增推进
 无告警实现先取得 **82 PASS + 1 FAIL / 83** 行为RED，实现后focused **4/4 PASS**、animation **83/83**、locomotion **9/9**。四类变异分别覆盖16项误告警、18项不重复、OOM前误告警和129项额外ERROR，均RED并精确恢复；独立审查Minor由 `b0bdd8291c89524a4fbb1956772e5d52e9d2be9b` 将既有17项测试也改为无条件清理并复审关闭。
 
 本项已关闭超16项性能告警；**模型资源路径前缀、八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容两项活动override transition
+
+最终生产 `ea62175676b1b1fac10ce0459203a0fc0c1d6fcb` 新增 `anim_layer_queue_transition` 和 `anim_layer_queue_active_count`，并在 `AnimationLayer` 尾部增加当前/第二项transition weight、第二项time/priority/trans_time和活动标志。空层首项立即play，第二项在无顺序待播/tail、override、有pose且无同层crossfade时立即活动；普通顺序队列count2/active1，双活动为2/2。
+
+第二项priority按 `fabs(dt)/trans_time` 增长并夹取[0,1]，负time默认1秒，0使用0.0001下限。原始权重1-p/p经Cry shaping和归一化；旧4新8在p=0.25/0.5/1时输出 **4.4/6/8**。两项独立time/speed/loop和事件，随后以权重混合override TRS，再进入既有层权重路径。当前帧事件/采样后，p完成或旧项到尾才提升，新项保留queued_time。
+
+活动期间第三项、同层fade/crossfade和additive切换原子拒绝；拒绝同层crossfade前不得提交其他层旧fade。play/stop/locomotion清完整活动状态。weight=0仍推进时间/priority，无pose weight残留不能激活。
+
+TDD取得缺API/字段编译RED和激活后 **84 PASS + 3 FAIL / 87**、locomotion **9 PASS + 1 FAIL / 10** 行为RED；修复后animation **87/87**、locomotion **10/10**。审查补测增加时间变化TRS（位置7、缩放1.5、45°Z）、第二项正/反loop-wrap和其他层crossfade原子性；完整周期now==prev事件缺失由 `a247d3c49dfe263a26fbcd49da04e9f5f0f14ce3` 修复，最终animation **88/88**、focused **4/4 PASS**。九类Task 2变异均RED并恢复。
+
+本项只交付两项override活动。**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

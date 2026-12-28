@@ -978,6 +978,12 @@ typedef struct {
     AnimQueuedClip *queued_tail;
     u32    queued_tail_count;
     u32    queued_tail_capacity;
+    f32    transition_weight;
+    f32    queued_time;
+    f32    queued_transition_priority;
+    f32    queued_transition_weight;
+    f32    queued_transition_time;
+    bool   queued_transition_active;
 } AnimationLayer;
 
 typedef struct {
@@ -1010,11 +1016,13 @@ typedef struct {
 
 `9bf9ffd8` 在动态尾队列成功追加后按完整逻辑条数执行 `count>16` 告警：第16项静默，第17、18…项各一条参考文本WARN；OOM、溢出和非法调用不告警，129项成功且不增加ERROR/FATAL或新容量限制。真实LogSink验证17..129共 **113** 条WARN和最后129条消息。模型资源路径前缀不在本项交付内。
 
+`ea621756` 新增 `anim_layer_queue_transition` 和 `anim_layer_queue_active_count`，交付最多两项同时活动的override clip。第二项立即活动并独立推进time/event，priority按fabs(dt)、负/零trans time规则和Cry shaping计算，手算4.4/6/8；双TRS采样后，p完成或旧项到尾提升且保留新time。普通顺序待播不计active_count，第三项、additive、无pose和冲突fade/crossfade原子拒绝，play/stop/locomotion清理。完整周期事件修复为 `a247d3c4`。
+
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **83/83**、locomotion **9/9**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类动态FIFO变异、三项审查补测变异和四类FIFO告警变异均RED并精确恢复。**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
+**当前单元测试：** `tests/test_animation.c` **88/88**、locomotion **10/10**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异和九类两项活动transition变异均RED并精确恢复。两项override活动已交付；**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）

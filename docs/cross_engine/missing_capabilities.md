@@ -2196,3 +2196,11 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 真实LogSink验证16/17/18阈值、OOM与计数溢出静默、恢复后重试、17..129共 **113** 条WARN和最后129条消息。无生产告警时取得 **82 PASS + 1 FAIL / 83** RED，实现后focused **4/4 PASS**、animation **83/83**、locomotion **9/9**；四类变异均RED并精确恢复。
 
 本项只关闭超16项性能告警，未交付Cry模型资源路径前缀。**八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭两项活动override transition子集
+
+`ea62175676b1b1fac10ce0459203a0fc0c1d6fcb` 将此前完全缺少同时活动动画的缺口收窄为两项override实现。第二项立即活动，priority按Cry公式推进，原始1-p/p权重经shaping；两项独立time/event/TRS采样，旧4新8得到4.4/6/8。旧项到尾或p完成后保留新time提升。
+
+普通顺序FIFO不变，active_count区分待播与活动。第三项、additive、无pose及冲突fade/crossfade原子拒绝；play/stop/locomotion清理。非零time TRS、第二项loop/reverse-wrap、完整周期事件和其他层crossfade顺序均有直接回归，完整周期修复为 `a247d3c49dfe263a26fbcd49da04e9f5f0f14ce3`。最终focused **4/4 PASS**、animation **88/88**、locomotion **10/10**，九类变异均RED后恢复。
+
+仍开放：**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

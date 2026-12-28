@@ -305,3 +305,11 @@ play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留完整F
 `9bf9ffd8fe103489ab3098eff21495544b0d6a12` 在动态FIFO成功追加后按完整逻辑条数执行 `count>16`：16项静默，17项起每次成功追加一条WARN；OOM、溢出和非法调用不告警，129项仍成功且不增加ERROR/FATAL。消息保留Cry参考文本和实际条数，不改变容量、求值或所有权。
 
 真实LogSink验证17..129共 **113** 条WARN、OOM后重试和最后129条消息。最终focused **4/4 PASS**、animation **83/83**、locomotion **9/9**；四类变异均RED后恢复。模型资源路径前缀未伪造，八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue和完整parity继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的两项活动override transition
+
+`ea62175676b1b1fac10ce0459203a0fc0c1d6fcb` 提供两项同时活动的clip及 `anim_layer_queue_transition/active_count`。第二项无delay立即活动，priority使用fabs(dt)、负/零trans time规则和Cry shaping；手算输出4.4/6/8。两项独立time/event/TRS采样，p完成或旧到尾后保留新time提升，普通顺序待播不计活动。
+
+第三项、additive、无pose和同层fade/crossfade冲突原子拒绝，play/stop/locomotion清理。最终focused **4/4 PASS**、animation **88/88**、locomotion **10/10**；覆盖非零time TRS、正/反loop-wrap、完整周期事件和九类变异。
+
+本项不关闭完整八项窗口：**三到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue和完整parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
