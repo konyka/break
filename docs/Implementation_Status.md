@@ -18672,3 +18672,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **四类变异**：`>16` 改 `>=16` 在第16项静默断言RED；只在count==17告警在第18项次数断言RED；把告警移到grow前并用原条数加一在OOM静默断言RED；count>128额外LOG_ERROR在129项error_count断言RED。每项实际均为 **82 PASS + 1 FAIL / 83**，恢复后focused **4/4**、animation **83/83**、locomotion **9/9**，Git临时diff为0。
 - **合同**：合同-only RED唯一finding为缺 `9bf9ffd8` 行，输出 **87 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **88 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **88 rows + 0 findings**，`git diff --check`通过。
 - **验证边界**：完整普通CTest、sanitizer、TSan、fuzz、archive/clean和远端验收由Task 3执行，不预写。**模型资源路径前缀、八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。
+
+## FIFO告警完整本地门禁与全分支终审（2026-12-28）
+
+- **Sanitizer**：Clang **23.1.6**；ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**，TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan。
+- **完整普通回归**：默认全部目标构建成功；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（720.09秒）**。SKIP为D3D12依赖门和三个core_app NM能力合同，不计执行PASS。
+- **Fuzz与合同**：独立fuzz树31个显式目标构建成功，fuzz **37/37 PASS（6.97秒）**；七项合同 **7/7 PASS（204.96秒）**，compat **49.65秒**、config **200.16秒**。台账 **88 delivered + 14 open + 32 kept + 9 documents，0 findings**，source encoding **5416 files PASS**。
+- **Whole-branch终审**：独立审查 `6f7fc1da..f65f45d3` 无Critical/Important/Minor，确认成功出口告警、真实LogSink、失败清理、旧断言保留、模型路径差异和开放边界。
+- **后续边界**：精确文档HEAD archive/clean、合并复验和远端结果由本文文末收据补录，未执行结果不预写。模型资源路径前缀、八项活动执行窗口、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity继续开放，长期goal不complete。

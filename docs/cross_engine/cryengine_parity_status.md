@@ -177,6 +177,8 @@ Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显
 
 FIFO超16项告警证据补充（2026-12-28）：`9bf9ffd8fe103489ab3098eff21495544b0d6a12` 在动态尾队列成功提交后按完整逻辑条数执行 `count>16`，第16项静默，第17、18…次成功入队各一条参考文本WARN；OOM、计数/字节溢出、NULL和非法层失败保持静默。129项全部成功且没有额外ERROR/FATAL、拒绝或移除。真实LogSink验证17..129共 **113** 条WARN、最后消息129、OOM后重试和溢出静默；无生产告警时实际 **82 PASS + 1 FAIL / 83** RED，实现后focused **4/4 PASS**、animation **83/83**、locomotion **9/9**。四类变异分别为16项误告警、18项未重复、OOM前误告警和129项额外ERROR，均 **82 PASS + 1 FAIL / 83** 并精确恢复。独立审查无Critical/Important，失败路径清理Minor由 `b0bdd8291c89524a4fbb1956772e5d52e9d2be9b` 修复并复审关闭。模型资源路径前缀未伪造，八项活动执行窗口、复杂flags、独立transition、deferred queue和完整parity保持开放。
 
+FIFO告警 Task 3完整门禁补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无诊断且未关闭LSan。默认全部目标构建成功；普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（720.09秒）**，fuzz **37/37（6.97秒）**，七项合同 **7/7（204.96秒）**，compat/config分别 **49.65/200.16秒**。Whole-branch独立终审 `6f7fc1da..f65f45d3` 无finding；archive/clean、合并复验和远端结果由随后收据补录，未执行结果不预写。模型路径前缀、八项活动窗口、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
