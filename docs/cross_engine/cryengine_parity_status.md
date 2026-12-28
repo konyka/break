@@ -150,6 +150,8 @@ Task 2九类变异（第7类override-only/additive-only双向，第8类play、fr
 
 Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan；ASan/TSan配置分别 **5.76/5.93秒**、目标构建分别 **19.26/0.93秒**。默认全部目标构建成功（**80.55秒**），独立fuzz树配置 **5.63秒**、brief全部31个显式目标构建成功（**28.49秒**）。未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（724.63秒）**，独立fuzz **37/37 PASS（7.06秒）**，七项合同 **7/7 PASS（181.98秒）**，其中compat **50.58秒**、config **181.97秒**。四个SKIP仍为D3D12依赖门及三个core_app NM能力合同，不计执行PASS；仅见既有Lua `tmpnam`链接警告。whole-branch自审未发现Critical/Important/Minor，未保留生产或功能测试改动。最终tree/Git台账、source encoding、diff、文档提交和精确HEAD archive/clean实际结果见 `.superpowers/sdd/2026-12-28-animation-layer-blend-envelope/task-3-report.md`，未执行结果不预写。**基础层fade、负duration、per-animation transition、多动画FIFO与到零队列移除、动态参考差分、QNX、`#326` 和完整CryAnimation/CryENGINE parity**保持开放，长期goal不complete。
 
+Layer blend包络推送与远端证据补充（2026-12-28）：最终HEAD `cfd19fb29a3aae1c768ae69c6a1b09f94a13ba7e` 普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（179.78秒）**；最终HEAD archive `core_app` 构建成功、所选合同注册0，clean nested-`r` compat/config **2/2 PASS（191.58秒）**。主CI `52213940193` 为 `completed/failure`，精确 **22 success + 3 skipped + 3 cancelled + 0 failure job**；macOS Cocoa+MoltenVK `161464047071`、iOS `161464047112` 和Snowflake `161464047118` 均零步骤取消，相关验收NOT RUN。Windows D3D12 `52213940114` 与Proton `52215906715` 成功且合同/收据步骤实际完成，但不冒充layer blend专用真实GPU验收；该SHA未触发QUIC。基础层fade、负duration、transition/FIFO、QNX、`#326` 和完整CryENGINE parity保持开放。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
