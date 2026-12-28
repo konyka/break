@@ -141,6 +141,7 @@ DELIVERED = (
     ('755268d3', 'Cry兼容单位区间additive weight'),
     ('d26b0bd0', 'Cry兼容二值multilayer门控'),
     ('22fb2500', 'Cry兼容线性layer blend包络'),
+    ('4db9474d', 'Cry兼容两项顺序动画队列'),
 )
 OPEN = (
     'editor 的 aspect 接线',

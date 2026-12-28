@@ -215,3 +215,13 @@ NULL或层16及更大索引返回 `false`，在写入前拒绝并保持整个 `A
 旧入口保持即时语义：play设blend=1/time=0，stop设0/0，fresh-layer crossfade仅在blend≤0时设1/0而保留进行中的正blend，locomotion按active同步1/0并清time。新增字段改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，所有树内和外部调用方必须整体重编译；旧调用方无需手工初始化新字段，默认输出和两个旧golden不变。
 
 Task 2九类变异（第7类override-only/additive-only双向，第8类play、fresh-crossfade、locomotion分别）均取得RED并精确恢复；恢复后focused **4/4 PASS**、直接animation **68/68**、locomotion **8/8**。仍开放的是**基础层fade、负duration、per-animation transition、多动画FIFO与到零后的队列移除、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容两项顺序动画队列
+
+最终生产 `4db9474d6242617b9db76bea57bd7e3c7329f10d` 在 `AnimationLayer.active` 后增加 `queued_clip_index`、`queued_speed`、`queued_looping` 和 `has_queued_clip`，公开 `anim_layer_queue_clip`/`anim_layer_queue_count`。有效层为 **0–15**；NULL或非法层入队返回false、count返回0。当前项按 `active || weight>0` 判定，count仅为当前项0/1加待播项0/1，因此只可能是 **0/1/2**。空层首次入队复用play立即启动，第二次保存clip/speed/loop，第三次返回false且完整状态逐字节不变；clip索引沿用play的延迟lookup，不在入队时验证。
+
+looping当前项保持待播项；非循环到尾时，旧clip的事件、采样和混合先完成，现有全局crossfade fade-done随后完成，最后才取出并清空待播元数据并复用play。新当前项time=0、layer_blend=1/time=0，保留既有weight/additive weight，重置multilayer flag并取消同层旧crossfade；新姿态从下一次evaluate开始可见。fade-out到零时有待播项则推进，无待播项则最后采样后weight=0、count=0，后续旧clip time冻结。
+
+play/stop清除目标层待播项，fade-in/fade-out/clip-crossfade保留，locomotion覆盖层对时清除二者，init/destroy清零。四个字段再次改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，所有树内和外部调用方必须整体重编译；没有动态分配，默认旧输出和两个旧golden哈希不变。
+
+Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、直接animation **72/72**、locomotion **9/9**。仍开放的是**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

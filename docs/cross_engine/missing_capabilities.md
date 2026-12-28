@@ -2170,3 +2170,11 @@ BANM/BSCN接受255/254并严格拒绝256/255；glTF对更多源关节继续保�
 求值以 `time=max(duration,0.00001)` 更新 `clamp(blend±dt/time,0,1)`，零duration在dt=0不变、正dt到端点。手算验证fade-in **4/5/6/8**、fade-out **7/6**、中途恢复 **0.75/7**、clip-crossfade **9.25→4** 和零duration additive **6→4**。layer/additive weight之后乘layer blend，再由multilayer门控屏蔽，override/additive共用；层0不参与包络。旧play/stop、fresh crossfade和locomotion均迁移到即时1/0与time=0，默认输出和两个旧golden保持。
 
 Task 2九类变异（第7类双向，第8类play、fresh-crossfade、locomotion分别）均RED并精确恢复，最终focused **4/4 PASS**、animation **68/68**、locomotion **8/8**。仍开放的是**基础层fade、负duration、per-animation transition、多动画FIFO与到零后的队列移除、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭Cry兼容两项顺序动画队列缺口
+
+最终生产 `4db9474d6242617b9db76bea57bd7e3c7329f10d` 只关闭每层完全缺少顺序后继的窄缺口：当前clip之外可保存一个待播clip，`anim_layer_queue_count` 报告0/1/2，第三次入队原子拒绝。空层首次入队立即play；公开struct布局变化要求整体重编译，无动态分配，旧golden不变。
+
+looping保持待播项；非循环到尾和fade-out到零均在旧事件/采样及全局fade-done后推进，新项time=0并从下一次求值显示。fade-out到零且无待播项时weight/count归零，后续time冻结。play/stop清待播项，fade-in/fade-out/crossfade保留，locomotion清除覆盖层对的待播项。Task 2九类变异均RED并精确恢复，最终focused **4/4 PASS**、animation **72/72**、locomotion **9/9**。
+
+仍开放的是**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**；本项不声称完整Cry FIFO或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

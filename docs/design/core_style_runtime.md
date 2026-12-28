@@ -283,3 +283,11 @@ Task 2七类变异（第4类双向）均RED并精确恢复，最终focused **4/4
 手算序列覆盖fade-in **4/5/6/8** 与blend **0/0.25/0.5/1**、fade-out **7/6**、中途从0.5恢复后到 **0.75/7**，以及clip-crossfade中点10在fade-out后为 **9.25**、到零后4；零duration additive为 **6→4**。旧play/stop、fresh crossfade和locomotion显式迁移为即时1/0与time=0，旧输出和两个golden保持。Task 2九类变异（第7类双向、第8类三个旧入口分别）均RED并恢复，最终focused **4/4 PASS**、animation **68/68**、locomotion **8/8**。
 
 **基础层fade、负duration、per-animation transition、多动画FIFO与到零队列移除、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的两项顺序动画队列
+
+`4db9474d6242617b9db76bea57bd7e3c7329f10d` 为每层增加一个固定待播项及 `anim_layer_queue_clip`/`anim_layer_queue_count`。有效层0–15的当前项由 `active || weight>0` 判定，count只报告0/1/2；空层首项立即play，第二项保存clip/speed/loop，第三项原子拒绝。公开定长struct再次变化，所有树内和外部调用方必须整体重编译，没有动态分配。
+
+looping不自动推进；非循环到尾先交付旧结尾事件和姿态，再完成全局fade-done，最后推进到time=0的新项，新姿态下次求值可见。fade-out到零有待播项时推进，无待播项时weight/count归零并冻结后续旧time。play/stop清待播项，fade-in/fade-out/crossfade保留，locomotion清除层对待播项；旧输出和两个golden保持。
+
+Task 2九类变异均RED并恢复，最终focused **4/4 PASS**、animation **72/72**、locomotion **9/9**。**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

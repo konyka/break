@@ -3713,3 +3713,11 @@ Task 2八类变异（第4类双向）均RED并精确恢复，恢复后包含core
 非基础层按 `max(duration,0.00001)` 计算线性 `±dt/time` 并clamp **[0,1]**，最终权重在layer/additive weight后乘layer blend，再经multilayer门控，override/additive共用。fade-out到零当帧继续采样，后续帧time冻结；零duration在dt=0不变、正dt到端点。手算覆盖 **4/5/6/8**、fade-out **7/6**、中途恢复 **0.75/7**、clip-crossfade组合 **9.25→4** 和零duration additive **6→4**。
 
 旧play/stop设即时blend 1/0与time=0，fresh crossfade只在blend≤0时设1/0，locomotion按active同步1/0并清time；旧调用方和正式关卡无需增加字段初始化，旧golden不变。Task 2九类变异（第7类双向、第8类play/fresh-crossfade/locomotion分别）均RED并精确恢复，恢复后focused **4/4 PASS**、animation **68/68**、locomotion **8/8**。**基础层fade、负duration、per-animation transition、多动画FIFO/到零队列移除、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：两项顺序动画队列的core_app重编译边界
+
+最终生产 `4db9474d6242617b9db76bea57bd7e3c7329f10d` 在每个 `AnimationLayer` 尾部增加 `queued_clip_index`、`queued_speed`、`queued_looping`、`has_queued_clip`，公开 `anim_layer_queue_clip` 和 `anim_layer_queue_count`。公开 `AnimationLayer`/`AnimBlendState` 布局变化要求core_app及所有树内/外部调用方整体重编译；`test_public_api_cpp20` 和 `core_app` 均已重新构建。本切片没有新增core_app CLI、资产配置、动态分配或正式关卡队列接线。
+
+count按当前项 `active || weight>0` 加一个待播项报告0/1/2；首次入队启动、第二次等待、第三次原子失败。非循环旧结尾和fade-out到零在旧采样/事件及全局fade-done之后推进，新项time=0且下次求值可见；looping保持，无待播项fade-out到零移除。play/stop清队列，fade-in/fade-out/crossfade保留，locomotion清除层对队列，旧golden不变。
+
+Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、animation **72/72**、locomotion **9/9**。**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
