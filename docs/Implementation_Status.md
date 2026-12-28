@@ -18627,7 +18627,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 ## Cry兼容动态顺序FIFO存储（2026-12-28）
 
-- **范围与提交**：Task 1 BASE为 `954462ae8a9e1f237c2fc6046b9ce6723fc9b5c9`，生产提交为 `415341cc9ca84ffffb5f6c84b8affb1e540e5d8c`，审查补测提交为 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14`。只关闭两层/两项FIFO存储上限，不交付Cry八项活动执行窗口。
+- **范围与提交**：Task 1 BASE为 `954462ae8a9e1f237c2fc6046b9ce6723fc9b5c9`，生产提交为 `415341cc9ca84ffffb5f6c84b8affb1e540e5d8c`，审查补测提交为 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14`。只关闭每层两项FIFO存储上限，不交付Cry八项活动执行窗口。
 - **混合布局与API**：当前项沿用 `clip_index/time/speed/looping`，第二项沿用 `queued_clip_index/queued_speed/queued_looping/has_queued_clip`，第三项起写入 `AnimQueuedClip *queued_tail`，并记录count/capacity。有效层0–15，NULL或非法层入队false、count为0；count为当前0/1、内联0/1及有效尾项之和。尾容量从4几何增长，clip index继续延迟lookup。
 - **原子性与所有权**：`realloc` 使用临时指针，成功后才提交指针/capacity；OOM、`u32`计数和字节溢出在写入前失败，完整state和有效尾项不变。测试尺寸上限在64位 `test_animation` 执行同一guard表达式。play/stop/locomotion清逻辑队列但保留容量，fade-in/fade-out/crossfade保留完整FIFO，destroy释放16层尾指针并全清零。公开布局变化要求整体重编译；拥有状态禁止浅拷贝后分别destroy，生产库不编译测试钩子。
 - **真实FIFO与顺序**：每次evaluate每层最多推进一项；内联项成为下一当前项，tail 0连同speed/loop补入内联，余项memmove左移并减少tail count。旧事件、采样、混合及全局fade-done先完成，`play_current`保留剩余队列，新项time=0且下次求值可见。17项连续入队/推进、尾项0.75/true最终成为当前项、loop计时0.375/0.875、求值和容量复用零realloc均有直接断言。
