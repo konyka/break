@@ -313,3 +313,11 @@ play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留完整F
 第三项、additive、无pose和同层fade/crossfade冲突原子拒绝，play/stop/locomotion清理。最终focused **4/4 PASS**、animation **88/88**、locomotion **10/10**；覆盖非零time TRS、正/反loop-wrap、完整周期事件和九类变异。
 
 本项不关闭完整八项窗口：**三到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue和完整parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的三项活动override transition
+
+`80f903124745ba5b162281a0889f5ff8ef288987` 在动态尾项保存第三项独立元数据，active_count最大3。三项按Cry顺序缩放、shaping和归一化，手算72/7和8.4；独立time/event/TRS，逐帧只出一个队首，提升保留第三项全部元数据。OOM、第四项、zero-weight和预淡出均有直接测试。
+
+`beb483832c725e4755b847d311832ea1bed9fb3a` 解耦第二项lookup与第三项采样，缺失第二项以seeded pose参与，第三项仍有效。最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**；十类变异均RED后恢复。
+
+**四到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue和完整parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

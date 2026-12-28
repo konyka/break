@@ -1018,11 +1018,13 @@ typedef struct {
 
 `ea621756` 新增 `anim_layer_queue_transition` 和 `anim_layer_queue_active_count`，交付最多两项同时活动的override clip。第二项立即活动并独立推进time/event，priority按fabs(dt)、负/零trans time规则和Cry shaping计算，手算4.4/6/8；双TRS采样后，p完成或旧项到尾提升且保留新time。普通顺序待播不计active_count，第三项、additive、无pose和冲突fade/crossfade原子拒绝，play/stop/locomotion清理。完整周期事件修复为 `a247d3c4`。
 
+`80f90312` 随后以 `AnimQueuedClip` 尾项元数据交付三项override活动。三项raw按1-p2缩放先前项后shaping/归一化，手算72/7和8.4；三项独立time/event/TRS，每次求值只移除一个队首，第三项完整元数据移入内联。OOM、第四项、zero-weight和预淡出不复活均覆盖；`beb48383` 修复第二项lookup缺失时第三项独立采样，缺失项按seeded pose参与，手算64/7。
+
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **89/89**、locomotion **10/10**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异和九类两项活动transition变异均RED并精确恢复。两项override活动已交付；**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
+**当前单元测试：** `tests/test_animation.c` **95/95**、locomotion **10/10**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异、九类两项活动transition变异和十类三项活动transition变异均RED并精确恢复。三项override活动已交付；**四到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）

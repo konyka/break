@@ -18729,3 +18729,26 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **主CI实际终态**：run `52278301369` 为 `completed/failure`，28个job精确为 **23 success + 3 skipped + 2 cancelled + 0 failure job**，不能记为全绿或业务测试失败。两个零步骤取消为macOS Snowflake `161671967312` 和macOS Redis `161671967370`，相关验收 **NOT RUN**。三个条件skipped lane为Windows D3D12 GPU-runtime `161671969039`、Proton reference `161671969934`、Steam Deck `161671969969`，均0 steps且不计PASS。
 - **Windows与Proton**：Windows D3D12 run `52278301375` 的WARP/debug-layer job `161671966948` 为 `completed/success`，headless/合同、WARP runtime、push-constant和Agility检查实际成功；Real GPU步骤为placeholder。Proton run `52281410875` 的 `proton-compat` job `161682357864` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。二者不冒充真实GPU验收。
 - **持续开放**：Snowflake零步骤取消，**NOT RUN**；该SHA未触发QUIC Weak Network，**NOT RUN**。本CPU动画切片没有新增真实GPU画面验收。两项override活动已交付；**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。
+
+## Cry兼容三项活动override transition（2026-12-28）
+
+- **范围与提交**：Task 1 BASE为 `0988e69f2301045e76cf03187bd1a7b22ed4ba38`，生产提交为 `80f903124745ba5b162281a0889f5ff8ef288987`，独立采样修复为 `beb483832c725e4755b847d311832ea1bed9fb3a`。只交付三项override活动，四到八项仍开放。
+- **第三项存储与OOM**：`AnimQueuedClip` 新增time/priority/weight/trans_time/active，第三项存tail 0，active_count最大3。已有两项且无tail时原子扩容，第四项拒绝；OOM完整state不变，普通顺序尾项新增字段为0。公开布局变化要求整体重编译，动态FIFO所有权不变。
+- **三项权重**：p1/p2独立按fabs(dt)及各自trans time推进，raw为 `(1-p1)(1-p2),p1(1-p2),p2`，分别shaping并归一化。p1=p2=.5得到1/7/1/7/5/7和输出 **72/7**；p1=1/p2=.25得到0/.9/.1和输出 **8.4**。
+- **独立求值**：三项独立duration/time/speed/loop/event及TRS。位置/缩放加权和，旋转按累计weight做nlerp；独立分量手算为0.53827497/0.84276928，不误用slerp。第三项loop/reverse-wrap和完整周期均覆盖。
+- **逐帧单项出队**：当前transition_weight==0或旧active非loop到尾时，本帧事件/采样后只记录一个promote。三项到两项保存第二项time和旧inactive/blend，tail 0第三项全部元数据移入内联；下一次求值才可两项到一项。tail容量保留，普通动态FIFO不变。
+- **Zero/no-pose**：weight=0仍推进三项；预淡出no-pose旧time冻结，第二/第三priority/time/event继续，只在当前weight==0时提升且不复活。play/stop/locomotion清逻辑活动并保留容量。
+- **Task 1 RED/GREEN**：缺字段取得编译RED，第三项只有存储时实际 **90 PASS + 4 FAIL / 94**。实现后focused **4/4 PASS**、animation **94/94**、locomotion **10/10**；旋转测试期望曾误用slerp，改为独立nlerp分量计算，生产未为此改变。
+- **独立审查Important与修复**：第二项lookup缺失会连有效第三项跳过，新增当前4/第二项99缺失seed0/第三项12的 **64/7** 回归，实际 **94 PASS + 1 FAIL / 95**。`beb48383` 让第二项数组始终seed、仅clip有效时采样，第三项独立累计；无第三项旧缺失行为不变。提升speed/loop/trans_time/weight及非零dt断言同步补齐，最终animation **95/95**，scoped复审全部ADDRESSED。
+- **变异1——先前项不乘1-p2**：实际 **91 PASS + 4 FAIL / 95**，72/7、8.4、64/7及TRS均RED。
+- **变异2——三项不归一化**：实际 **92 PASS + 3 FAIL / 95**，weight和输出RED。
+- **变异3——第三项time不推进**：实际 **90 PASS + 5 FAIL / 95**，独立time/TRS/zero-weight均RED。
+- **变异4——漏第三项事件**：实际 **93 PASS + 2 FAIL / 95**，正常和预淡出事件均RED。
+- **变异5——一帧连续提升两次**：实际 **92 PASS + 3 FAIL / 95**，active_count=2和当前clip断言RED。
+- **变异6——提升丢第三项time/priority**：实际 **92 PASS + 3 FAIL / 95**，内联元数据及后续求值RED。
+- **变异7——允许第四项**：实际 **93 PASS + 2 FAIL / 95**，两个API原子用例RED。
+- **变异8——第三项OOM预提交capacity**：无条件探索使后续旧FIFO跳过真实扩容并abort，不计有效行为证据；限定只影响第三项扩容后安全取得 **94 PASS + 1 FAIL / 95**，完整state memcmp RED。恢复后无差异。
+- **变异9——no-pose第三项停止**：实际 **94 PASS + 1 FAIL / 95**，预淡出第三项time断言RED。
+- **变异10——active_count漏tail**：animation **90 PASS + 5 FAIL / 95**、locomotion **9 PASS + 1 FAIL / 10**。
+- **恢复与合同**：全部恢复后focused **4/4 PASS**、animation **95/95**、locomotion **10/10**，Git临时diff为0。合同-only RED唯一finding为缺 `80f90312` 行，输出 **89 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **90 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **90 rows + 0 findings**。
+- **验证边界与开放项**：完整普通CTest、sanitizer、TSan、fuzz、archive/clean和远端验收由Task 3执行，不预写。**四到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。

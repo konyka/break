@@ -259,3 +259,15 @@ Task 1缺字段/类型编译RED后，存储阶段取得 **80/80**；新增推进
 TDD取得缺API/字段编译RED和激活后 **84 PASS + 3 FAIL / 87**、locomotion **9 PASS + 1 FAIL / 10** 行为RED；修复后animation **87/87**、locomotion **10/10**。审查补测增加时间变化TRS（位置7、缩放1.5、45°Z）、第二项正/反loop-wrap和其他层crossfade原子性；完整周期now==prev事件缺失由 `a247d3c49dfe263a26fbcd49da04e9f5f0f14ce3` 修复，最终animation **88/88**、focused **4/4 PASS**。九类Task 2变异均RED并恢复。
 
 本项只交付两项override活动。**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容三项活动override transition
+
+最终生产 `80f903124745ba5b162281a0889f5ff8ef288987` 扩展 `AnimQueuedClip`，以tail 0保存第三项time/priority/weight/trans_time/active。已有两项时可原子扩容激活第三项，active_count最大3，第四项拒绝；普通顺序尾项元数据为0，OOM保持已有两项和完整state。
+
+三项raw为 `(1-p1)(1-p2), p1(1-p2), p2`，分别shaping并归一化。p1=p2=.5时weights 1/7/1/7/5/7，常量4/8/12输出 **72/7**；p1=1/p2=.25时输出 **8.4**。三项独立time/speed/loop/event/TRS采样，旋转按累计weight做nlerp。当前weight==0或旧到尾时，本帧事件/采样后每次只移除一个队首；第二项成为当前项，第三项完整元数据移入内联。
+
+zero-weight继续推进；预淡出no-pose冻结旧time而第二/第三项继续，提升不复活。第二项lookup缺失但第三项有效时，缺失项以seeded pose参与且第三项仍采样，手算64/7；该独立采样修复为 `beb483832c725e4755b847d311832ea1bed9fb3a`，无第三项旧缺失行为不变。
+
+TDD取得缺字段编译RED和存储后 **90 PASS + 4 FAIL / 94** 行为RED，修复后animation **94/94**；审查补测后实际 **94 PASS + 1 FAIL / 95** 并修复，最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**。十类Task 2变异均RED并恢复。
+
+本项只交付三项override活动。**四到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

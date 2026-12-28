@@ -97,6 +97,7 @@
 | Cry兼容动态顺序FIFO存储 | `415341cc` | `engine/src/animation/animation.h` | `queued_tail` | `test_animation` |
 | Cry兼容FIFO超16项性能告警 | `9bf9ffd8` | `engine/src/animation/animation.c` | `Animation-queue overflow.` | `test_animation` |
 | Cry兼容两项活动override transition | `ea621756` | `engine/src/animation/animation.h` | `anim_layer_queue_transition` | `test_animation` |
+| Cry兼容三项活动override transition | `80f90312` | `engine/src/animation/animation.h` | `bool transition_active;` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -189,6 +190,10 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 两项活动终审与最终门禁补充（2026-12-28）：whole-branch审查发现预淡出no-pose提前提升/复活Important，旧生产回归 **88 PASS + 1 FAIL / 89**；`3dad90dca3bba00eeac0820b7e33fd2bbdf3b510` 分离双活动no-pose并在提升时保留inactive/layer_blend，scoped复审关闭且无新增finding。最终focused **4/4**、animation **89/89**、locomotion **10/10**；修复后ASan+UBSan+显式LSan **4/4（0.12秒）**、TSan **2/2（0.03秒）**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（727.60秒）**、fuzz **37/37（7.48秒）**、七项合同 **7/7（198.42秒）**。修复前完整run不计最终验收。archive/clean、合并复验和远端结果由随后收据补录。三到八项、additive活动、复杂flags、fade/crossfade组合、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
 
 两项活动推送与远端证据补充（2026-12-28）：生产 `ea62175676b1b1fac10ce0459203a0fc0c1d6fcb`、完整周期修复 `a247d3c49dfe263a26fbcd49da04e9f5f0f14ce3`、预淡出修复 `3dad90dca3bba00eeac0820b7e33fd2bbdf3b510` 和最终交付 `73c2301b7fe3af317a916f8b09313cc60697c97d` 已普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（181.74秒）**。最终animation **89/89**、locomotion **10/10**、ASan+UBSan+显式LSan **4/4**、TSan **2/2**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（727.60秒）**、fuzz **37/37**、七项合同 **7/7（198.42秒）**。最终HEAD archive注册0，同HEAD clean nested-`r` compat/config **2/2 PASS（200.32秒）**。主CI `52278301369` 为 `completed/failure`，精确 **23 success + 3 skipped + 2 cancelled + 0 failure job**，取消为Snowflake `161671967312` 和Redis `161671967370` 零步骤。Windows `52278301375` 和Proton `52281410875` 成功且WARP/合同/Proton-vkd3d步骤实际执行，不冒充真实GPU验收。Snowflake **NOT RUN**，该SHA未触发QUIC，**NOT RUN**。两项override已交付，三到八项、additive、复杂flags、fade/crossfade组合、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放，长期goal不complete。
+
+三项活动transition证据补充（2026-12-28）：`80f903124745ba5b162281a0889f5ff8ef288987` 以 `AnimQueuedClip` 尾项保存第三项time/priority/weight/trans_time/active，active_count最大3，OOM和第四项原子处理。三项raw `(1-p1)(1-p2),p1(1-p2),p2` 经shaping/归一化，手算 **72/7** 和 **8.4**；三项独立time/event/TRS，当前weight0或旧到尾后每次求值只移除一个队首，第三项全部元数据移入内联。zero-weight和预淡出no-pose继续且不复活，普通FIFO不变。
+
+三项活动审查与变异补充（2026-12-28）：缺字段编译RED后，存储实现求值实际 **90 PASS + 4 FAIL / 94**；修复及nlerp独立期望后animation **94/94**。独立审查发现第二项lookup缺失会连第三项跳过，实际 **94 PASS + 1 FAIL / 95**；`beb483832c725e4755b847d311832ea1bed9fb3a` 以seeded-pose语义解耦，手算64/7，提升全部元数据亦有非零dt断言，最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**，scoped复审无新增finding。Task 2十类变异依次为 **91+4、92+3、90+5、93+2、92+3、92+3、93+2、94+1、94+1、90+5 / 95**，最后一项locomotion **9+1 / 10**；OOM无条件变异探索曾导致后续旧FIFO越界abort，不计有效行为证据，改为仅第三项扩容路径后安全取得94+1。全部恢复且Git diff为0。三项override已交付，**四到八项、additive、复杂flags、fade/crossfade完整组合、deferred queue和完整parity**保持开放，长期goal不complete。
 
 ## 仍开放
 
