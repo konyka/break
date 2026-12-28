@@ -313,11 +313,19 @@ static void promote_queued(AnimBlendState *state, u32 layer) {
     f32 speed = L->queued_speed;
     bool loop = L->queued_looping;
     if (L->queued_transition_active) {
+        bool was_active = L->active;
+        f32 old_blend = L->layer_blend;
+        f32 old_blend_time = L->layer_blend_time;
         f32 queued_time = L->queued_time;
         clear_queued(L);
         play_current(state, layer, clip, speed, loop);
         L->time = queued_time;
         L->transition_weight = 1.0f;
+        if (!was_active) {
+            L->active = false;
+            L->layer_blend = old_blend;
+            L->layer_blend_time = old_blend_time;
+        }
         return;
     }
     if (L->queued_tail_count > 0u) {
@@ -628,7 +636,19 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             L->layer_blend = clampf(L->layer_blend, 0.0f, 1.0f);
         }
         if (!had_pose) {
-            if (layer_has_queued(L)) {
+            if (L->queued_transition_active) {
+                f32 p = update_two_active_weights(L, dt);
+                const AnimClip *queued_clip =
+                    clip_at(clips, clip_count, L->queued_clip_index);
+                f32 queued_dur = queued_clip ? queued_clip->duration : 0.0f;
+                f32 queued_prev = L->queued_time;
+                advance_time_value(&L->queued_time, L->queued_speed,
+                                   L->queued_looping, dt, queued_dur);
+                fire_clip_events(queued_clip, queued_prev, L->queued_time,
+                                 L->queued_speed, L->queued_looping,
+                                 dt, queued_dur, state);
+                if (p >= 1.0f) promote_mask |= 1u << li;
+            } else if (layer_has_queued(L)) {
                 promote_mask |= 1u << li;
             } else if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
                 L->weight = 0.0f;

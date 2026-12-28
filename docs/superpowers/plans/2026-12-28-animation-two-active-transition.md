@@ -19,7 +19,7 @@
 - 当前帧完成两项事件/采样后，p>=1或旧项到尾才提升；新项保留queued_time，不重置0。
 - 活动期间第三项、同层fade/crossfade和additive切换拒绝；play/stop/locomotion按规格清理。
 - 公开struct布局变化要求整体重编译；动态FIFO所有权、83项animation、9项locomotion基线及两个旧golden保持。
-- 新用例只加入现有test_animation/test_anim_locomotion，CTest注册703不变；最终预期animation 88/88、locomotion 10/10。
+- 新用例只加入现有test_animation/test_anim_locomotion，CTest注册703不变；最终预期animation 89/89、locomotion 10/10。
 - 不改资产、GPU、网络或Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；QNX暂停，`#326`未复现、未归因。
 - 每个生产任务独立审查，最后whole-branch审查；Critical/Important必须TDD修复并范围化复审。
 
@@ -295,7 +295,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-two-active \
 git diff --check
 ```
 
-预期 **4/4、88/88、10/10**，CTest注册703。独立Task 1审查重点为真实双采样、手算权重、独立事件、旧到尾、zero-weight、冲突原子性、保留time和旧FIFO兼容。通过后：
+预期 **4/4、89/89、10/10**，CTest注册703。独立Task 1审查重点为真实双采样、手算权重、独立事件、旧到尾、zero-weight、冲突原子性、保留time和旧FIFO兼容。通过后：
 
 ```bash
 git add engine/src/animation/animation.h engine/src/animation/animation.c \
@@ -318,7 +318,7 @@ git commit -m "feat: add two active animation transition"
 - Modify: `docs/Implementation_Status.md`
 
 **Interfaces:**
-- Consumes: Task 1生产SHA、编译/行为RED、focused4/4、animation88/88、locomotion10/10。
+- Consumes: Task 1生产SHA、编译/行为RED、focused4/4、animation89/89、locomotion10/10。
 - Produces: 第 **89** 个delivered“Cry兼容两项活动override transition”；14 open、32 kept和9个合同文档不变，三到八项仍开放。
 
 - [ ] **Step 1: 九类变异分别RED并精确恢复**
@@ -343,7 +343,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-two-active \
   -R '^(test_animation|test_anim_locomotion)$'
 ```
 
-全部恢复后核对生产和Task 1功能测试diff为0，复跑 **4/4、88/88、10/10**。
+全部恢复后核对生产和Task 1功能测试diff为0，复跑 **4/4、89/89、10/10**。
 
 - [ ] **Step 2: 合同-only RED**
 
@@ -464,7 +464,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-two-active \
 
 - [ ] **Step 3: whole-branch审查**
 
-检查真实双采样、 shaping、独立时间/事件、zero-weight/no-pose、旧到尾/priority完成、提升顺序、保留time、冲突拒绝、locomotion、公开布局、89-row台账和开放边界。Critical/Important逐项TDD修复并范围化复审。
+检查真实双采样、 shaping、独立时间/事件、zero-weight/no-pose、预淡出no-pose继续推进且不复活、旧到尾/priority完成、提升顺序、保留time、冲突拒绝、locomotion、公开布局、89-row台账和开放边界。Critical/Important逐项TDD修复并范围化复审。
 
 - [ ] **Step 4: 最终HEAD archive/clean**
 

@@ -2792,7 +2792,59 @@ TEST(animation_two_active_transition_time_varying_trs_and_wrap_events)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_two_active_transition_prefadeout_no_revive)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 4.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 4.0f, 8, 0, 0, 8, 0, 0);
+    anim_clip_add_event(&g_clips[1], 0.5f, "fade_new_mid");
+    g_two_active_event_count = 0u;
+    anim_set_event_callback(&st, two_active_event_cb, NULL);
+    anim_layer_play(&st, 1u, 0u, 1.0f, true);
+    ASSERT_TRUE(anim_layer_fade_out(&st, 1u, 0.25f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 1u, 1.0f, true, 1.0f));
+
+    anim_blend_evaluate(&st, 0.25f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.25f, 1e-6f);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
+
+    anim_blend_evaluate(&st, 0.25f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.5f, 1e-6f);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
+
+    anim_blend_evaluate(&st, 0.25f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 0.75f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.75f, 1e-6f);
+    ASSERT_EQ(g_two_active_event_count, 1u);
+    ASSERT_STR_EQ(g_two_active_events[0], "fade_new_mid");
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
+
+    anim_blend_evaluate(&st, 0.25f, g_clips, 2u);
+    ASSERT_EQ(st.layers[1].clip_index, 1u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 1.0f, 1e-6f);
+    ASSERT_FALSE(st.layers[1].queued_transition_active);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 0u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 1.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(animation_two_active_transition_prefadeout_no_revive);
     RUN_TEST(animation_two_active_transition_time_varying_trs_and_wrap_events);
     RUN_TEST(animation_two_active_transition_weights_and_independent_time);
     RUN_TEST(animation_two_active_transition_events_and_old_end);

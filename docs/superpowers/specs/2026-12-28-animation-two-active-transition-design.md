@@ -139,6 +139,8 @@ weight1 = S(raw1) / (S(raw0)+S(raw1));
 
 第二项在成为队首前到尾不单独触发移除；提升后单一当前项沿用Break既有非循环结尾行为。repeat/start-after及完整移除flags仍开放。
 
+若第二项激活前旧层已经inactive/fade-out，layer_blend到零后的no-pose路径不得按普通FIFO立即提升或复活层：旧time冻结，第二项priority/time/event继续推进，p<1保持两项活动；p=1提升时也须恢复旧inactive/layer_blend/layer_blend_time，之后按无队列no-pose规则清理。普通顺序FIFO的no-pose行为不变。
+
 ## 7. TDD 设计
 
 先在现有 `test_animation` 和 `test_anim_locomotion` 添加字段/API测试，在缺字段/符号时取得编译RED，再实现最小双活动路径。新增CTest注册为0。
