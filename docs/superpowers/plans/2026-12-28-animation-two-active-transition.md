@@ -19,7 +19,7 @@
 - 当前帧完成两项事件/采样后，p>=1或旧项到尾才提升；新项保留queued_time，不重置0。
 - 活动期间第三项、同层fade/crossfade和additive切换拒绝；play/stop/locomotion按规格清理。
 - 公开struct布局变化要求整体重编译；动态FIFO所有权、83项animation、9项locomotion基线及两个旧golden保持。
-- 新用例只加入现有test_animation/test_anim_locomotion，CTest注册703不变；最终预期animation 87/87、locomotion 10/10。
+- 新用例只加入现有test_animation/test_anim_locomotion，CTest注册703不变；最终预期animation 88/88、locomotion 10/10。
 - 不改资产、GPU、网络或Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；QNX暂停，`#326`未复现、未归因。
 - 每个生产任务独立审查，最后whole-branch审查；Critical/Important必须TDD修复并范围化复审。
 
@@ -249,6 +249,8 @@ ASSERT_FLOAT_EQ(st.layers[1].time, 1.0f, 1e-6f);
 - 同一state将layer weight设0后evaluate 0.25，断言p=0.5、旧time=0.5、queued_time=0.25、weight仍为0且active_count=2；再evaluate 0.5，断言提升后新time=0.75、weight恢复1、active_count=1，dt=0输出8；
 - dt=0在第二项刚激活时输出4、两个time和priority均为0、active_count=2。
 
+新增 `animation_two_active_transition_time_varying_trs_and_wrap_events`：新clip平移8→12、旋转identity→180°Z、缩放1→3，在p=0.5/time=0.5手算输出位置7、45°Z旋转和缩放1.5，防止第二项固定time=0或漏混合旋转/缩放。随后以第二项loop事件覆盖正向完整周期0→0、反向部分wrap和反向完整周期；正向完整周期最初实际87 PASS+1 FAIL/88，修复now==prev的完整周期事件识别后通过。另在API用例中让层2先有crossfade，再拒绝层1同层crossfade并逐字节比较，防止拒绝前错误提交层2旧fade。
+
 新增locomotion用例 `loco_apply_clears_two_active_transition`：层0和层1各建立两个活动项，apply后二者count/active_count均为1，`queued_transition_active==false`、queued_time/priority/weight/trans_time为0，当前transition_weight=1；既有loco断言和动态FIFO清理测试不变。
 
 将当前事件代码提取为共享helper，当前项和第二项都调用，保持正向/反向/loop区间完全一致：
@@ -293,7 +295,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-two-active \
 git diff --check
 ```
 
-预期 **4/4、87/87、10/10**，CTest注册703。独立Task 1审查重点为真实双采样、手算权重、独立事件、旧到尾、zero-weight、冲突原子性、保留time和旧FIFO兼容。通过后：
+预期 **4/4、88/88、10/10**，CTest注册703。独立Task 1审查重点为真实双采样、手算权重、独立事件、旧到尾、zero-weight、冲突原子性、保留time和旧FIFO兼容。通过后：
 
 ```bash
 git add engine/src/animation/animation.h engine/src/animation/animation.c \
@@ -316,7 +318,7 @@ git commit -m "feat: add two active animation transition"
 - Modify: `docs/Implementation_Status.md`
 
 **Interfaces:**
-- Consumes: Task 1生产SHA、编译/行为RED、focused4/4、animation87/87、locomotion10/10。
+- Consumes: Task 1生产SHA、编译/行为RED、focused4/4、animation88/88、locomotion10/10。
 - Produces: 第 **89** 个delivered“Cry兼容两项活动override transition”；14 open、32 kept和9个合同文档不变，三到八项仍开放。
 
 - [ ] **Step 1: 九类变异分别RED并精确恢复**
@@ -341,7 +343,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-two-active \
   -R '^(test_animation|test_anim_locomotion)$'
 ```
 
-全部恢复后核对生产和Task 1功能测试diff为0，复跑 **4/4、87/87、10/10**。
+全部恢复后核对生产和Task 1功能测试diff为0，复跑 **4/4、88/88、10/10**。
 
 - [ ] **Step 2: 合同-only RED**
 

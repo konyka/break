@@ -553,11 +553,17 @@ static void fire_clip_events(const AnimClip *clip, f32 prev, f32 now,
         } else if (now < prev && looping && duration > 0.0f) {
             fire_events_in_range(clip, prev, duration, true, state);
             fire_events_in_range(clip, 0.0f, now, false, state);
+        } else if (now == prev && looping && duration > 0.0f && adv >= duration) {
+            fire_events_in_range(clip, prev, duration, true, state);
+            fire_events_in_range(clip, 0.0f, now, false, state);
         }
     } else {
         if (now < prev) {
             fire_events_in_range(clip, now, prev, false, state);
         } else if (now > prev && looping && duration > 0.0f) {
+            fire_events_in_range(clip, 0.0f, prev, false, state);
+            fire_events_in_range(clip, now, duration, true, state);
+        } else if (now == prev && looping && duration > 0.0f && adv <= -duration) {
             fire_events_in_range(clip, 0.0f, prev, false, state);
             fire_events_in_range(clip, now, duration, true, state);
         }

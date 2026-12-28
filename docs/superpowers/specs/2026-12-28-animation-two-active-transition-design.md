@@ -149,7 +149,7 @@ weight1 = S(raw1) / (S(raw0)+S(raw1));
 2. **事件与旧项到尾**：旧duration1、新duration4、transition4，新事件放在0.5以落入既有半开事件区间，dt=1时p=0.25，两项事件均触发且旧结尾仍采样，随后因旧到尾提升，新time=1。
 3. **dt=0、零duration和反向dt**：dt=0保持两项；transition_time=0先以dt=0显式断言priority和输出均为有限值，再断言priority=0、旧姿态4和active_count=2，随后以正dt经0.0001下限一次到1；负dt使用fabs推进priority而播放时间按符号推进/夹取，反向姿态测试使用基础层以隔离既有非基础层layer_blend包络。layer weight=0时仍推进两项time/priority并在完成时提升。
 4. **active_count与原子拒绝**：普通顺序队列count=2/active_count=1；双活动为2/2。已有待播/tail、第三项、additive、同层crossfade、weight>0但无pose、NaN/±Inf transition_time均原子失败。
-5. **清理和兼容**：play/stop/locomotion清活动字段；同层fade/crossfade冲突拒绝；16层、255关节、mask、additive_weight、multilayer、动态FIFO、告警和两个旧golden保持。
+5. **清理和兼容**：play/stop/locomotion清活动字段；同层fade/crossfade冲突拒绝，且拒绝前不得提交其他层旧fade；16层、255关节、mask、additive_weight、multilayer、动态FIFO、告警和两个旧golden保持。另以时间变化TRS验证第二项非零time的位置/旋转/缩放采样，并覆盖第二项正向/反向loop-wrap及完整周期事件。
 
 至少实际执行并恢复变异：线性lerp替代shaping、priority不用fabs、提升重置新time、漏第二项事件、旧项到尾不提升、提升先于本帧事件/采样、第三项覆盖、active_count把普通待播算活动、零duration无下限。
 
