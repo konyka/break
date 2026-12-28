@@ -229,11 +229,15 @@ TEST(loco_apply_clears_queued_clips)
     anim_blend_state_init(&state, 4u);
     ASSERT_TRUE(anim_layer_queue_clip(&state, 0u, 0u, 1.0f, false));
     ASSERT_TRUE(anim_layer_queue_clip(&state, 0u, 1u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&state, 0u, 0u, 1.0f, false));
     ASSERT_TRUE(anim_layer_queue_clip(&state, 1u, 0u, 1.0f, false));
     ASSERT_TRUE(anim_layer_queue_clip(&state, 1u, 1u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&state, 1u, 0u, 1.0f, false));
     anim_loco1d_apply(&loco, &state, 1.0f);
     ASSERT_FALSE(state.layers[0].has_queued_clip);
     ASSERT_FALSE(state.layers[1].has_queued_clip);
+    ASSERT_EQ(state.layers[0].queued_tail_count, 0u);
+    ASSERT_EQ(state.layers[1].queued_tail_count, 0u);
     ASSERT_EQ(anim_layer_queue_count(&state, 0u), 1u);
     ASSERT_EQ(anim_layer_queue_count(&state, 1u), 1u);
     anim_blend_evaluate(&state, 0.0f, g_loco_clips, 2u);

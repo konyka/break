@@ -7,7 +7,10 @@
  * runs after blending and mutates local rotations in place.
  *
  * Constraints:
- *   - No dynamic memory allocation (all storage is fixed-size).
+ *   - Pose and joint storage is fixed-size; extended FIFO tails are owned
+ *     by the blend state and released by anim_blend_state_destroy.
+ *   - The first current/pending pair does not allocate; deeper FIFO tails
+ *     grow geometrically and must not be shallow-copied between owners.
  *   - The legacy bone mask is a 64-bit bitmask; its zero value means no filtering.
  *     A separate per-layer enable array covers every joint and defaults to enabled.
  *   - Backward compatible with existing skeleton/AnimClip API.
@@ -27,6 +30,12 @@ typedef enum {
 } AnimBlendMode;
 
 typedef struct {
+    u32 clip_index;
+    f32 speed;
+    bool looping;
+} AnimQueuedClip;
+
+typedef struct {
     u32           clip_index;
     f32           time;
     f32           speed;
@@ -44,6 +53,9 @@ typedef struct {
     f32           queued_speed;
     bool          queued_looping;
     bool          has_queued_clip;
+    AnimQueuedClip *queued_tail;
+    u32           queued_tail_count;
+    u32           queued_tail_capacity;
 } AnimationLayer;
 
 typedef struct {

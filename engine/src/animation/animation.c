@@ -2,11 +2,36 @@
 #include <core/log.h>
 #include <math/math.h>
 #include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* ----------------------------------------------------------------- */
 /* Internal helpers                                                  */
 /* ----------------------------------------------------------------- */
+
+#ifdef ANIMATION_TESTING
+#include <animation/animation_test_hooks.h>
+static usize test_realloc_calls;
+static bool test_fail_next_realloc;
+void anim_queue_test_reset(void) {
+    test_realloc_calls = 0u;
+    test_fail_next_realloc = false;
+}
+void anim_queue_test_fail_next_realloc(void) { test_fail_next_realloc = true; }
+usize anim_queue_test_realloc_calls(void) { return test_realloc_calls; }
+#endif
+
+static void *queue_realloc(void *ptr, usize bytes) {
+#ifdef ANIMATION_TESTING
+    ++test_realloc_calls;
+    if (test_fail_next_realloc) {
+        test_fail_next_realloc = false;
+        return NULL;
+    }
+#endif
+    return realloc(ptr, (size_t)bytes);
+}
 
 static f32 clampf(f32 v, f32 lo, f32 hi) {
     return v < lo ? lo : (v > hi ? hi : v);
@@ -106,10 +131,34 @@ static void clear_queued(AnimationLayer *L) {
     L->queued_speed = 0.0f;
     L->queued_looping = false;
     L->has_queued_clip = false;
+    L->queued_tail_count = 0u;
+}
+
+static bool grow_queued_tail(AnimationLayer *L) {
+    if (L->queued_tail_count < L->queued_tail_capacity) return true;
+    if (L->queued_tail_count >= UINT32_MAX - 2u) return false;
+    u32 cap = L->queued_tail_capacity;
+    if (cap == 0u) cap = 4u;
+    else if (cap > (UINT32_MAX - 2u) / 2u) cap = UINT32_MAX - 2u;
+    else cap *= 2u;
+    if (cap <= L->queued_tail_count) return false;
+#if SIZE_MAX <= UINT32_MAX
+    if ((usize)cap > SIZE_MAX / sizeof(*L->queued_tail)) return false;
+#endif
+    usize bytes = (usize)cap * sizeof(*L->queued_tail);
+    AnimQueuedClip *next = queue_realloc(L->queued_tail, bytes);
+    if (!next) return false;
+    L->queued_tail = next;
+    L->queued_tail_capacity = cap;
+    return true;
 }
 
 static bool layer_has_current(const AnimationLayer *L) {
     return L->active || L->weight > 0.0f;
+}
+
+static bool layer_has_queued(const AnimationLayer *L) {
+    return L->has_queued_clip || L->queued_tail_count > 0u;
 }
 
 /* ----------------------------------------------------------------- */
@@ -139,7 +188,8 @@ void anim_blend_state_init(AnimBlendState *state, u32 bone_count) {
 
 void anim_blend_state_destroy(AnimBlendState *state) {
     if (!state) return;
-    /* No dynamic resources held; reset for safety. */
+    for (u32 i = 0; i < ANIM_MAX_LAYERS; ++i)
+        free(state->layers[i].queued_tail);
     memset(state, 0, sizeof(*state));
 }
 
@@ -147,11 +197,9 @@ void anim_blend_state_destroy(AnimBlendState *state) {
 /* Layer operations                                                  */
 /* ----------------------------------------------------------------- */
 
-void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
-                     f32 speed, bool loop) {
-    if (!state || layer >= ANIM_MAX_LAYERS) return;
+static void play_current(AnimBlendState *state, u32 layer, u32 clip_index,
+                         f32 speed, bool loop) {
     AnimationLayer *L = &state->layers[layer];
-    clear_queued(L);
     L->disable_multilayer = false;
     L->clip_index = clip_index;
     L->time       = 0.0f;
@@ -168,27 +216,60 @@ void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
         state->crossfade.active = false;
 }
 
+void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
+                     f32 speed, bool loop) {
+    if (!state || layer >= ANIM_MAX_LAYERS) return;
+    clear_queued(&state->layers[layer]);
+    play_current(state, layer, clip_index, speed, loop);
+}
+
 u32 anim_layer_queue_count(const AnimBlendState *state, u32 layer) {
     if (!state || layer >= ANIM_MAX_LAYERS) return 0u;
     const AnimationLayer *L = &state->layers[layer];
     return (layer_has_current(L) ? 1u : 0u) +
-           (L->has_queued_clip ? 1u : 0u);
+           (L->has_queued_clip ? 1u : 0u) + L->queued_tail_count;
 }
 
 bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
                            u32 clip_index, f32 speed, bool loop) {
     if (!state || layer >= ANIM_MAX_LAYERS) return false;
     AnimationLayer *L = &state->layers[layer];
-    if (L->has_queued_clip) return false;
     if (!layer_has_current(L)) {
         anim_layer_play(state, layer, clip_index, speed, loop);
         return true;
     }
-    L->queued_clip_index = clip_index;
-    L->queued_speed = speed;
-    L->queued_looping = loop;
-    L->has_queued_clip = true;
+    if (!L->has_queued_clip) {
+        L->queued_clip_index = clip_index;
+        L->queued_speed = speed;
+        L->queued_looping = loop;
+        L->has_queued_clip = true;
+        return true;
+    }
+    AnimQueuedClip item = {clip_index, speed, loop};
+    if (!grow_queued_tail(L)) return false;
+    L->queued_tail[L->queued_tail_count++] = item;
     return true;
+}
+
+static void promote_queued(AnimBlendState *state, u32 layer) {
+    AnimationLayer *L = &state->layers[layer];
+    u32 clip = L->queued_clip_index;
+    f32 speed = L->queued_speed;
+    bool loop = L->queued_looping;
+    if (L->queued_tail_count > 0u) {
+        L->queued_clip_index = L->queued_tail[0].clip_index;
+        L->queued_speed = L->queued_tail[0].speed;
+        L->queued_looping = L->queued_tail[0].looping;
+        L->has_queued_clip = true;
+        if (L->queued_tail_count > 1u) {
+            memmove(&L->queued_tail[0], &L->queued_tail[1],
+                    (usize)(L->queued_tail_count - 1u) * sizeof(*L->queued_tail));
+        }
+        --L->queued_tail_count;
+    } else {
+        clear_queued(L);
+    }
+    play_current(state, layer, clip, speed, loop);
 }
 
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight) {
@@ -275,6 +356,7 @@ bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
     f32 qspeed = L->queued_speed;
     bool qloop = L->queued_looping;
     bool qvalid = L->has_queued_clip;
+    u32 qtail_count = L->queued_tail_count;
     f32 blend = L->layer_blend;
     anim_layer_play(state, layer, clip_index, speed, loop);
     L = &state->layers[layer];
@@ -282,6 +364,7 @@ bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
     L->queued_speed = qspeed;
     L->queued_looping = qloop;
     L->has_queued_clip = qvalid;
+    L->queued_tail_count = qtail_count;
     L->layer_blend = blend;
     L->layer_blend_time = duration;
     return true;
@@ -423,14 +506,14 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             L->layer_blend = clampf(L->layer_blend, 0.0f, 1.0f);
         }
         if (!had_pose) {
-            if (L->has_queued_clip) {
+            if (layer_has_queued(L)) {
                 promote_mask |= 1u << li;
             } else if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
                 L->weight = 0.0f;
             }
             continue;
         }
-        if (L->weight <= 0.0f && !L->has_queued_clip) continue;
+        if (L->weight <= 0.0f && !layer_has_queued(L)) continue;
 
         const AnimClip *clip = clip_at(clips, clip_count, L->clip_index);
         f32 dur = clip ? clip->duration : 0.0f;
@@ -478,11 +561,11 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         }
 
         if (L->weight <= 0.0f) {
-            if (L->has_queued_clip && L->active && !L->looping &&
+            if (layer_has_queued(L) && L->active && !L->looping &&
                 dur > 0.0f && L->time >= dur) {
                 promote_mask |= 1u << li;
             }
-            if (L->has_queued_clip && li > 0u && !L->active &&
+            if (layer_has_queued(L) && li > 0u && !L->active &&
                 L->layer_blend <= 0.0f) {
                 promote_mask |= 1u << li;
             }
@@ -589,12 +672,12 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             }
         }
 
-        if (L->has_queued_clip && L->active && !L->looping &&
+        if (layer_has_queued(L) && L->active && !L->looping &&
             dur > 0.0f && L->time >= dur) {
             promote_mask |= 1u << li;
         }
         if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
-            if (L->has_queued_clip) {
+            if (layer_has_queued(L)) {
                 promote_mask |= 1u << li;
             } else {
                 L->weight = 0.0f;
@@ -621,12 +704,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
 
     for (u32 li = 0; li < ANIM_MAX_LAYERS; li++) {
         if (!(promote_mask & (1u << li))) continue;
-        AnimationLayer *L = &state->layers[li];
-        u32 clip_index = L->queued_clip_index;
-        f32 speed = L->queued_speed;
-        bool loop = L->queued_looping;
-        clear_queued(L);
-        anim_layer_play(state, li, clip_index, speed, loop);
+        promote_queued(state, li);
     }
 }
 

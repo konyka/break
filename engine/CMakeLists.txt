@@ -10536,6 +10536,7 @@ endif()
     add_executable(test_animation tests/test_animation.c
         src/animation/animation.c src/animation/skeleton.c src/math/math.c src/core/log.c)
     target_include_directories(test_animation PRIVATE ${TEST_INCLUDE_DIRS})
+    target_compile_definitions(test_animation PRIVATE ANIMATION_TESTING=1)
     target_link_libraries(test_animation PRIVATE m)
     add_test(NAME test_animation COMMAND test_animation)
 

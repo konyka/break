@@ -226,8 +226,10 @@ static bool grow_queued_tail(AnimationLayer *L) {
     if (cap == 0u) cap = 4u;
     else if (cap > (UINT32_MAX - 2u) / 2u) cap = UINT32_MAX - 2u;
     else cap *= 2u;
-    if (cap <= L->queued_tail_count ||
-        (usize)cap > SIZE_MAX / sizeof(*L->queued_tail)) return false;
+    if (cap <= L->queued_tail_count) return false;
+#if SIZE_MAX <= UINT32_MAX
+    if ((usize)cap > SIZE_MAX / sizeof(*L->queued_tail)) return false;
+#endif
     usize bytes = (usize)cap * sizeof(*L->queued_tail);
     AnimQueuedClip *next = queue_realloc(L->queued_tail, bytes);
     if (!next) return false;

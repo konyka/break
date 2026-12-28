@@ -67,10 +67,12 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     primary->queued_speed = 0.0f;
     primary->queued_looping = false;
     primary->has_queued_clip = false;
+    primary->queued_tail_count = 0u;
     secondary->queued_clip_index = 0u;
     secondary->queued_speed = 0.0f;
     secondary->queued_looping = false;
     secondary->has_queued_clip = false;
+    secondary->queued_tail_count = 0u;
     primary->clip_index = loco->samples[high].clip_index;
     primary->weight = high_w;
     primary->active = high_w > 0.0f;
