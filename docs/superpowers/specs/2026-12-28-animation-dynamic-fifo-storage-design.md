@@ -1,7 +1,7 @@
 # Animation 动态顺序 FIFO 存储设计
 
 日期：2026-12-28
-状态：按长期 CryENGINE 行为一致目标选择动态 FIFO 方向，待书面规格审查与 TDD 实施。
+状态：已实施、独立审查并普通推送；最终本地与远端收据见 `docs/Implementation_Status.md`。
 基线：`714904acb697846ca5027e7bd12dab159c956140`。
 
 ## 1. 目标与参考证据
