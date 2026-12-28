@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <animation/animation.h>
 #include <animation/animation_test_hooks.h>
+#include <core/log.h>
 #include <animation/skeleton.h>
 #include "../src/animation/skeleton_socket.c"
 #include <math.h>
@@ -2010,10 +2011,102 @@ TEST(animation_queue_start_append_and_loop_hold)
     anim_blend_state_destroy(&st);
 }
 
+typedef struct {
+    u32 warn_count;
+    u32 error_count;
+    u32 fatal_count;
+    char last_warn[LOG_MESSAGE_CAPACITY];
+} AnimationLogCapture;
+
+static void animation_capture_log(const LogRecord *record, void *user) {
+    AnimationLogCapture *capture = user;
+    if (record->level == LOG_WARN) {
+        ++capture->warn_count;
+        snprintf(capture->last_warn, sizeof(capture->last_warn), "%s", record->message);
+    } else if (record->level == LOG_ERROR) {
+        ++capture->error_count;
+    } else if (record->level == LOG_FATAL) {
+        ++capture->fatal_count;
+    }
+}
+
+static void animation_fifo_warning_assertions(AnimBlendState *st,
+                                               AnimationLogCapture *capture) {
+    ASSERT_FALSE(anim_layer_queue_clip(NULL, 1u, 0u, 1.0f, false));
+    ASSERT_FALSE(anim_layer_queue_clip(st, 16u, 0u, 1.0f, false));
+    ASSERT_EQ(capture->warn_count, 0u);
+    for (u32 i = 0; i < 16u; ++i)
+        ASSERT_TRUE(anim_layer_queue_clip(st, 1u, i % 3u, 1.0f, false));
+    ASSERT_EQ(capture->warn_count, 0u);
+    ASSERT_EQ(capture->error_count, 0u);
+    ASSERT_EQ(capture->fatal_count, 0u);
+
+    ASSERT_TRUE(anim_layer_queue_clip(st, 1u, 0u, 1.0f, false));
+    ASSERT_EQ(capture->warn_count, 1u);
+    ASSERT_STR_EQ(capture->last_warn,
+        "Animation-queue overflow. More then 17 entries. This is a serious performance problem.");
+    ASSERT_TRUE(anim_layer_queue_clip(st, 1u, 1u, 1.0f, false));
+    ASSERT_EQ(capture->warn_count, 2u);
+    ASSERT_STR_EQ(capture->last_warn,
+        "Animation-queue overflow. More then 18 entries. This is a serious performance problem.");
+
+    anim_queue_test_fail_next_realloc();
+    ASSERT_FALSE(anim_layer_queue_clip(st, 1u, 2u, 1.0f, false));
+    ASSERT_EQ(anim_layer_queue_count(st, 1u), 18u);
+    ASSERT_EQ(capture->warn_count, 2u);
+    ASSERT_TRUE(anim_layer_queue_clip(st, 1u, 2u, 1.0f, false));
+    ASSERT_EQ(capture->warn_count, 3u);
+    ASSERT_STR_EQ(capture->last_warn,
+        "Animation-queue overflow. More then 19 entries. This is a serious performance problem.");
+
+    for (u32 count = 20u; count <= 129u; ++count)
+        ASSERT_TRUE(anim_layer_queue_clip(st, 1u, count % 3u, 1.0f, false));
+    ASSERT_EQ(anim_layer_queue_count(st, 1u), 129u);
+    ASSERT_EQ(capture->warn_count, 113u);
+    ASSERT_STR_EQ(capture->last_warn,
+        "Animation-queue overflow. More then 129 entries. This is a serious performance problem.");
+    ASSERT_EQ(capture->error_count, 0u);
+    ASSERT_EQ(capture->fatal_count, 0u);
+
+    u32 saved_count = st->layers[1].queued_tail_count;
+    u32 saved_capacity = st->layers[1].queued_tail_capacity;
+    st->layers[1].queued_tail_count = UINT32_MAX - 2u;
+    st->layers[1].queued_tail_capacity = UINT32_MAX - 2u;
+    ASSERT_FALSE(anim_layer_queue_clip(st, 1u, 0u, 1.0f, false));
+    ASSERT_EQ(capture->warn_count, 113u);
+    st->layers[1].queued_tail_count = saved_count;
+    st->layers[1].queued_tail_capacity = saved_capacity;
+}
+
+TEST(animation_fifo_overflow_warning_threshold_failure_and_129)
+{
+    AnimBlendState st;
+    AnimationLogCapture capture;
+    memset(&capture, 0, sizeof(capture));
+    anim_blend_state_init(&st, 4u);
+    anim_queue_test_reset();
+    bool old_stderr = log_stderr_enabled();
+    log_set_stderr_enabled(false);
+    LogSinkHandle sink = log_add_sink(animation_capture_log, &capture, LOG_TRACE);
+    if (sink == 0u) {
+        log_set_stderr_enabled(old_stderr);
+        anim_blend_state_destroy(&st);
+        ASSERT_TRUE(sink != 0u);
+        return;
+    }
+    animation_fifo_warning_assertions(&st, &capture);
+    bool removed = log_remove_sink(sink);
+    log_set_stderr_enabled(old_stderr);
+    anim_blend_state_destroy(&st);
+    ASSERT_TRUE(removed);
+}
+
 TEST(animation_dynamic_fifo_accepts_seventeen_entries)
 {
     AnimBlendState st;
     anim_blend_state_init(&st, 4u);
+    bool old_stderr = log_stderr_enabled();
+    log_set_stderr_enabled(false);
     anim_queue_test_reset();
     for (u32 i = 0; i < 17u; ++i)
         ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, i % 3u, 1.0f, false));
@@ -2021,6 +2114,7 @@ TEST(animation_dynamic_fifo_accepts_seventeen_entries)
     ASSERT_TRUE(st.layers[1].has_queued_clip);
     ASSERT_EQ(st.layers[1].queued_tail_count, 15u);
     ASSERT_TRUE(st.layers[1].queued_tail_capacity >= 15u);
+    log_set_stderr_enabled(old_stderr);
     anim_blend_state_destroy(&st);
 }
 
@@ -2333,6 +2427,8 @@ TEST(animation_dynamic_fifo_promotes_in_order)
 {
     AnimBlendState st;
     anim_blend_state_init(&st, 4u);
+    bool old_stderr = log_stderr_enabled();
+    log_set_stderr_enabled(false);
     for (u32 i = 0; i < 3u; ++i) {
         f32 x = 4.0f * (f32)(i + 1u);
         init_translation_clip(&g_clips[i], 0u, 1.0f, x, 0, 0, x, 0, 0);
@@ -2351,6 +2447,7 @@ TEST(animation_dynamic_fifo_promotes_in_order)
     ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
     anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
     ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 8.0f, 1e-6f);
+    log_set_stderr_enabled(old_stderr);
     anim_blend_state_destroy(&st);
 }
 
@@ -2432,6 +2529,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(animation_queue_promoted_state_applies_metadata);
     RUN_TEST(animation_dynamic_fifo_promotes_in_order);
     RUN_TEST(animation_dynamic_fifo_lifecycle_preserves_tail);
+    RUN_TEST(animation_fifo_overflow_warning_threshold_failure_and_129);
     RUN_TEST(animation_dynamic_fifo_accepts_seventeen_entries);
     RUN_TEST(animation_dynamic_fifo_oom_and_overflow_are_atomic);
     RUN_TEST(animation_queue_start_append_and_loop_hold);

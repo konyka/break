@@ -254,6 +254,11 @@ bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
     AnimQueuedClip item = {clip_index, speed, loop};
     if (!grow_queued_tail(L)) return false;
     L->queued_tail[L->queued_tail_count++] = item;
+    u32 count = anim_layer_queue_count(state, layer);
+    if (count > 16u) {
+        LOG_WARN("Animation-queue overflow. More then %u entries. This is a serious performance problem.",
+                 (unsigned)count);
+    }
     return true;
 }
 
