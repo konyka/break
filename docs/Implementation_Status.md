@@ -18720,3 +18720,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **修复后完整回归**：默认全部目标构建成功；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（727.60秒）**。四个SKIP为D3D12依赖门和三个core_app NM能力合同，不计执行PASS。修复前完整run只作历史，不计最终验收。
 - **Fuzz与合同**：独立fuzz树31个显式目标构建成功，fuzz **37/37 PASS（7.48秒）**；七项合同 **7/7 PASS（198.42秒）**，compat **53.37秒**、config **198.41秒**。台账 **89 delivered + 14 open + 32 kept + 9 documents，0 findings**，source encoding **5418 files PASS**。
 - **后续边界**：最终文档HEAD archive/clean、合并复验和远端结果由本文文末收据补录。两项override活动已交付；**三到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、真实GPU、QNX、`#326` 和完整parity**继续开放，长期goal不complete。
+
+## 两项活动Transition推送与远端收据（2026-12-28）
+
+- **生产与最终本地证据**：生产锚为 `ea62175676b1b1fac10ce0459203a0fc0c1d6fcb`，完整周期修复为 `a247d3c49dfe263a26fbcd49da04e9f5f0f14ce3`，预淡出生命周期修复为 `3dad90dca3bba00eeac0820b7e33fd2bbdf3b510`，最终交付HEAD为 `73c2301b7fe3af317a916f8b09313cc60697c97d`。最终animation **89/89**、locomotion **10/10**、focused **4/4**；修复后ASan+UBSan+显式LSan **4/4（0.12秒）**、TSan **2/2（0.03秒）**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（727.60秒）**、fuzz **37/37（7.48秒）**、七项合同 **7/7（198.42秒）**，台账 **89 delivered + 14 open + 32 kept + 9 documents，0 findings**。逐任务、scoped及whole-branch审查最终无剩余Critical/Important/Minor。
+- **精确HEAD archive/clean**：`73c2301b` archive无 `.git`，`core_app` 构建成功，compat/config注册 **0**，不计PASS；同HEAD clean nested-`r` 构建成功，compat/config实际 **2/2 PASS（200.32秒）**。临时导出已删除。
+- **合并与普通推送**：主工作树fast-forward `96473d18..73c2301b`，合并结果四项focused加七项合同 **11/11 PASS（181.74秒）**；`d13c3041..73c2301b` 普通推送成功，本地完整SHA与 `git ls-remote` 一致，未强推。
+- **主CI实际终态**：run `52278301369` 为 `completed/failure`，28个job精确为 **23 success + 3 skipped + 2 cancelled + 0 failure job**，不能记为全绿或业务测试失败。两个零步骤取消为macOS Snowflake `161671967312` 和macOS Redis `161671967370`，相关验收 **NOT RUN**。三个条件skipped lane为Windows D3D12 GPU-runtime `161671969039`、Proton reference `161671969934`、Steam Deck `161671969969`，均0 steps且不计PASS。
+- **Windows与Proton**：Windows D3D12 run `52278301375` 的WARP/debug-layer job `161671966948` 为 `completed/success`，headless/合同、WARP runtime、push-constant和Agility检查实际成功；Real GPU步骤为placeholder。Proton run `52281410875` 的 `proton-compat` job `161682357864` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。二者不冒充真实GPU验收。
+- **持续开放**：Snowflake零步骤取消，**NOT RUN**；该SHA未触发QUIC Weak Network，**NOT RUN**。本CPU动画切片没有新增真实GPU画面验收。两项override活动已交付；**三到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。

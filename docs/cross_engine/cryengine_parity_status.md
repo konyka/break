@@ -188,6 +188,8 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 
 两项活动终审与最终门禁补充（2026-12-28）：whole-branch审查发现预淡出no-pose提前提升/复活Important，旧生产回归 **88 PASS + 1 FAIL / 89**；`3dad90dca3bba00eeac0820b7e33fd2bbdf3b510` 分离双活动no-pose并在提升时保留inactive/layer_blend，scoped复审关闭且无新增finding。最终focused **4/4**、animation **89/89**、locomotion **10/10**；修复后ASan+UBSan+显式LSan **4/4（0.12秒）**、TSan **2/2（0.03秒）**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（727.60秒）**、fuzz **37/37（7.48秒）**、七项合同 **7/7（198.42秒）**。修复前完整run不计最终验收。archive/clean、合并复验和远端结果由随后收据补录。三到八项、additive活动、复杂flags、fade/crossfade组合、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
 
+两项活动推送与远端证据补充（2026-12-28）：生产 `ea62175676b1b1fac10ce0459203a0fc0c1d6fcb`、完整周期修复 `a247d3c49dfe263a26fbcd49da04e9f5f0f14ce3`、预淡出修复 `3dad90dca3bba00eeac0820b7e33fd2bbdf3b510` 和最终交付 `73c2301b7fe3af317a916f8b09313cc60697c97d` 已普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（181.74秒）**。最终animation **89/89**、locomotion **10/10**、ASan+UBSan+显式LSan **4/4**、TSan **2/2**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（727.60秒）**、fuzz **37/37**、七项合同 **7/7（198.42秒）**。最终HEAD archive注册0，同HEAD clean nested-`r` compat/config **2/2 PASS（200.32秒）**。主CI `52278301369` 为 `completed/failure`，精确 **23 success + 3 skipped + 2 cancelled + 0 failure job**，取消为Snowflake `161671967312` 和Redis `161671967370` 零步骤。Windows `52278301375` 和Proton `52281410875` 成功且WARP/合同/Proton-vkd3d步骤实际执行，不冒充真实GPU验收。Snowflake **NOT RUN**，该SHA未触发QUIC，**NOT RUN**。两项override已交付，三到八项、additive、复杂flags、fade/crossfade组合、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放，长期goal不complete。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
