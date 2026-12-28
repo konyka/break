@@ -2033,24 +2033,41 @@ TEST(animation_dynamic_fifo_oom_and_overflow_are_atomic)
         ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, i % 3u, 1.0f, false));
     ASSERT_EQ(st.layers[1].queued_tail_count, 4u);
     AnimBlendState before;
-    AnimQueuedClip tail_before[4];
+    AnimQueuedClip tail_before[8];
     memcpy(&before, &st, sizeof(st));
-    memcpy(tail_before, st.layers[1].queued_tail, sizeof(tail_before));
+    memcpy(tail_before, st.layers[1].queued_tail,
+           4u * sizeof(*tail_before));
     anim_queue_test_fail_next_realloc();
     ASSERT_FALSE(anim_layer_queue_clip(&st, 1u, 2u, 1.0f, false));
     ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
     ASSERT_TRUE(memcmp(tail_before, st.layers[1].queued_tail,
-                       sizeof(tail_before)) == 0);
+                       4u * sizeof(*tail_before)) == 0);
     ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 2u, 1.0f, false));
+    for (u32 i = 0; i < 3u; ++i)
+        ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, i, 1.0f, false));
+    ASSERT_EQ(st.layers[1].queued_tail_count, 8u);
+
+    memcpy(&before, &st, sizeof(st));
+    memcpy(tail_before, st.layers[1].queued_tail, sizeof(tail_before));
+    anim_queue_test_set_byte_limit(8u * sizeof(AnimQueuedClip));
+    ASSERT_FALSE(anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false));
+    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(tail_before, st.layers[1].queued_tail,
+                       sizeof(tail_before)) == 0);
+    anim_queue_test_set_byte_limit(SIZE_MAX);
 
     u32 saved_count = st.layers[1].queued_tail_count;
     u32 saved_capacity = st.layers[1].queued_tail_capacity;
     st.layers[1].queued_tail_count = UINT32_MAX - 2u;
     st.layers[1].queued_tail_capacity = UINT32_MAX - 2u;
+    memcpy(&before, &st, sizeof(st));
     ASSERT_FALSE(anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false));
-    ASSERT_EQ(st.layers[1].queued_tail_count, UINT32_MAX - 2u);
+    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(tail_before, st.layers[1].queued_tail,
+                       sizeof(tail_before)) == 0);
     st.layers[1].queued_tail_count = saved_count;
     st.layers[1].queued_tail_capacity = saved_capacity;
+    anim_queue_test_reset();
     anim_blend_state_destroy(&st);
 }
 
@@ -2322,12 +2339,14 @@ TEST(animation_dynamic_fifo_promotes_in_order)
     }
     for (u32 i = 0; i < 17u; ++i)
         ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, i % 3u, 1.0f, false));
+    anim_queue_test_reset();
     for (u32 expected = 1; expected < 17u; ++expected) {
         anim_blend_evaluate(&st, 1.0f, g_clips, 3u);
         ASSERT_EQ(st.layers[1].clip_index, expected % 3u);
         ASSERT_FLOAT_EQ(st.layers[1].time, 0.0f, 0.0f);
         ASSERT_EQ(anim_layer_queue_count(&st, 1u), 17u - expected);
     }
+    ASSERT_EQ(anim_queue_test_realloc_calls(), 0u);
     ASSERT_FALSE(st.layers[1].has_queued_clip);
     ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
     anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
@@ -2360,6 +2379,30 @@ TEST(animation_dynamic_fifo_lifecycle_preserves_tail)
     ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].speed, 0.75f, 0.0f);
     ASSERT_TRUE(st.layers[1].queued_tail[0].looping);
 
+    anim_blend_evaluate(&st, 2.0f, g_clips, 3u);
+    ASSERT_EQ(st.layers[1].clip_index, 2u);
+    ASSERT_FLOAT_EQ(st.layers[1].speed, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 0u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_speed, 0.75f, 0.0f);
+    ASSERT_TRUE(st.layers[1].queued_looping);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 2u);
+    anim_blend_evaluate(&st, 1.0f, g_clips, 3u);
+    ASSERT_EQ(st.layers[1].clip_index, 0u);
+    ASSERT_FLOAT_EQ(st.layers[1].speed, 0.75f, 0.0f);
+    ASSERT_TRUE(st.layers[1].looping);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.0f, 0.0f);
+    ASSERT_FALSE(st.layers[1].has_queued_clip);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 1u);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.375f, 1e-6f);
+    anim_blend_evaluate(&st, 2.0f, g_clips, 3u);
+    ASSERT_EQ(st.layers[1].clip_index, 0u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.875f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 1u);
+
+    anim_queue_test_reset();
     AnimQueuedClip *tail = st.layers[1].queued_tail;
     u32 capacity = st.layers[1].queued_tail_capacity;
     anim_layer_play(&st, 1u, 2u, 1.0f, false);
@@ -2373,8 +2416,11 @@ TEST(animation_dynamic_fifo_lifecycle_preserves_tail)
     anim_layer_stop(&st, 1u);
     ASSERT_EQ(anim_layer_queue_count(&st, 1u), 0u);
     ASSERT_TRUE(st.layers[1].queued_tail == tail);
+    ASSERT_EQ(anim_queue_test_realloc_calls(), 0u);
+    AnimBlendState zero;
+    memset(&zero, 0, sizeof(zero));
     anim_blend_state_destroy(&st);
-    ASSERT_TRUE(st.layers[1].queued_tail == NULL);
+    ASSERT_TRUE(memcmp(&zero, &st, sizeof(st)) == 0);
 }
 
 TEST_MAIN_BEGIN()

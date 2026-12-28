@@ -14,12 +14,18 @@
 #include <animation/animation_test_hooks.h>
 static usize test_realloc_calls;
 static bool test_fail_next_realloc;
+static usize test_queue_byte_limit = SIZE_MAX;
 void anim_queue_test_reset(void) {
     test_realloc_calls = 0u;
     test_fail_next_realloc = false;
+    test_queue_byte_limit = SIZE_MAX;
 }
 void anim_queue_test_fail_next_realloc(void) { test_fail_next_realloc = true; }
+void anim_queue_test_set_byte_limit(usize limit) { test_queue_byte_limit = limit; }
 usize anim_queue_test_realloc_calls(void) { return test_realloc_calls; }
+#define ANIM_QUEUE_BYTE_LIMIT test_queue_byte_limit
+#else
+#define ANIM_QUEUE_BYTE_LIMIT SIZE_MAX
 #endif
 
 static void *queue_realloc(void *ptr, usize bytes) {
@@ -142,8 +148,8 @@ static bool grow_queued_tail(AnimationLayer *L) {
     else if (cap > (UINT32_MAX - 2u) / 2u) cap = UINT32_MAX - 2u;
     else cap *= 2u;
     if (cap <= L->queued_tail_count) return false;
-#if SIZE_MAX <= UINT32_MAX
-    if ((usize)cap > SIZE_MAX / sizeof(*L->queued_tail)) return false;
+#if defined(ANIMATION_TESTING) || SIZE_MAX <= UINT32_MAX
+    if ((usize)cap > ANIM_QUEUE_BYTE_LIMIT / sizeof(*L->queued_tail)) return false;
 #endif
     usize bytes = (usize)cap * sizeof(*L->queued_tail);
     AnimQueuedClip *next = queue_realloc(L->queued_tail, bytes);
