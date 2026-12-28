@@ -2178,3 +2178,13 @@ Task 2九类变异（第7类双向，第8类play、fresh-crossfade、locomotion�
 looping保持待播项；非循环到尾和fade-out到零均在旧事件/采样及全局fade-done后推进，新项time=0并从下一次求值显示。fade-out到零且无待播项时weight/count归零，后续time冻结。play/stop清待播项，fade-in/fade-out/crossfade保留，locomotion清除覆盖层对的待播项。Task 2九类变异均RED并精确恢复，最终focused **4/4 PASS**、animation **72/72**、locomotion **9/9**。
 
 仍开放的是**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**；本项不声称完整Cry FIFO或CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭两项FIFO存储上限
+
+Cry参考 `SkeletonAnim_Queue.cpp:712-725` 使用动态 `push_back`，8是 `MAX_EXEC_QUEUE` 活动执行窗口而不是FIFO总容量。最终生产 `415341cc9ca84ffffb5f6c84b8affb1e540e5d8c` 因此把Break两项存储扩为当前项、内联首待播项和动态尾队列；第三项起可继续追加，不再有第3/9/17项的固定容量拒绝。OOM和计数/字节溢出仍原子失败。
+
+每项保存clip/speed/loop；每次求值只推进一个队首，tail 0补入内联并左移余项，旧事件/采样/fade-done顺序不变。play/stop/locomotion清逻辑队列但复用容量，fade/crossfade保留完整FIFO，destroy释放。拥有状态禁止浅拷贝后分别destroy，公开布局变化要求整体重编译。
+
+Task 1取得编译RED、存储后 **80 PASS + 2 FAIL / 82** 和locomotion **8 PASS + 1 FAIL / 9** 的行为RED，修复后focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。九类Task 2变异均RED并恢复；destroy变异由LSan实际报告576字节泄漏，恢复后无诊断。
+
+本项只关闭两项存储上限。**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、Cry超16项性能告警、动态参考差分及完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -3721,3 +3721,11 @@ Task 2八类变异（第4类双向）均RED并精确恢复，恢复后包含core
 count按当前项 `active || weight>0` 加一个待播项报告0/1/2；首次入队启动、第二次等待、第三次原子失败。非循环旧结尾和fade-out到零在旧采样/事件及全局fade-done之后推进，新项time=0且下次求值可见；looping保持，无待播项fade-out到零移除。play/stop清队列，fade-in/fade-out/crossfade保留，locomotion清除层对队列，旧golden不变。
 
 Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、animation **72/72**、locomotion **9/9**。**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：动态FIFO的core_app所有权与重编译边界
+
+生产 `415341cc9ca84ffffb5f6c84b8affb1e540e5d8c` 将第三项及以后的顺序待播clip存入 `AnimationLayer` 拥有的动态尾队列，前两项保持无分配。`AnimBlendState` 因而成为拥有资源的对象：调用方必须整体重编译，使用既有init/destroy生命周期，不得浅拷贝后分别destroy。`test_public_api_cpp20`、`core_app` 和core_app locomotion focused均已重新构建并通过。
+
+本切片没有新增core_app CLI、资产配置或正式关卡动画队列接线，也没有修改网络/Snowflake。动态存储只扩展库内FIFO容量；每次求值仍是单当前项顺序推进，八项活动执行窗口和transition权重未交付。最终focused **4/4 PASS**、animation **82/82**、locomotion **9/9**，OOM、容量复用和destroy由直接测试及ASan/LSan覆盖。
+
+**八项活动执行窗口、同时活动多动画、复杂flags、独立transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

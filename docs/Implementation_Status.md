@@ -18624,3 +18624,23 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **主CI实际终态**：run `52232968566` 为 `completed/success`，28个job精确为 **25 success + 3 skipped + 0 cancelled + 0 failure**。三个条件skipped lane为Proton reference `161524777905`、Windows D3D12 GPU-runtime `161524777958` 和Steam Deck `161524778511`，均0 steps且不计PASS。
 - **Windows与Proton**：Windows D3D12 run `52232968642` 的WARP/debug-layer job `161524773960` 为 `completed/success`，headless/合同、WARP runtime、push-constant和Agility检查实际成功；其Real GPU步骤明确为placeholder，不据此声称真实GPU验收。`workflow_run` 触发的Proton run `52235464559` 中，`proton-compat` job `161532649412` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。
 - **持续开放**：macOS Snowflake job `161524776132` 虽success，但Snowflake checkout、依赖、configure/build、复制/socket、identity-directory及fuzz步骤全部skipped，远端Snowflake **NOT RUN**；该SHA未触发QUIC Weak Network，QUIC **NOT RUN**。本CPU切片不新增真实GPU画面验收。**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。
+
+## Cry兼容动态顺序FIFO存储（2026-12-28）
+
+- **范围与提交**：Task 1 BASE为 `954462ae8a9e1f237c2fc6046b9ce6723fc9b5c9`，生产提交为 `415341cc9ca84ffffb5f6c84b8affb1e540e5d8c`，审查补测提交为 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14`。只关闭两层/两项FIFO存储上限，不交付Cry八项活动执行窗口。
+- **混合布局与API**：当前项沿用 `clip_index/time/speed/looping`，第二项沿用 `queued_clip_index/queued_speed/queued_looping/has_queued_clip`，第三项起写入 `AnimQueuedClip *queued_tail`，并记录count/capacity。有效层0–15，NULL或非法层入队false、count为0；count为当前0/1、内联0/1及有效尾项之和。尾容量从4几何增长，clip index继续延迟lookup。
+- **原子性与所有权**：`realloc` 使用临时指针，成功后才提交指针/capacity；OOM、`u32`计数和字节溢出在写入前失败，完整state和有效尾项不变。测试尺寸上限在64位 `test_animation` 执行同一guard表达式。play/stop/locomotion清逻辑队列但保留容量，fade-in/fade-out/crossfade保留完整FIFO，destroy释放16层尾指针并全清零。公开布局变化要求整体重编译；拥有状态禁止浅拷贝后分别destroy，生产库不编译测试钩子。
+- **真实FIFO与顺序**：每次evaluate每层最多推进一项；内联项成为下一当前项，tail 0连同speed/loop补入内联，余项memmove左移并减少tail count。旧事件、采样、混合及全局fade-done先完成，`play_current`保留剩余队列，新项time=0且下次求值可见。17项连续入队/推进、尾项0.75/true最终成为当前项、loop计时0.375/0.875、求值和容量复用零realloc均有直接断言。
+- **Task 1 RED/GREEN**：缺 `AnimQueuedClip`/尾字段时取得预期编译RED。最小存储后 **80/80**；新增连续推进、多项fade/crossfade和locomotion测试实际animation **80 PASS + 2 FAIL / 82**、locomotion **8 PASS + 1 FAIL / 9**。实现单项promotion和完整保留/清理后，focused **4/4 PASS**、直接animation **82/82**、locomotion **9/9**，CTest注册保持 **703**，两个旧golden不变。
+- **Task 1独立审查与补测**：审查发现2 Important+1 Minor，均为测试缺口：尾项speed/loop未验证到成为当前项、溢出原子性/字节guard覆盖不足、无分配与全清零证明较弱。`9e16f770` 补齐后scoped复审3/3 ADDRESSED、无新增finding。三个定向变异——尾speed/loop写常量、计数溢出时清capacity、移除64位测试byte guard——分别实际 **81 PASS + 1 FAIL / 82** 并恢复。
+- **变异1——第三项仍拒绝**：恢复满队列guard，直接 **77 PASS + 5 FAIL / 82**；17项、生命周期、OOM和旧第三项预期均RED。删除临时guard后恢复。
+- **变异2——tail总写索引0**：直接 **80 PASS + 2 FAIL / 82**，连续clip顺序和生命周期内联元数据RED。恢复按count追加。
+- **变异3——count漏算tail**：直接 **78 PASS + 4 FAIL / 82**，3/17项及剩余计数RED。恢复加tail count。
+- **变异4——promotion不左移**：直接 **80 PASS + 2 FAIL / 82**，重复tail 0使后续clip和元数据RED。恢复memmove。
+- **变异5——单帧清空全部待播项**：把单次promotion改为while drain，直接 **80 PASS + 2 FAIL / 82**，第一层求值后count和当前clip均错误。恢复每次最多一项。
+- **变异6——fade-in丢tail**：恢复tail count时强制为0，直接 **81 PASS + 1 FAIL / 82**，fade-in后count=4断言RED。恢复完整tail count。
+- **变异7——locomotion只清内联项**：locomotion **8 PASS + 1 FAIL / 9**，primary tail count首先RED。恢复primary/secondary尾计数清理。
+- **变异8——OOM前预提交capacity**：直接 **81 PASS + 1 FAIL / 82**，完整state memcmp检出capacity变化。恢复成功后才提交。
+- **变异9——destroy不释放**：Clang ASan+显式 `ASAN_OPTIONS=detect_leaks=1` 实际报告 **576 bytes / 5 allocations**；恢复free后直接ASan/LSan **82/82**，无AddressSanitizer/LeakSanitizer/UBSan诊断，未关闭LSan。
+- **恢复与合同**：全部临时变异恢复后Git diff为0，focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。合同-only RED唯一finding为缺 `415341cc` 交付行，输出 **86 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **87 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **87 rows + 0 findings**，`git diff --check`通过。
+- **当前验证边界与开放项**：Task 1/2完成focused和destroy专项ASan/LSan；完整普通CTest、完整四项sanitizer、TSan、fuzz、archive/clean和远端验收由Task 3执行，不预写结果。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、超16项性能告警、动态参考差分、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。

@@ -225,3 +225,15 @@ looping当前项保持待播项；非循环到尾时，旧clip的事件、采样
 play/stop清除目标层待播项，fade-in/fade-out/clip-crossfade保留，locomotion覆盖层对时清除二者，init/destroy清零。四个字段再次改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，所有树内和外部调用方必须整体重编译；没有动态分配，默认旧输出和两个旧golden哈希不变。
 
 Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、直接animation **72/72**、locomotion **9/9**。仍开放的是**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容动态顺序FIFO存储
+
+最终生产 `415341cc9ca84ffffb5f6c84b8affb1e540e5d8c` 保留当前项和四个内联首待播字段，新增 `AnimQueuedClip *queued_tail`、`queued_tail_count`、`queued_tail_capacity`。空层首项立即play，第二项写内联槽，第三项起按 clip/speed/loop 追加动态尾队列；容量从4几何增长，不再以2、8或16作为FIFO总容量上限。`anim_layer_queue_count` 报告当前项、内联项与有效尾项之和。
+
+每次evaluate每层最多推进一项：保存内联项作为下一当前项，将 `queued_tail[0]` 连同speed/loop补入内联槽，左移剩余尾项并减少计数，再经 `play_current` 启动；旧事件、采样和全局fade-done仍先完成，新姿态下次求值可见。play/stop/locomotion清逻辑队列但保留容量，fade-in/fade-out/crossfade保留完整顺序，destroy释放全部16层尾指针。
+
+OOM、计数和字节溢出均在写入前原子拒绝；测试尺寸上限在64位测试目标执行同一字节guard表达式。拥有尾队列的 `AnimBlendState` 禁止浅拷贝后分别destroy，公开布局变化要求整体重编译。前两项不分配，求值与清理后容量复用不分配。
+
+Task 1缺字段/类型编译RED后，存储阶段取得 **80/80**；新增推进和生命周期测试实际 **80 PASS + 2 FAIL / 82**、locomotion **8 PASS + 1 FAIL / 9**，修复后focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。独立审查的2 Important+1 Minor由 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14` 补齐并复审关闭。Task 2九类变异均RED并恢复，destroy变异实际泄漏 **576 bytes/5 allocations**，恢复后ASan/LSan通过。
+
+仍开放的是**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、Cry超16项性能告警、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

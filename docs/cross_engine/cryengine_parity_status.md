@@ -94,6 +94,7 @@
 | Cry兼容二值multilayer门控 | `d26b0bd0` | `engine/src/animation/animation.h` | `anim_layer_set_multilayer_disabled` | `test_animation` |
 | Cry兼容线性layer blend包络 | `22fb2500` | `engine/src/animation/animation.h` | `anim_layer_fade_in` | `test_animation` |
 | Cry兼容两项顺序动画队列 | `4db9474d` | `engine/src/animation/animation.h` | `anim_layer_queue_clip` | `test_animation` |
+| Cry兼容动态顺序FIFO存储 | `415341cc` | `engine/src/animation/animation.h` | `queued_tail` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -164,6 +165,10 @@ Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显
 生命周期修复fresh Task 3证据补充（2026-12-28）：以下全部在 `9e512066` 重新执行，未复用pre-fix结果。ASan+UBSan+显式LSan **4/4 PASS（0.11秒）**，配置/构建 **1.63/8.37秒**；TSan **2/2 PASS（0.04秒）**，配置/构建 **1.55/0.74秒**，无诊断且未关闭LSan。默认全部目标构建 **PASS（5.45秒）**；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（707.07秒）**，SKIP仍为D3D12依赖门和三个core_app NM能力合同。独立fuzz树配置/31个显式目标构建 **1.52/9.38秒**，fuzz **37/37 PASS（6.92秒）**；七项合同 **7/7 PASS（202.23秒）**，compat **50.43秒**、config **202.23秒**。仅见既有Lua `tmpnam`链接警告。提交前树半 **86 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **86 rows + 0 findings**，source encoding **5411 files PASS**，`git diff --check`通过；文档提交及精确HEAD archive/clean实际结果由随后推送收据补录，未执行结果不预写。**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分、QNX、`#326` 和完整CryAnimation/CryENGINE parity**保持开放，长期goal不complete。
 
 两项队列推送与远端证据补充（2026-12-28）：生产 `4db9474d6242617b9db76bea57bd7e3c7329f10d`、生命周期修复 `9e5120660cf0106681afd8d70fa6b00cd5eea783` 和最终交付 `721ea17a68a9c16cdbac4feb9bccbc0002fd2830` 已普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（189.08秒）**。最终修复后animation **78/78**、locomotion **9/9**、ASan+UBSan+显式LSan **4/4**、TSan **2/2**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（707.07秒）**、fuzz **37/37**、七项合同 **7/7（202.23秒）**。最终HEAD archive `core_app` 构建成功、compat/config注册0；同HEAD clean nested-`r` compat/config **2/2 PASS（182.76秒）**。主CI `52232968566` 为 `completed/success`，精确 **25 success + 3 skipped + 0 cancelled + 0 failure**；Windows D3D12 `52232968642` 与Proton `52235464559` 成功且WARP/合同/Proton-vkd3d收据步骤实际执行，但不冒充两项队列专用真实GPU验收。macOS Snowflake实际构建/socket/identity/fuzz步骤均skipped，Snowflake **NOT RUN**；该SHA未触发QUIC，QUIC **NOT RUN**。八项容量、同时活动动画、复杂flags、独立transition、deferred queue、动态参考差分、真实GPU、QNX、`#326` 和完整CryENGINE parity保持开放，长期goal不complete。
+
+动态FIFO证据补充（2026-12-28）：`415341cc9ca84ffffb5f6c84b8affb1e540e5d8c` 保留当前项和内联首待播项，第三项起以 `AnimQueuedClip *queued_tail`、`queued_tail_count`、`queued_tail_capacity` 动态追加clip/speed/loop，容量从4几何增长，不再以2/8/16作为FIFO总上限。count包含当前、内联和有效尾项；每次evaluate只推进一项，tail 0连同speed/loop补入内联并左移余项，旧事件/采样/fade-done仍先完成。play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留完整顺序，destroy释放16层尾指针。OOM、u32计数和字节溢出原子失败；拥有状态禁止浅拷贝后分别destroy，公开布局变化要求整体重编译，生产库无分配测试钩子。
+
+动态FIFO TDD与变异证据（2026-12-28）：缺字段/类型取得编译RED；存储后新增推进/生命周期为animation **80 PASS + 2 FAIL / 82**、locomotion **8 PASS + 1 FAIL / 9**，修复及审查补测后focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。独立审查2 Important+1 Minor由 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14` 补齐并scoped复审关闭，三项补测变异分别 **81 PASS + 1 FAIL / 82**。Task 2九类变异依次实际为 **77+5、80+2、78+4、80+2、80+2、81+1 / 82**，locomotion **8+1 / 9**，OOM预提交capacity **81+1 / 82**；destroy删除free由LSan实际报告 **576 bytes/5 allocations**，恢复后ASan/LSan **82/82** 且无诊断，所有临时diff为0。17项真实FIFO、尾项0.75/true最终成为当前项、loop计时0.375/0.875、求值与容量复用零realloc、OOM/尺寸上限/溢出完整状态原子性和destroy全清零均有直接断言。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、超16项性能告警、动态参考差分和完整CryAnimation/CryENGINE parity**保持开放，长期goal不complete。
 
 ## 仍开放
 

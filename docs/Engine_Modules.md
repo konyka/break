@@ -975,6 +975,9 @@ typedef struct {
     f32    queued_speed;
     bool   queued_looping;
     bool   has_queued_clip;
+    AnimQueuedClip *queued_tail;
+    u32    queued_tail_count;
+    u32    queued_tail_capacity;
 } AnimationLayer;
 
 typedef struct {
@@ -991,7 +994,7 @@ typedef struct {
 
 当前最终包含条件仍是逐关节启用位与旧掩码的逻辑与；旧零值、低关节位选择和高关节直通语义不变。
 
-当前固定容量为 **16层（0–15）× 255关节（0–254）**，层16和关节255及更大索引拒绝且状态不变。公开 `AnimBlendState` 的定长数组扩容后，所有树内与外部调用方必须整体重编译；没有动态分配。直接测试覆盖高层override顺序、additive、单槽crossfade、事件和locomotion层14/15，从层15启动locomotion因需要层16而原子失败。两项默认顺序队列见下文；完整virtual-layer的**八项活动FIFO容量、同时活动多动画、完整五因子权重链中的其余Cry权重和动态参考差分**仍开放。
+当前固定容量为 **16层（0–15）× 255关节（0–254）**，层16和关节255及更大索引拒绝且状态不变。16个层本体仍定长嵌入公开 `AnimBlendState`，所有树内与外部调用方必须整体重编译；扩展FIFO动态尾队列由state拥有，见下文。直接测试覆盖高层override顺序、additive、单槽crossfade、事件和locomotion层14/15，从层15启动locomotion因需要层16而原子失败。动态顺序FIFO存储见下文；完整virtual-layer的**八项活动执行窗口及transition权重、同时活动多动画、完整五因子权重链中的其余Cry权重和动态参考差分**仍开放。
 
 `b89a83e5` 新增 `bool anim_layer_set_all_joints_enabled(AnimBlendState *state, u32 layer, u8 value)`，复用上述既有布局而不改变struct。有效层0–15返回 `true`，按 `value & 1u` 将0/2设为禁用、1/3设为启用，只写当前 `bone_count` 项；空骨架成功且状态不变，较小状态的容量尾部保留。NULL或非法层返回 `false` 且原子不写。整层位与旧mask逻辑与并隔离其他层；真实姿态覆盖关节0/63/64/254及相邻层14。
 
@@ -1003,11 +1006,13 @@ typedef struct {
 
 `4db9474d` 在 `active` 后增加 `queued_clip_index`、`queued_speed`、`queued_looping`、`has_queued_clip` 和 `anim_layer_queue_clip`/`anim_layer_queue_count`。当前项按 `active || weight>0` 判定，count只报告0/1/2；首次入队启动、第二次等待、第三次原子拒绝。looping保持；非循环旧结尾或fade-out到零在旧事件/采样及全局fade-done后推进，新项time=0且下次求值可见，无待播项fade-out到零移除。play/stop清待播项，fade-in/fade-out/crossfade保留，locomotion清除层对。公开struct再次改变布局，所有调用方必须整体重编译，默认输出和两个旧golden不变。
 
+`415341cc` 随后保留上述内联首待播项并新增 `AnimQueuedClip` 动态尾队列，第三项起几何扩容，不再拒绝第3/9/17项。count包含当前、内联和有效尾项；每次求值只推进一项，tail 0连同speed/loop补入内联并左移余项。OOM和计数/字节溢出原子失败，play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留，destroy释放全部尾指针。`AnimBlendState` 成为拥有状态，禁止浅拷贝后分别destroy；公开布局变化要求整体重编译。前两项、求值和容量复用路径不分配，生产库无测试分配钩子。
+
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **72/72**、locomotion **9/9**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类two-entry-queue变异均RED并精确恢复。**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
+**当前单元测试：** `tests/test_animation.c` **82/82**、locomotion **9/9**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类动态FIFO变异及三项审查补测变异均RED并精确恢复。**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）

@@ -291,3 +291,11 @@ Task 2七类变异（第4类双向）均RED并精确恢复，最终focused **4/4
 looping不自动推进；非循环到尾先交付旧结尾事件和姿态，再完成全局fade-done，最后推进到time=0的新项，新姿态下次求值可见。fade-out到零有待播项时推进，无待播项时weight/count归零并冻结后续旧time。play/stop清待播项，fade-in/fade-out/crossfade保留，locomotion清除层对待播项；旧输出和两个golden保持。
 
 Task 2九类变异均RED并恢复，最终focused **4/4 PASS**、animation **72/72**、locomotion **9/9**。**八项活动队列容量、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的动态顺序FIFO存储
+
+`415341cc9ca84ffffb5f6c84b8affb1e540e5d8c` 在两项顺序队列后增加 `AnimQueuedClip` 动态尾队列。前两项仍走当前项和内联首待播项且不分配，第三项起几何扩容；逻辑顺序为当前项、内联项、tail 0..count，count包含全部有效项。每次求值只提升内联队首，tail 0补入内联并左移余项，speed/loop不丢失。
+
+play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留完整FIFO，destroy释放16层尾指针。OOM和溢出原子失败；拥有状态不得浅拷贝后分别销毁，公开struct变化要求整体重编译。生产库无分配测试钩子，`test_animation` 独占OOM与尺寸上限注入。
+
+最终focused **4/4 PASS**、animation **82/82**、locomotion **9/9**；九类变异和三项审查补测变异均RED后精确恢复。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
