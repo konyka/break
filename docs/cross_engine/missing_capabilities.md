@@ -2188,3 +2188,11 @@ Cry参考 `SkeletonAnim_Queue.cpp:712-725` 使用动态 `push_back`，8是 `MAX_
 Task 1取得编译RED、存储后 **80 PASS + 2 FAIL / 82** 和locomotion **8 PASS + 1 FAIL / 9** 的行为RED，修复后focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。九类Task 2变异均RED并恢复；destroy变异由LSan实际报告576字节泄漏，恢复后无诊断。
 
 本项只关闭两项存储上限。**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、Cry超16项性能告警、动态参考差分及完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：只关闭FIFO超16项性能告警缺口
+
+Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条数执行 `>16` 告警；`>128` 只有注释。Break生产 `9bf9ffd8fe103489ab3098eff21495544b0d6a12` 采用相同可观察边界：第17、18…次成功追加各一条WARN，失败入队静默，129项成功且不新增ERROR/FATAL。
+
+真实LogSink验证16/17/18阈值、OOM与计数溢出静默、恢复后重试、17..129共 **113** 条WARN和最后129条消息。无生产告警时取得 **82 PASS + 1 FAIL / 83** RED，实现后focused **4/4 PASS**、animation **83/83**、locomotion **9/9**；四类变异均RED并精确恢复。
+
+本项只关闭超16项性能告警，未交付Cry模型资源路径前缀。**八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

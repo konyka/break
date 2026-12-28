@@ -1008,11 +1008,13 @@ typedef struct {
 
 `415341cc` 随后保留上述内联首待播项并新增 `AnimQueuedClip` 动态尾队列，第三项起几何扩容，不再拒绝第3/9/17项。count包含当前、内联和有效尾项；每次求值只推进一项，tail 0连同speed/loop补入内联并左移余项。OOM和计数/字节溢出原子失败，play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留，destroy释放全部尾指针。`AnimBlendState` 成为拥有状态，禁止浅拷贝后分别destroy；公开布局变化要求整体重编译。前两项、求值和容量复用路径不分配，生产库无测试分配钩子。
 
+`9bf9ffd8` 在动态尾队列成功追加后按完整逻辑条数执行 `count>16` 告警：第16项静默，第17、18…项各一条参考文本WARN；OOM、溢出和非法调用不告警，129项成功且不增加ERROR/FATAL或新容量限制。真实LogSink验证17..129共 **113** 条WARN和最后129条消息。模型资源路径前缀不在本项交付内。
+
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **82/82**、locomotion **9/9**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类动态FIFO变异及三项审查补测变异均RED并精确恢复。**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
+**当前单元测试：** `tests/test_animation.c` **83/83**、locomotion **9/9**；包含animation、locomotion、公共C++20 API和core_app生命周期的四项focused CTest **4/4 PASS**。九类动态FIFO变异、三项审查补测变异和四类FIFO告警变异均RED并精确恢复。**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**仍开放。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）

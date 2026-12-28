@@ -237,3 +237,13 @@ OOM、计数和字节溢出均在写入前原子拒绝；测试尺寸上限在64
 Task 1缺字段/类型编译RED后，存储阶段取得 **80/80**；新增推进和生命周期测试实际 **80 PASS + 2 FAIL / 82**、locomotion **8 PASS + 1 FAIL / 9**，修复后focused **4/4 PASS**、animation **82/82**、locomotion **9/9**。独立审查的2 Important+1 Minor由 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14` 补齐并复审关闭。Task 2九类变异均RED并恢复，destroy变异实际泄漏 **576 bytes/5 allocations**，恢复后ASan/LSan通过。
 
 仍开放的是**八项活动执行窗口及transition权重、同时活动多动画、delay/repeat/start-after flags、独立per-animation transition、deferred queue、Cry超16项性能告警、动态参考差分及完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：Cry兼容FIFO超16项性能告警
+
+最终生产 `9bf9ffd8fe103489ab3098eff21495544b0d6a12` 在动态尾队列成功追加后调用 `anim_layer_queue_count`，以当前项、内联首待播项和有效尾项之和执行 `count>16` 检查。第16项静默，第17、18…次成功入队各写一条 `LOG_WARN`：`Animation-queue overflow. More then %u entries. This is a serious performance problem.`。消息在状态提交后产生，OOM、溢出、NULL和非法层失败保持静默。
+
+超过128项没有额外ERROR/FATAL、拒绝或移除；真实LogSink验证129项全部成功且共产生 **113** 条WARN（17..129闭区间），最后消息包含129。Break状态没有Cry model路径，本项只对齐队列阈值、次数、级别和条数消息，不伪造 `AnimFileWarning` 资源路径前缀。
+
+无告警实现先取得 **82 PASS + 1 FAIL / 83** 行为RED，实现后focused **4/4 PASS**、animation **83/83**、locomotion **9/9**。四类变异分别覆盖16项误告警、18项不重复、OOM前误告警和129项额外ERROR，均RED并精确恢复；独立审查Minor由 `b0bdd8291c89524a4fbb1956772e5d52e9d2be9b` 将既有17项测试也改为无条件清理并复审关闭。
+
+本项已关闭超16项性能告警；**模型资源路径前缀、八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

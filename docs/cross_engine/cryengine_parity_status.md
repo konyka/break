@@ -95,6 +95,7 @@
 | Cry兼容线性layer blend包络 | `22fb2500` | `engine/src/animation/animation.h` | `anim_layer_fade_in` | `test_animation` |
 | Cry兼容两项顺序动画队列 | `4db9474d` | `engine/src/animation/animation.h` | `anim_layer_queue_clip` | `test_animation` |
 | Cry兼容动态顺序FIFO存储 | `415341cc` | `engine/src/animation/animation.h` | `queued_tail` | `test_animation` |
+| Cry兼容FIFO超16项性能告警 | `9bf9ffd8` | `engine/src/animation/animation.c` | `Animation-queue overflow.` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -173,6 +174,8 @@ Task 3本地验证证据补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显
 动态FIFO Task 3完整门禁补充（2026-12-28）：Clang **23.1.6** ASan+UBSan+显式LSan focused **4/4 PASS（0.11秒）**、TSan **2/2 PASS（0.03秒）**，无sanitizer诊断且未关闭LSan。默认全部目标构建成功；未过滤CTest **703 registered = 699 executed PASS + 4个既有条件SKIP + 0 FAIL（719.60秒）**，四个SKIP仍为D3D12依赖门和三个core_app NM能力合同。独立fuzz **37/37 PASS（6.97秒）**，七项合同 **7/7 PASS（198.90秒）**，compat/config分别 **49.56/194.40秒**。Whole-branch独立终审 `954462ae..afb4962a` 无Critical/Important/Minor；archive/clean、合并复验和远端结果由随后收据补录，未执行结果不预写。八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放。
 
 动态FIFO推送与远端证据补充（2026-12-28）：生产 `415341cc9ca84ffffb5f6c84b8affb1e540e5d8c`、审查补测 `9e16f770094705e9f77c7ad691a12f0ef1e8ce14` 和最终交付 `d40fbc7e5a80117aeb00a8458bb5530e17811c64` 已普通推送并核对 `ls-remote`，合并focused+七项合同 **11/11 PASS（203.46秒）**。最终本地为animation **82/82**、locomotion **9/9**、ASan+UBSan+显式LSan **4/4**、TSan **2/2**、普通 **703 = 699 PASS + 4既有SKIP + 0 FAIL（719.60秒）**、fuzz **37/37**、七项合同 **7/7（198.90秒）**。最终HEAD archive `core_app` 构建成功、compat/config注册0；同HEAD clean nested-`r` compat/config **2/2 PASS（201.38秒）**。主CI `52247329739` 为 `completed/failure`，精确 **20 success + 3 skipped + 5 cancelled + 0 failure job**，五个取消均为macOS零步骤job；Windows D3D12 `52247329984` 和Proton `52250137193` 成功且WARP/合同/Proton-vkd3d步骤实际执行，但不冒充真实GPU验收。QUIC `52247329662` 的唯一macOS job `161570308869` 零步骤取消，四个弱网场景 **NOT RUN**；Snowflake也零步骤取消，**NOT RUN**。八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整parity保持开放，长期goal不complete。
+
+FIFO超16项告警证据补充（2026-12-28）：`9bf9ffd8fe103489ab3098eff21495544b0d6a12` 在动态尾队列成功提交后按完整逻辑条数执行 `count>16`，第16项静默，第17、18…次成功入队各一条参考文本WARN；OOM、计数/字节溢出、NULL和非法层失败保持静默。129项全部成功且没有额外ERROR/FATAL、拒绝或移除。真实LogSink验证17..129共 **113** 条WARN、最后消息129、OOM后重试和溢出静默；无生产告警时实际 **82 PASS + 1 FAIL / 83** RED，实现后focused **4/4 PASS**、animation **83/83**、locomotion **9/9**。四类变异分别为16项误告警、18项未重复、OOM前误告警和129项额外ERROR，均 **82 PASS + 1 FAIL / 83** 并精确恢复。独立审查无Critical/Important，失败路径清理Minor由 `b0bdd8291c89524a4fbb1956772e5d52e9d2be9b` 修复并复审关闭。模型资源路径前缀未伪造，八项活动执行窗口、复杂flags、独立transition、deferred queue和完整parity保持开放。
 
 ## 仍开放
 

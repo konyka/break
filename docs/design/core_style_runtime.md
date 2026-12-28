@@ -299,3 +299,9 @@ Task 2九类变异均RED并恢复，最终focused **4/4 PASS**、animation **72/
 play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留完整FIFO，destroy释放16层尾指针。OOM和溢出原子失败；拥有状态不得浅拷贝后分别销毁，公开struct变化要求整体重编译。生产库无分配测试钩子，`test_animation` 独占OOM与尺寸上限注入。
 
 最终focused **4/4 PASS**、animation **82/82**、locomotion **9/9**；九类变异和三项审查补测变异均RED后精确恢复。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、动态参考差分及完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-28）：阶段C的FIFO超16项性能告警
+
+`9bf9ffd8fe103489ab3098eff21495544b0d6a12` 在动态FIFO成功追加后按完整逻辑条数执行 `count>16`：16项静默，17项起每次成功追加一条WARN；OOM、溢出和非法调用不告警，129项仍成功且不增加ERROR/FATAL。消息保留Cry参考文本和实际条数，不改变容量、求值或所有权。
+
+真实LogSink验证17..129共 **113** 条WARN、OOM后重试和最后129条消息。最终focused **4/4 PASS**、animation **83/83**、locomotion **9/9**；四类变异均RED后恢复。模型资源路径前缀未伪造，八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue和完整parity继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

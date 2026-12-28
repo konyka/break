@@ -18661,3 +18661,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **主CI实际终态**：run `52247329739` 为 `completed/failure`，28个job精确为 **20 success + 3 skipped + 5 cancelled + 0 failure job**，不能记为全绿或业务测试失败。五个零步骤取消为macOS Snowflake `161570309683`、iOS `161570309707`、macOS Metal `161570309711`、macOS Cocoa+MoltenVK `161570309759`、macOS Redis `161570309768`，相关验收 **NOT RUN**。三个条件skipped lane为Steam Deck `161570311644`、Proton reference `161570311935`、Windows D3D12 GPU-runtime `161570311986`，均0 steps且不计PASS。
 - **Windows与Proton**：Windows D3D12 run `52247329984` 的WARP/debug-layer job `161570309277` 为 `completed/success`，headless/合同、WARP runtime、push-constant和Agility检查实际成功；Real GPU步骤为placeholder，不据此声称真实GPU验收。`workflow_run` 触发的Proton run `52250137193` 中，`proton-compat` job `161579253167` 为 `completed/success`，Proton/vkd3d合同与收据步骤实际执行成功。
 - **QUIC、Snowflake与持续开放**：QUIC Weak Network run `52247329662` 为 `completed/failure`，唯一macOS job `161570308869` 为 **0 steps cancelled**，四个独立弱网场景均 **NOT RUN**，不能写成网络业务失败或通过。macOS Snowflake同样零步骤取消，远端Snowflake **NOT RUN**。本CPU动画切片没有新增真实GPU画面验收。**八项活动执行窗口及transition权重、同时活动动画、复杂flags、独立transition、deferred queue、超16项告警、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。本纯收据提交自身的工作流不循环追加。
+
+## Cry兼容FIFO超16项性能告警（2026-12-28）
+
+- **范围与提交**：Task 1 BASE为 `6f7fc1daac56211775140f76c745f9c61dd9a151`，生产提交为 `9bf9ffd8fe103489ab3098eff21495544b0d6a12`，测试清理审查修复为 `b0bdd8291c89524a4fbb1956772e5d52e9d2be9b`。只交付队列性能诊断，不改变FIFO容量、所有权或求值。
+- **触发与消息**：尾队列成功追加后以 `anim_layer_queue_count` 计算当前、内联和有效尾项总数，`count>16` 才写 `LOG_WARN`。消息为 `Animation-queue overflow. More then %u entries. This is a serious performance problem.`；16项静默，17项起每次成功追加一条。OOM、计数/字节溢出、NULL和非法层在日志前返回。
+- **129项与模型路径**：真实LogSink以LOG_TRACE注册，分别统计WARN/ERROR/FATAL。129项全部成功，17..129闭区间共 **113** 条WARN，最后消息包含129，ERROR/FATAL为0；没有新拒绝或容量上限。Break不持有Cry模型路径，资源路径前缀未伪造。
+- **TDD RED/GREEN**：无生产告警时，新用例在第17项 `warn_count==1` 处实际失败，结果 **82 PASS + 1 FAIL / 83**。成功出口实现后focused **4/4 PASS**、animation **83/83**、locomotion **9/9**，CTest注册保持703，旧FIFO断言和golden不变。
+- **测试清理审查**：独立审查无Critical/Important；Minor指出既有17项测试在断言失败时跳过stderr恢复/destroy。`b0bdd829` 将两项断言主体改为helper，外层无条件恢复和destroy，scoped复审ADDRESSED且无新增finding。新告警用例同样由helper和外层固定移除sink、恢复stderr、destroy。
+- **四类变异**：`>16` 改 `>=16` 在第16项静默断言RED；只在count==17告警在第18项次数断言RED；把告警移到grow前并用原条数加一在OOM静默断言RED；count>128额外LOG_ERROR在129项error_count断言RED。每项实际均为 **82 PASS + 1 FAIL / 83**，恢复后focused **4/4**、animation **83/83**、locomotion **9/9**，Git临时diff为0。
+- **合同**：合同-only RED唯一finding为缺 `9bf9ffd8` 行，输出 **87 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **88 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **88 rows + 0 findings**，`git diff --check`通过。
+- **验证边界**：完整普通CTest、sanitizer、TSan、fuzz、archive/clean和远端验收由Task 3执行，不预写。**模型资源路径前缀、八项活动执行窗口、同时活动动画、复杂flags、独立transition、deferred queue、真实GPU、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放，长期goal不complete。
