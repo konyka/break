@@ -193,7 +193,7 @@ static Quat blend_rotation_weighted(Quat base, Quat next,
 新增 `animation_three_active_time_varying_trs_and_events`：
 
 - 旧/第二常量4/8、identity旋转、scale1；第三平移8→12、scale1→3、rotation identity→180°Z、事件 `third_mid@0.25`，trans time均1，dt=.5。
-- 第三项time=.5样本为平移10、scale2、90°Z；weights 1/7/1/7/5/7，手算最终位置 **62/7=8.857142**、scale **12/7=1.714285**、旋转64.285714°，quat z/w分别 **0.53203208/0.84672420**。
+- 第三项time=.5样本为平移10、scale2、90°Z；weights 1/7/1/7/5/7，手算最终位置 **62/7=8.857142**、scale **12/7=1.714285**。旋转按项目nlerp分量公式独立计算：未归一化z=`(5/7)*sin(45°)`、w=`2/7+(5/7)*cos(45°)`，归一化后z/w为 **0.53827497/0.84276928**，对应65.132571°，不得误用slerp的64.285714°。
 - 第三项事件触发一次且三项均仍在；另建三项loop场景，覆盖第三项正向/反向wrap和完整周期，active_count保持3且current不被误移除。
 
 新增 `animation_three_active_zero_weight_and_prefadeout`：

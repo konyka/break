@@ -33,6 +33,11 @@ typedef struct {
     u32 clip_index;
     f32 speed;
     bool looping;
+    f32 time;
+    f32 transition_priority;
+    f32 transition_weight;
+    f32 transition_time;
+    bool transition_active;
 } AnimQueuedClip;
 
 typedef struct {

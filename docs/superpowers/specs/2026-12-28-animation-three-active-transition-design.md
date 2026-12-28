@@ -96,7 +96,7 @@ weights  = 1/7, 1/7, 5/7
 
 三项分别lookup自己的clip/duration，按各自time/speed/loop推进，并使用共享事件helper处理正向、反向、loop-wrap和完整周期。
 
-位置和缩放按三个归一化weight求加权和。旋转采用累计weight归一化的nlerp：加入每项时以 `next_weight/(accumulated_weight+next_weight)` 插值；若累计weight为0且下一项非零，直接取下一项旋转。无第三项时退化为原两项nlerp。
+位置和缩放按三个归一化weight求加权和。旋转采用累计weight归一化的nlerp：加入每项时以 `next_weight/(accumulated_weight+next_weight)` 插值；若累计weight为0且下一项非零，直接取下一项旋转。无第三项时退化为原两项nlerp。手算必须使用分量线性插值后归一化，不得把nlerp误当作角度线性的slerp。
 
 三项采样后再进入既有layer weight、mask、additive_weight、multilayer和layer_blend路径；additive活动模式仍拒绝。
 

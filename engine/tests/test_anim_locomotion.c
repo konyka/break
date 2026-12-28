@@ -245,7 +245,7 @@ TEST(loco_apply_clears_queued_clips)
     anim_blend_state_destroy(&state);
 }
 
-TEST(loco_apply_clears_two_active_transition)
+TEST(loco_apply_clears_active_transitions)
 {
     init_constant_x_clip(&g_loco_clips[0], 2.0f);
     init_constant_x_clip(&g_loco_clips[1], 6.0f);
@@ -257,12 +257,14 @@ TEST(loco_apply_clears_two_active_transition)
     for (u32 layer = 0u; layer < 2u; ++layer) {
         ASSERT_TRUE(anim_layer_queue_transition(&state, layer, 0u, 1.0f, false, -1.0f));
         ASSERT_TRUE(anim_layer_queue_transition(&state, layer, 1u, 1.0f, false, 1.0f));
-        ASSERT_EQ(anim_layer_queue_active_count(&state, layer), 2u);
+        ASSERT_TRUE(anim_layer_queue_transition(&state, layer, 0u, 1.0f, false, 1.0f));
+        ASSERT_EQ(anim_layer_queue_active_count(&state, layer), 3u);
     }
     anim_loco1d_apply(&loco, &state, 1.0f);
     for (u32 layer = 0u; layer < 2u; ++layer) {
         ASSERT_EQ(anim_layer_queue_count(&state, layer), 1u);
         ASSERT_EQ(anim_layer_queue_active_count(&state, layer), 1u);
+        ASSERT_EQ(state.layers[layer].queued_tail_count, 0u);
         ASSERT_FALSE(state.layers[layer].queued_transition_active);
         ASSERT_FLOAT_EQ(state.layers[layer].queued_time, 0.0f, 0.0f);
         ASSERT_FLOAT_EQ(state.layers[layer].queued_transition_priority, 0.0f, 0.0f);
@@ -276,7 +278,7 @@ TEST(loco_apply_clears_two_active_transition)
 }
 
 TEST_MAIN_BEGIN()
-    RUN_TEST(loco_apply_clears_two_active_transition);
+    RUN_TEST(loco_apply_clears_active_transitions);
     RUN_TEST(loco_apply_clears_queued_clips);
     RUN_TEST(loco_blends_walk_and_run);
     RUN_TEST(loco_picks_the_bracketing_pair_of_three_samples);
