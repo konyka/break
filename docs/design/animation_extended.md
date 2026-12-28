@@ -200,6 +200,6 @@ NULL或层16及更大索引返回 `false`，在写入前拒绝并保持整个 `A
 
 `anim_blend_evaluate` 在现有additive-weight乘法后，仅在层0 flag为true时把层1–15的有效权重置0，层0基础姿态不乘门控。底层4、上层样本8、layer/additive weight均0.5时，override为 **5→4→5**，additive为 **6→4→6**，依次对应允许、禁用、恢复。门控与现有layer weight、additive weight、mask和crossfade组合；play将目标层flag重置为false，stop及gradual/instant crossfade保持flag，crossfade中点/完成后的基础姿态为 **6/8** 且门控状态不变。
 
-新增字段改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，树内及外部调用方必须整体重编译；没有动态分配。Task 1缺字段/符号编译RED后取得focused **4/4 PASS**、直接animation **64/64**，两个旧golden哈希不变；Task 2八类变异（第4类override-only与additive-only双向）均RED并精确恢复，恢复后再次为 **4/4** 与 **64/64**。默认true的孤立变异在默认值和五个旧姿态断言处RED；两个旧golden因play重置flag而保持GREEN，不把该结果改写为golden RED。
+新增字段改变公开 `AnimationLayer`/`AnimBlendState` 固定布局，树内及外部调用方必须整体重编译；没有动态分配。Task 1缺字段/符号编译RED后取得focused **4/4 PASS**、直接animation **64/64**，两个旧golden哈希不变；Task 2八类变异（第4类override-only与additive-only双向）均RED并精确恢复，恢复后再次为 **4/4** 与 **64/64**。默认true的孤立变异在默认值和五个旧姿态断言处RED，两个旧golden均未RED：blending golden经 `anim_layer_play` 重置flag而保持GREEN；IK golden直接调用 `anim_ik_two_bone`，不执行 `AnimBlendState` 求值，因此也保持GREEN。
 
 本项只交付单基础clip的二值门控。**多基础动画的transition-weighted分数汇总、from/to独立flags、任意浮点multilayer setter、动态blending、transition/FIFO与多动画队列、动态参考差分及完整CryAnimation/CryENGINE parity**仍开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

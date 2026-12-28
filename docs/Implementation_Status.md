@@ -18519,7 +18519,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **初始化、求值与组合**：非基础层在clamp后layer weight与additive weight乘法之后再乘二值0/1门控，override和additive共用；层0基础姿态不乘。底层4、上层样本8、两种weight均0.5时，override为 **5→4→5**，additive为 **6→4→6**。mask和crossfade结果继续与门控组合。
 - **生命周期与兼容性**：play重置目标层flag为false，stop及gradual/instant crossfade保持；crossfade from/to共用目标层当前flag，中点/完成后的基础姿态为 **6/8**。公开 `AnimationLayer`/`AnimBlendState` 固定布局变化，所有调用方必须整体重编译；默认false保持旧行为和两个golden哈希。
 - **Task 1 RED/GREEN**：三个新用例先在缺字段和setter符号时得到编译RED；最小实现后四项focused **4/4 PASS**、直接animation **64/64**，61个旧用例及旧golden保持通过。
-- **变异1——init默认true**：仅把初始化默认值改为true。CTest失败，直接 **58 PASS + 6 FAIL / 64**；`:1732` 默认值首先RED，另有五个旧姿态断言RED。两个旧golden因play重置flag而保持GREEN，不写成golden RED。恢复false后diff为0。
+- **变异1——init默认true**：仅把初始化默认值改为true。CTest失败，直接 **58 PASS + 6 FAIL / 64**；`:1732` 默认值首先RED，另有五个旧姿态断言RED。两个旧golden均未RED：blending golden经 `anim_layer_play` 重置flag而保持GREEN；IK golden直接调用 `anim_ik_two_bone`，不执行 `AnimBlendState` 求值，因此也保持GREEN。恢复false后diff为0。
 - **变异2——层0也执行门控**：仅删除门控的 `li > 0u` 条件。直接 **62 PASS + 2 FAIL / 64**；`:1774` 的override基础层4被屏蔽为0，`:1818` 的crossfade中点6也变为0。恢复条件后diff为0。
 - **变异3——evaluate完全忽略门控**：仅删除求值门控。直接 **62 PASS + 2 FAIL / 64**；`:1774` 的禁用后override 4/5断言和`:1818` 的6/8断言RED。恢复门控后diff为0。
 - **变异4——两条求值路径分别漏门控**：override-only方向只对 `ANIM_BLEND_OVERRIDE` 门控，直接 **63 PASS + 1 FAIL / 64**，`:1790` 的additive禁用后4/6断言RED（实际6）。精确恢复后，additive-only方向只对 `ANIM_BLEND_ADDITIVE` 门控，直接 **62 PASS + 2 FAIL / 64**，`:1774` 的override 4/5与`:1818` 的crossfade 6/8断言RED。恢复共享门控后diff为0。
