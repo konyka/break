@@ -66,9 +66,13 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     primary->clip_index = loco->samples[high].clip_index;
     primary->weight = high_w;
     primary->active = high_w > 0.0f;
+    primary->layer_blend = primary->active ? 1.0f : 0.0f;
+    primary->layer_blend_time = 0.0f;
     secondary->clip_index = loco->samples[low].clip_index;
     secondary->weight = low_w;
     secondary->active = low_w > 0.0f;
+    secondary->layer_blend = secondary->active ? 1.0f : 0.0f;
+    secondary->layer_blend_time = 0.0f;
     if (state->layer_count < loco->layer + 2u) {
         state->layer_count = loco->layer + 2u;
     }

@@ -117,6 +117,8 @@ void anim_blend_state_init(AnimBlendState *state, u32 bone_count) {
         state->layers[i].weight  = 0.0f;
         state->layers[i].additive_weight = (i == 0u) ? 0.0f : 1.0f;
         state->layers[i].disable_multilayer = false;
+        state->layers[i].layer_blend = (i == 0u) ? 1.0f : 0.0f;
+        state->layers[i].layer_blend_time = 0.0f;
         state->layers[i].mode    = ANIM_BLEND_OVERRIDE;
         state->layers[i].looping = true;
         memset(state->layers[i].joint_enabled, 1,
@@ -144,6 +146,8 @@ void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index,
     L->speed      = speed;
     L->looping    = loop;
     L->active     = true;
+    L->layer_blend = 1.0f;
+    L->layer_blend_time = 0.0f;
     if (L->weight <= 0.0f) L->weight = 1.0f;
     if (layer >= state->layer_count) state->layer_count = layer + 1;
     /* R351: cancel in-flight crossfade on this layer so fade_done cannot
@@ -212,9 +216,36 @@ void anim_layer_stop(AnimBlendState *state, u32 layer) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
     state->layers[layer].active = false;
     state->layers[layer].weight = 0.0f;
+    state->layers[layer].layer_blend = 0.0f;
+    state->layers[layer].layer_blend_time = 0.0f;
     /* R351: stop must cancel crossfade or fade_done would revive clip_index. */
     if (state->crossfade.active && state->crossfade.layer_index == layer)
         state->crossfade.active = false;
+}
+
+static bool layer_fade_valid(const AnimBlendState *state,
+                             u32 layer, f32 duration) {
+    return state && layer > 0u && layer < ANIM_MAX_LAYERS &&
+           isfinite(duration) && duration >= 0.0f;
+}
+
+bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
+                        u32 clip_index, f32 speed, bool loop,
+                        f32 duration) {
+    if (!layer_fade_valid(state, layer, duration)) return false;
+    f32 blend = state->layers[layer].layer_blend;
+    anim_layer_play(state, layer, clip_index, speed, loop);
+    state->layers[layer].layer_blend = blend;
+    state->layers[layer].layer_blend_time = duration;
+    return true;
+}
+
+bool anim_layer_fade_out(AnimBlendState *state,
+                         u32 layer, f32 duration) {
+    if (!layer_fade_valid(state, layer, duration)) return false;
+    state->layers[layer].active = false;
+    state->layers[layer].layer_blend_time = duration;
+    return true;
 }
 
 /* ----------------------------------------------------------------- */
@@ -233,6 +264,10 @@ void anim_crossfade(AnimBlendState *state, u32 layer, u32 new_clip, f32 duration
         state->crossfade.active = false;
     }
     AnimationLayer *L = &state->layers[layer];
+    if (L->layer_blend <= 0.0f) {
+        L->layer_blend = 1.0f;
+        L->layer_blend_time = 0.0f;
+    }
     if (!(duration > 0.0f) || !isfinite(duration)) {
         /* Instant switch. Non-finite durations (NaN, +inf) are treated as 0:
          * they would arm a fade whose fade_t never reaches 1. Like
@@ -331,7 +366,15 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
 
     for (u32 li = 0; li < state->layer_count && li < ANIM_MAX_LAYERS; li++) {
         AnimationLayer *L = &state->layers[li];
-        if (!L->active || L->weight <= 0.0f) continue;
+        bool had_pose = (li == 0u) ? L->active
+                                   : (L->active || L->layer_blend > 0.0f);
+        if (li > 0u && had_pose) {
+            f32 time = L->layer_blend_time;
+            if (time < 0.00001f) time = 0.00001f;
+            L->layer_blend += L->active ? dt / time : -dt / time;
+            L->layer_blend = clampf(L->layer_blend, 0.0f, 1.0f);
+        }
+        if (!had_pose || L->weight <= 0.0f) continue;
 
         const AnimClip *clip = clip_at(clips, clip_count, L->clip_index);
         f32 dur = clip ? clip->duration : 0.0f;
@@ -450,6 +493,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         /* Mix scratch into output, honoring weight, mask, and mode. */
         f32 w = clampf(L->weight, 0.0f, 1.0f);
         if (li > 0u) w *= L->additive_weight;
+        if (li > 0u) w *= L->layer_blend;
         if (li > 0u && state->layers[0].disable_multilayer) w = 0.0f;
         for (u32 b = 0; b < state->bone_count; b++) {
             if (!layer_includes_bone(L, b)) continue;

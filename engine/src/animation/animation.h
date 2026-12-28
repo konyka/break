@@ -33,6 +33,8 @@ typedef struct {
     f32           weight;
     f32           additive_weight;
     bool          disable_multilayer;
+    f32           layer_blend;
+    f32           layer_blend_time;
     AnimBlendMode mode;
     u64           bone_mask;
     u8            joint_enabled[ANIM_BLEND_MAX_BONES];
@@ -90,6 +92,11 @@ void anim_blend_state_destroy(AnimBlendState *state);
 
 /* ---- Layer operations ---- */
 void anim_layer_play(AnimBlendState *state, u32 layer, u32 clip_index, f32 speed, bool loop);
+bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
+                        u32 clip_index, f32 speed, bool loop,
+                        f32 duration);
+bool anim_layer_fade_out(AnimBlendState *state,
+                         u32 layer, f32 duration);
 /* Weight is clamped to [0, 1]; NaN is treated as 0. */
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight);
 bool anim_layer_set_additive_weight(AnimBlendState *state,
