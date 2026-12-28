@@ -60,6 +60,7 @@ u32 anim_layer_queue_active_count(const AnimBlendState *state, u32 layer);
 已有当前项时，仅当以下条件全部满足才激活第二项：
 
 - 当前无 `queued_transition_active`；
+- 当前项符合既有evaluate `had_pose` 规则（层0要求active，非基础层要求active或layer_blend>0）；weight>0但无pose的残留状态原子拒绝；
 - 无内联顺序待播项且 `queued_tail_count==0`；
 - 当前mode为 `ANIM_BLEND_OVERRIDE`；
 - 同层没有进行中的全局crossfade；
@@ -146,8 +147,8 @@ weight1 = S(raw1) / (S(raw0)+S(raw1));
 
 1. **Shaping与独立time**：负transition_time默认1秒；dt依次0.25/0.25/1.0，旧speed1、新speed0.5，断言4.4/6/8及旧time0.25/0.5/1.5、新time0.125/0.25/0.75；第三次同时覆盖priority过冲夹取，提升后保留0.75。
 2. **事件与旧项到尾**：旧duration1、新duration4、transition4，dt=1时p=0.25，两项事件均触发且旧结尾仍采样，随后因旧到尾提升，新time=1。
-3. **dt=0、零duration和反向dt**：dt=0保持两项；transition_time=0在正dt下经0.0001下限一次到1；负dt使用fabs推进priority而播放时间按符号推进/夹取。
-4. **active_count与原子拒绝**：普通顺序队列count=2/active_count=1；双活动为2/2。已有待播/tail、第三项、additive、同层crossfade、NaN/±Inf transition_time均原子失败。
+3. **dt=0、零duration和反向dt**：dt=0保持两项；transition_time=0先以dt=0显式断言priority和输出均为有限值，再断言priority=0、旧姿态4和active_count=2，随后以正dt经0.0001下限一次到1；负dt使用fabs推进priority而播放时间按符号推进/夹取。layer weight=0时仍推进两项time/priority并在完成时提升。
+4. **active_count与原子拒绝**：普通顺序队列count=2/active_count=1；双活动为2/2。已有待播/tail、第三项、additive、同层crossfade、weight>0但无pose、NaN/±Inf transition_time均原子失败。
 5. **清理和兼容**：play/stop/locomotion清活动字段；同层fade/crossfade冲突拒绝；16层、255关节、mask、additive_weight、multilayer、动态FIFO、告警和两个旧golden保持。
 
 至少实际执行并恢复变异：线性lerp替代shaping、priority不用fabs、提升重置新time、漏第二项事件、旧项到尾不提升、提升先于本帧事件/采样、第三项覆盖、active_count把普通待播算活动、零duration无下限。
