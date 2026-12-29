@@ -254,9 +254,11 @@ u32 anim_layer_queue_active_count(const AnimBlendState *state, u32 layer) {
                  L->queued_tail[2].transition_active) ? 1u : 0u;
     u32 sixth = (L->queued_tail_count > 3u &&
                  L->queued_tail[3].transition_active) ? 1u : 0u;
+    u32 seventh = (L->queued_tail_count > 4u &&
+                   L->queued_tail[4].transition_active) ? 1u : 0u;
     return (layer_has_current(L) ? 1u : 0u) +
            (L->queued_transition_active ? 1u : 0u) +
-           third + fourth + fifth + sixth;
+           third + fourth + fifth + sixth + seventh;
 }
 
 bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
@@ -266,13 +268,15 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
         return false;
     AnimationLayer *L = &state->layers[layer];
     if (L->queued_transition_active) {
-        if (L->queued_tail_count > 3u ||
+        if (L->queued_tail_count > 4u ||
             (L->queued_tail_count >= 1u &&
              !L->queued_tail[0].transition_active) ||
             (L->queued_tail_count >= 2u &&
              !L->queued_tail[1].transition_active) ||
-            (L->queued_tail_count == 3u &&
-             !L->queued_tail[2].transition_active)) return false;
+            (L->queued_tail_count >= 3u &&
+             !L->queued_tail[2].transition_active) ||
+            (L->queued_tail_count == 4u &&
+             !L->queued_tail[3].transition_active)) return false;
         if (L->mode != ANIM_BLEND_OVERRIDE) return false;
         if (state->crossfade.active && state->crossfade.layer_index == layer)
             return false;
@@ -361,6 +365,10 @@ static void promote_queued(AnimBlendState *state, u32 layer) {
         bool six_active = L->queued_tail_count > 3u &&
                           L->queued_tail[3].transition_active;
         if (six_active) sixth = L->queued_tail[3];
+        AnimQueuedClip seventh = {0};
+        bool seven_active = L->queued_tail_count > 4u &&
+                            L->queued_tail[4].transition_active;
+        if (seven_active) seventh = L->queued_tail[4];
         bool was_active = L->active;
         f32 old_blend = L->layer_blend;
         f32 old_blend_time = L->layer_blend_time;
@@ -394,6 +402,10 @@ static void promote_queued(AnimBlendState *state, u32 layer) {
         if (six_active) {
             L->queued_tail[2] = sixth;
             L->queued_tail_count = 3u;
+        }
+        if (seven_active) {
+            L->queued_tail[3] = seventh;
+            L->queued_tail_count = 4u;
         }
         return;
     }
@@ -700,6 +712,50 @@ static f32 advance_transition_priority(f32 *priority, f32 trans_time, f32 dt) {
 }
 
 static void update_active_weights(AnimationLayer *L, f32 dt) {
+    if (L->queued_tail_count > 4u &&
+        L->queued_tail[0].transition_active &&
+        L->queued_tail[1].transition_active &&
+        L->queued_tail[2].transition_active &&
+        L->queued_tail[3].transition_active &&
+        L->queued_tail[4].transition_active) {
+        AnimQueuedClip *third = &L->queued_tail[0];
+        AnimQueuedClip *fourth = &L->queued_tail[1];
+        AnimQueuedClip *fifth = &L->queued_tail[2];
+        AnimQueuedClip *sixth = &L->queued_tail[3];
+        AnimQueuedClip *seventh = &L->queued_tail[4];
+        f32 p1 = advance_transition_priority(&L->queued_transition_priority,
+                                             L->queued_transition_time, dt);
+        f32 p2 = advance_transition_priority(&third->transition_priority,
+                                             third->transition_time, dt);
+        f32 p3 = advance_transition_priority(&fourth->transition_priority,
+                                             fourth->transition_time, dt);
+        f32 p4 = advance_transition_priority(&fifth->transition_priority,
+                                             fifth->transition_time, dt);
+        f32 p5 = advance_transition_priority(&sixth->transition_priority,
+                                             sixth->transition_time, dt);
+        f32 p6 = advance_transition_priority(&seventh->transition_priority,
+                                             seventh->transition_time, dt);
+        f32 r0 = (1.0f-p1)*(1.0f-p2)*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6);
+        f32 r1 = p1*(1.0f-p2)*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6);
+        f32 r2 = p2*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6);
+        f32 r3 = p3*(1.0f-p4)*(1.0f-p5)*(1.0f-p6);
+        f32 r4 = p4*(1.0f-p5)*(1.0f-p6);
+        f32 r5 = p5*(1.0f-p6);
+        f32 r6 = p6;
+        f32 s0 = transition_shape(r0), s1 = transition_shape(r1);
+        f32 s2 = transition_shape(r2), s3 = transition_shape(r3);
+        f32 s4 = transition_shape(r4), s5 = transition_shape(r5);
+        f32 s6 = transition_shape(r6);
+        f32 sum = s0+s1+s2+s3+s4+s5+s6;
+        L->transition_weight = s0/sum;
+        L->queued_transition_weight = s1/sum;
+        third->transition_weight = s2/sum;
+        fourth->transition_weight = s3/sum;
+        fifth->transition_weight = s4/sum;
+        sixth->transition_weight = s5/sum;
+        seventh->transition_weight = s6/sum;
+        return;
+    }
     if (L->queued_tail_count > 3u &&
         L->queued_tail[0].transition_active &&
         L->queued_tail[1].transition_active &&
@@ -935,6 +991,23 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                                      sixth->speed, sixth->looping,
                                      dt, sixth_dur, state);
                 }
+                if (L->queued_tail_count > 4u &&
+                    L->queued_tail[0].transition_active &&
+                    L->queued_tail[1].transition_active &&
+                    L->queued_tail[2].transition_active &&
+                    L->queued_tail[3].transition_active &&
+                    L->queued_tail[4].transition_active) {
+                    AnimQueuedClip *seventh = &L->queued_tail[4];
+                    const AnimClip *seventh_clip =
+                        clip_at(clips, clip_count, seventh->clip_index);
+                    f32 seventh_dur = seventh_clip ? seventh_clip->duration : 0.0f;
+                    f32 seventh_prev = seventh->time;
+                    advance_time_value(&seventh->time, seventh->speed,
+                                       seventh->looping, dt, seventh_dur);
+                    fire_clip_events(seventh_clip, seventh_prev, seventh->time,
+                                     seventh->speed, seventh->looping,
+                                     dt, seventh_dur, state);
+                }
                 if (L->transition_weight <= 0.0f) promote_mask |= 1u << li;
             } else if (layer_has_queued(L)) {
                 promote_mask |= 1u << li;
@@ -956,6 +1029,8 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                            L->queued_tail[2].transition_active;
         bool six_active = five_active && L->queued_tail_count > 3u &&
                           L->queued_tail[3].transition_active;
+        bool seven_active = six_active && L->queued_tail_count > 4u &&
+                            L->queued_tail[4].transition_active;
         const AnimClip *queued_clip = NULL;
         f32 queued_dur = 0.0f;
         f32 queued_prev = 0.0f;
@@ -971,6 +1046,9 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         const AnimClip *sixth_clip = NULL;
         f32 sixth_dur = 0.0f;
         f32 sixth_prev = 0.0f;
+        const AnimClip *seventh_clip = NULL;
+        f32 seventh_dur = 0.0f;
+        f32 seventh_prev = 0.0f;
         if (two_active) {
             update_active_weights(L, dt);
             queued_clip = clip_at(clips, clip_count, L->queued_clip_index);
@@ -1000,6 +1078,12 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             sixth_clip = clip_at(clips, clip_count, sixth->clip_index);
             sixth_dur = sixth_clip ? sixth_clip->duration : 0.0f;
             sixth_prev = sixth->time;
+        }
+        if (seven_active) {
+            AnimQueuedClip *seventh = &L->queued_tail[4];
+            seventh_clip = clip_at(clips, clip_count, seventh->clip_index);
+            seventh_dur = seventh_clip ? seventh_clip->duration : 0.0f;
+            seventh_prev = seventh->time;
         }
         f32 prev_time = L->time;
         advance_layer_time(L, dt, dur);
@@ -1042,6 +1126,14 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
             fire_clip_events(sixth_clip, sixth_prev, sixth->time,
                              sixth->speed, sixth->looping,
                              dt, sixth_dur, state);
+        }
+        if (seven_active) {
+            AnimQueuedClip *seventh = &L->queued_tail[4];
+            advance_time_value(&seventh->time, seventh->speed, seventh->looping,
+                               dt, seventh_dur);
+            fire_clip_events(seventh_clip, seventh_prev, seventh->time,
+                             seventh->speed, seventh->looping,
+                             dt, seventh_dur, state);
         }
         bool transition_done = two_active &&
             (L->transition_weight <= 0.0f ||
@@ -1206,6 +1298,33 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                         sixth->transition_weight);
                     sample_scl[b] = vec3_add(
                         sample_scl[b], vec3_scale(sixth_scl[b], sixth->transition_weight));
+                }
+            }
+            if (seven_active) {
+                AnimQueuedClip *seventh = &L->queued_tail[4];
+                Vec3 seventh_pos[ANIM_BLEND_MAX_BONES];
+                Quat seventh_rot[ANIM_BLEND_MAX_BONES];
+                Vec3 seventh_scl[ANIM_BLEND_MAX_BONES];
+                memcpy(seventh_pos, state->local_positions, bc * sizeof(Vec3));
+                memcpy(seventh_rot, state->local_rotations, bc * sizeof(Quat));
+                memcpy(seventh_scl, state->local_scales, bc * sizeof(Vec3));
+                if (seventh_clip) {
+                    clip_sample(seventh_clip, seventh->time, seventh_pos, seventh_rot,
+                                seventh_scl, state->bone_count);
+                }
+                for (u32 b = 0; b < state->bone_count; ++b) {
+                    sample_pos[b] = vec3_add(
+                        sample_pos[b], vec3_scale(seventh_pos[b], seventh->transition_weight));
+                    sample_rot[b] = blend_rotation_weighted(
+                        sample_rot[b], seventh_rot[b],
+                        L->transition_weight + L->queued_transition_weight +
+                            L->queued_tail[0].transition_weight +
+                            L->queued_tail[1].transition_weight +
+                            L->queued_tail[2].transition_weight +
+                            L->queued_tail[3].transition_weight,
+                        seventh->transition_weight);
+                    sample_scl[b] = vec3_add(
+                        sample_scl[b], vec3_scale(seventh_scl[b], seventh->transition_weight));
                 }
             }
         }

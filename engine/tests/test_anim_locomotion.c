@@ -261,7 +261,8 @@ TEST(loco_apply_clears_active_transitions)
         ASSERT_TRUE(anim_layer_queue_transition(&state, layer, 1u, 1.0f, false, 1.0f));
         ASSERT_TRUE(anim_layer_queue_transition(&state, layer, 0u, 1.0f, false, 1.0f));
         ASSERT_TRUE(anim_layer_queue_transition(&state, layer, 1u, 1.0f, false, 1.0f));
-        ASSERT_EQ(anim_layer_queue_active_count(&state, layer), 6u);
+        ASSERT_TRUE(anim_layer_queue_transition(&state, layer, 0u, 1.0f, false, 1.0f));
+        ASSERT_EQ(anim_layer_queue_active_count(&state, layer), 7u);
     }
     anim_loco1d_apply(&loco, &state, 1.0f);
     for (u32 layer = 0u; layer < 2u; ++layer) {
