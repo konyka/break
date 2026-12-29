@@ -30,7 +30,7 @@ u32 rhi_frame_index(RHIDevice *dev) { (void)dev; return 0u; }
 /* ---- Helpers to build simple AnimClips ---- */
 
 /* AnimClip is ~328KB, must be static to avoid stack overflow */
-static AnimClip g_clips[3];
+static AnimClip g_clips[4];
 
 static void init_translation_clip(AnimClip *clip, u32 joint, f32 dur,
                                  f32 x0, f32 y0, f32 z0,
