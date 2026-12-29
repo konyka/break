@@ -18910,3 +18910,14 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **恢复与最终直接证据**：15个有效变异轮次均恢复后三项CTest **3/3 GREEN** 且生产/Task 1正式测试diff为0。最终focused **5/5 PASS**，直接animation **124/124**、locomotion **10/10**、AIM **5/5**；完整日志为 `14-final-reverification.log`。
 - **合同与anchor**：合同-only RED唯一finding为缺 `66825c69` 行，输出 **92 delivered + 14 open + 32 kept + 9 documents + 1 finding**。`git log --reverse -S'u32 sixth = (L->queued_tail_count > 3u &&' -- engine/src/animation/animation.c` 仅返回 `66825c6912fde0d64b7c8bcbb060e0808c7ad1ad`；GREEN后树半 **93 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **93 rows + 0 findings**。
 - **Task 2验证边界与开放项**：完整普通CTest、sanitizer、TSan、fuzz和远端验收不属于本Task执行范围。**七到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，长期goal不complete。
+
+## 六项活动Transition本地验证与独立终审（2026-12-30）
+
+- **真实提交链**：Task 1生产为 `66825c6912fde0d64b7c8bcbb060e0808c7ad1ad`，Task 2文档及Task 3本地门禁BASE为 `4857bb6a1f9b6fe818d47b7e1907553a85a30ddf`。生产与正式测试在终审后保持不变。
+- **七类新增测试与变异证据**：七个新增animation用例覆盖激活/OOM/第七项拒绝、六项weight/time/五次出队、前五项先完成、第六项时变TRS/event、zero-weight/预淡出、缺失先前clip仍采样第六项、缺失第六项seeded pose；locomotion清理覆盖两层各六项。十三类共 **15个有效变异轮**均实际目标RED、恢复后三项GREEN且diff=0，逐轮脚本和有效/无效原始日志保留在 `build-animation-six-active/task2-mutation-logs/`；无效探针排除，不计证据。
+- **历史执行顺序限制**：部分新增覆盖在实现后首次运行即GREEN，不伪造逐用例先行RED；该首次即GREEN限制与十三类定向变异补证关系如实保留。Task 3门禁是独立实施者实际run，whole-branch审查未重跑测试。
+- **focused与直接测试**：focused **5/5 PASS**；ASan树直接animation **124/124**、locomotion **10/10**、AIM **5/5**，均0 FAIL。CTest注册保持 **704**，新增注册0。
+- **Sanitizer实测**：Clang **23.1.6**；ASan+UBSan+显式 `ASAN_OPTIONS=detect_leaks=1` focused **5/5 PASS（0.11秒）**，TSan **3/3 PASS（0.04秒）**，均0 sanitizer诊断且未关闭LSan。
+- **完整本地门禁**：默认全部目标构建成功；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（733.24秒）**；独立fuzz **37/37 PASS（6.50秒）**；七项合同 **7/7 PASS（199.16秒）**。四个SKIP逐项为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS；默认构建和独立fuzz构建保留既有外部Lua `tmpnam`链接警告。
+- **台账与独立whole-branch终审**：树半 **93 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **93 rows + 0 findings**。独立终审结论 **Ready to merge Yes**，无Critical/Important或合并阻断项，生产、正式测试和提交文档无阻断问题。两个Task 2 Minor仅涉及未提交SDD报告措辞：runner实际接受任意非零但15个有效日志均为exit=8；无效轮缺少diff日志且已排除，15个有效轮及最终正式diff均clean。controller已记录parked理由，不需修改生产。
+- **本validation边界与持续开放**：规格状态只推进到已实施、独立审查通过、本地门禁完成；本提交不预写精确最终HEAD archive/clean、master合并、推送或远端结果。**七到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，长期goal不complete。

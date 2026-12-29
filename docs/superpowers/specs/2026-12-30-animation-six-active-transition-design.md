@@ -1,7 +1,7 @@
 # Animation 六项活动 Override Transition 设计
 
 日期：2026-12-30
-状态：设计已收敛，按既定增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+状态：已实施，独立审查通过，本地门禁完成。
 基线：`9e761625af5736a84800f4cb85b053b5d2bdfe7d`。
 
 ## 1. 目标与参考证据
@@ -164,3 +164,11 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 同步八份当前文档及 `test_status_ledger.py`，新增第93个 delivered“Cry兼容六项活动override transition”，使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `u32 sixth = (L->queued_tail_count > 3u &&` 源锚点；`cryengine_parity.md` 新增对应 source-derived + unit/CTest 条目。14 open、32 kept 和9个合同文档不变。合同-only RED必须只有缺失该交付行，不能用历史五项 anchor 或修改验证器规避。
 
 仍开放：七到八项活动窗口、additive 活动混合、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+## 10. 实施与本地验证记录
+
+- Task 1生产提交为 `66825c6912fde0d64b7c8bcbb060e0808c7ad1ad`，Task 2文档提交为 `4857bb6a1f9b6fe818d47b7e1907553a85a30ddf`。七个新增animation用例和两层六项locomotion清理覆盖第8节行为；十三类共 **15个有效变异轮**均实际目标RED并恢复，脚本及有效/无效日志保留在 `build-animation-six-active/task2-mutation-logs/`，无效探针不计证据。
+- 最终focused **5/5 PASS**，直接animation **124/124**、locomotion **10/10**、AIM **5/5**。Clang **23.1.6** ASan+UBSan+显式LSan **5/5 PASS（0.11秒）**、TSan **3/3 PASS（0.04秒）**，均0诊断且未关闭LSan。
+- 默认全部目标构建成功；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（733.24秒）**，独立fuzz **37/37 PASS（6.50秒）**，七项合同 **7/7 PASS（199.16秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`；既有Lua `tmpnam`链接警告保留。
+- 台账保持 **93 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **93 rows + 0 findings**。独立whole-branch审查为 **Ready to merge Yes**，无Critical/Important或合并阻断项，生产、正式测试和提交文档无阻断问题。两个Task 2 Minor仅为未提交SDD报告措辞：runner接受任意非零但15个有效日志全部exit=8；无效轮缺diff日志且已排除，15个有效轮和最终正式diff均clean，controller已记录parked理由。
+- 部分新增覆盖首次运行即GREEN的历史执行顺序限制如实保留，不伪造逐用例先行RED；无效探针排除，whole-branch审查未重跑测试。本状态不预写精确最终HEAD archive/clean、master合并、推送或远端结果，第9节全部开放边界继续有效。
