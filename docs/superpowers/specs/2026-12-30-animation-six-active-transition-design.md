@@ -1,7 +1,7 @@
 # Animation 六项活动 Override Transition 设计
 
 日期：2026-12-30
-状态：已实施，独立审查通过，本地门禁完成。
+状态：已实施、独立审查并普通推送。
 基线：`9e761625af5736a84800f4cb85b053b5d2bdfe7d`。
 
 ## 1. 目标与参考证据
@@ -172,3 +172,13 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 - 默认全部目标构建成功；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（733.24秒）**，独立fuzz **37/37 PASS（6.50秒）**，七项合同 **7/7 PASS（199.16秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`；既有Lua `tmpnam`链接警告保留。
 - 台账保持 **93 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **93 rows + 0 findings**。独立whole-branch审查为 **Ready to merge Yes**，无Critical/Important或合并阻断项，生产、正式测试和提交文档无阻断问题。两个Task 2 Minor仅为未提交SDD报告措辞：runner接受任意非零但15个有效日志全部exit=8；无效轮缺diff日志且已排除，15个有效轮和最终正式diff均clean，controller已记录parked理由。
 - 部分新增覆盖首次运行即GREEN的历史执行顺序限制如实保留，不伪造逐用例先行RED；无效探针排除，whole-branch审查未重跑测试。本状态不预写精确最终HEAD archive/clean、master合并、推送或远端结果，第9节全部开放边界继续有效。
+
+## 11. 最终收据
+
+- 生产为 `66825c6912fde0d64b7c8bcbb060e0808c7ad1ad`，Task 2为 `4857bb6a1f9b6fe818d47b7e1907553a85a30ddf`，validation/功能HEAD为 `e0f186c5798af4f0600c2be4242ac133579bd3ae`。whole-branch终审为 **Ready to merge Yes**；两个SDD报告措辞Minor已按15个有效日志和最终正式diff证据parked，无生产、正式测试或提交文档阻断问题。
+- 本地focused **5/5**、animation **124/124**、locomotion **10/10**、AIM **5/5**；ASan+UBSan+显式LSan **5/5（0.11秒）**、TSan **3/3（0.04秒）**，0诊断且未关闭LSan；完整 **704 = 700 PASS + 4 SKIP + 0 FAIL（733.24秒）**、fuzz **37/37（6.50秒）**、七项合同 **7/7（199.16秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`。首次即GREEN历史限制不改写，无效探针排除，变异原始脚本及有效/无效日志保留，既有Lua `tmpnam`警告保留。
+- validation文档后七项合同 **7/7 PASS（198.58秒）**。Archive `core_app`构建成功，identity `e0f186c5798a`，compat/config注册0不记PASS；同HEAD clean nested-`r` compat/config **2/2 PASS（195.72秒）**，compat **48.21秒**、config **195.71秒**，identity相同，临时目录已删除。
+- 主工作树fast-forward后focused+合同 **12/12 PASS（200.21秒）**，直接animation **124/124**、locomotion **10/10**、AIM **5/5**。`9e761625..e0f186c5` 普通推送成功，当时 `ls-remote` 与本地完整SHA均为 `e0f186c5798af4f0600c2be4242ac133579bd3ae`，未强推。树半 **93 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **93 rows + 0 findings**。
+- 主CI run `52618070601` 为 **completed/failure**，28 jobs为 **22 success + 3 cancelled + 3 skipped + 0 failed job**，不称全绿。零步骤取消为macOS Redis `162825207567`、macOS Cocoa/MoltenVK `162825207709`、Snowflake `162825207868`，相关验收 **NOT RUN**；零步骤skipped为Steam Deck `162825211030`、Proton reference `162825211068`、Windows D3D12 GPU runtime `162825211441`，不计PASS。Snowflake为 **NOT RUN**；`e0f186c5` 未触发QUIC，**NOT RUN**。
+- Windows run `52618070402`、job `162825206253` 均为 **completed/success**，headless/合同、WARP、push-constant、Agility和artifact上传实际成功，Real GPU仅为placeholder。Proton run `52621442703`、job `162836710918` 均为 **completed/success**，安装、Proton/vkd3d合同和收据实际成功，不冒充真实GPU或多平台实体机。
+- 第9节全部开放边界继续有效：七到八项、additive、复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity。QNX暂停且不读取连接凭据，长期goal不complete；本收据提交自身的CI不循环追加。
