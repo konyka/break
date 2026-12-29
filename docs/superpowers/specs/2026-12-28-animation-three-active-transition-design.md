@@ -1,7 +1,7 @@
 # Animation 三项活动 Override Transition 设计
 
 日期：2026-12-28
-状态：设计已确认，待书面规格审查与 TDD 实施。
+状态：已实施、独立审查并普通推送；最终功能交付为 `cecbf1169cc498e4c2a9eef8a22e6733f66bcb4a`，本地及远端收据见 `docs/Implementation_Status.md`。
 基线：`c598266492a0a7e4383b52fc9c6e536a2eebb16e`。
 
 ## 1. 目标与参考证据
