@@ -2555,8 +2555,12 @@ TEST(animation_active_transition_api_and_atomic_reject)
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
     AnimBlendState before;
     memcpy(&before, &st, sizeof(st));
+    AnimQueuedClip before_tail[2];
+    memcpy(before_tail, st.layers[1].queued_tail, sizeof(before_tail));
     ASSERT_FALSE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
     ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(before_tail, st.layers[1].queued_tail,
+                       sizeof(before_tail)) == 0);
     ASSERT_FALSE(anim_layer_queue_clip(&st, 1u, 2u, 1.0f, false));
     ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
     ASSERT_FALSE(anim_layer_fade_in(&st, 1u, 0u, 1.0f, false, 1.0f));
@@ -2895,10 +2899,16 @@ TEST(animation_four_active_oom_and_fifth_reject)
     ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_time, 2.0f, 0.0f);
     AnimBlendState before;
     memcpy(&before, &st, sizeof(st));
+    AnimQueuedClip before_tail[2];
+    memcpy(before_tail, st.layers[1].queued_tail, sizeof(before_tail));
     ASSERT_FALSE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
     ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(before_tail, st.layers[1].queued_tail,
+                       sizeof(before_tail)) == 0);
     ASSERT_FALSE(anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false));
     ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(before_tail, st.layers[1].queued_tail,
+                       sizeof(before_tail)) == 0);
     anim_blend_state_destroy(&st);
 
     anim_blend_state_init(&st, 4u);
@@ -2908,9 +2918,13 @@ TEST(animation_four_active_oom_and_fifth_reject)
     st.layers[1].queued_tail_capacity = st.layers[1].queued_tail_count;
     anim_queue_test_reset();
     memcpy(&before, &st, sizeof(st));
+    AnimQueuedClip before_oom_tail;
+    memcpy(&before_oom_tail, st.layers[1].queued_tail, sizeof(before_oom_tail));
     anim_queue_test_fail_next_realloc();
     ASSERT_FALSE(anim_layer_queue_transition(&st, 1u, 3u, 1.0f, false, 1.0f));
     ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(&before_oom_tail, st.layers[1].queued_tail,
+                       sizeof(before_oom_tail)) == 0);
     ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 3u, 1.0f, false, 1.0f));
     ASSERT_EQ(st.layers[1].queued_tail_count, 2u);
     anim_blend_state_destroy(&st);
