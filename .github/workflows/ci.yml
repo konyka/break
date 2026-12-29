@@ -1710,12 +1710,21 @@ jobs:
           if [ "$rc" -ne 0 ]; then
             printf '%s\n' "$out" | awk '
               { recent[NR % 60] = $0 }
-              /VUID-/ { printf "::error title=Wayland Vulkan validation::%s\n", $0 }
+              /VUID-/ { validation = validation $0 "%0A" }
               /\*\*\*Failed/ {
+                context = ""
                 for (line = NR - 59; line <= NR; ++line) {
-                  if (line > 0) {
-                    printf "::error title=Wayland Vulkan validation context::%s\n", recent[line % 60]
-                  }
+                  if (line > 0) context = context recent[line % 60] "%0A"
+                }
+              }
+              END {
+                if (context != "") {
+                  gsub(/%/, "%25", context)
+                  printf "::error title=Wayland Vulkan validation context::%s\n", context
+                }
+                if (validation != "") {
+                  gsub(/%/, "%25", validation)
+                  printf "::error title=Wayland Vulkan validation::%s\n", validation
                 }
               }'
           fi
