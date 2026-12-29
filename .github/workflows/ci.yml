@@ -1709,20 +1709,26 @@ jobs:
           if printf '%s\n' "$out" | grep -q "VUID-"; then rc=1; fi
           if [ "$rc" -ne 0 ]; then
             printf '%s\n' "$out" | awk '
-              { recent[NR % 240] = $0 }
+              function append_line(line) {
+                gsub(/%/, "%25", line)
+                gsub(/\r/, "%0D", line)
+                block = block line "%0A"
+              }
+              /Platform initialized \(/ { block = ""; capturing = 1 }
+              capturing { append_line($0) }
+              /^CASE / {
+                if ($0 ~ /: [1-9][0-9]* failure\(s\)/) failures = failures block
+                capturing = 0
+              }
+              { recent[NR % 80] = $0 }
               END {
-                context = ""
-                for (line = NR - 239; line <= NR; ++line) {
-                  if (line > 0) {
-                    entry = recent[line % 240]
-                    gsub(/%/, "%25", entry)
-                    gsub(/\r/, "%0D", entry)
-                    context = context entry "%0A"
+                if (failures == "") {
+                  for (line = NR - 79; line <= NR; ++line) {
+                    if (line > 0) append_line(recent[line % 80])
                   }
+                  failures = block
                 }
-                if (context != "") {
-                  printf "::error title=Wayland Vulkan validation context::%s\n", context
-                }
+                printf "::error title=Wayland Vulkan validation failed case::%s\n", substr(failures, 1, 3800)
               }'
           fi
           skipped=$(printf '%s\n' "$out" | grep -c '\*\*\*Skipped' || true)
