@@ -159,6 +159,6 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 
 完整门禁包括 focused、默认全部目标、未过滤普通 CTest、独立 fuzz、ASan+UBSan+显式LSan、库级 TSan、七项合同、最终 HEAD archive/clean、独立逐任务和 whole-branch 审查、普通推送及实际远端收据。普通基线703、fuzz37，新增注册0；实际结果不预写。
 
-同步八份当前文档及 `test_status_ledger.py`，新增第91个 delivered“Cry兼容四项活动override transition”，沿用 `bool transition_active;` 源锚点；`cryengine_parity.md` 新增对应 source-derived + unit/CTest 条目。14 open、32 kept 和9个合同文档不变。
+同步八份当前文档及 `test_status_ledger.py`，新增第91个 delivered“Cry兼容四项活动override transition”，使用 `engine/src/animation/animation.c` 的 `u32 fourth = (L->queued_tail_count > 1u &&` 源锚点；`cryengine_parity.md` 新增对应 source-derived + unit/CTest 条目。14 open、32 kept 和9个合同文档不变。
 
 仍开放：五到八项活动窗口、additive 活动混合、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。

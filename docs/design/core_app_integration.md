@@ -3747,3 +3747,9 @@ Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、animat
 `80f903124745ba5b162281a0889f5ff8ef288987` 扩展公开 `AnimQueuedClip` 和相关状态布局，交付最多三项override活动；动态FIFO所有权不变。core_app、公开C++20 API和core_app locomotion已整体重编译并通过，最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**。
 
 本项没有新增core_app CLI、资产、正式关卡或网络接线。完整八项窗口、additive、复杂flags、fade/crossfade完整组合和deferred queue未交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-29）：四项活动transition的core_app重编译边界
+
+`6a201d32ee987be17bd087ed7b0679b1f521dfa4` 复用既有 `AnimQueuedClip` 和公开布局，以tail 1交付最多四项override活动；动态FIFO所有权不变。第四项容量复用/强制OOM、raw/shaping/归一化、14.75和12.4、独立TRS/event、逐帧单项出队、第四项左移元数据、缺失clip seed及zero-weight/no-pose均由库内直接测试覆盖。core_app、公开C++20 API和core_app locomotion已整体重编译并通过，最终focused **4/4 PASS**、animation **103/103**、locomotion **10/10**。
+
+本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线。完整八项窗口中的**五到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -271,3 +271,15 @@ zero-weight继续推进；预淡出no-pose冻结旧time而第二/第三项继续
 TDD取得缺字段编译RED和存储后 **90 PASS + 4 FAIL / 94** 行为RED，修复后animation **94/94**；审查补测后实际 **94 PASS + 1 FAIL / 95** 并修复，最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**。十类Task 2变异均RED并恢复。
 
 本项只交付三项override活动。**四到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-29）：Cry兼容四项活动override transition
+
+最终生产 `6a201d32ee987be17bd087ed7b0679b1f521dfa4` 复用 `AnimQueuedClip` 既有元数据，以tail 1保存第四项time/priority/weight/trans_time/active，active_count最大4；第五项及非法tail状态原子拒绝。正常第四项复用既有tail pointer/capacity，强制容量耗尽并注入OOM时不提交pointer/capacity/count或旧tail内容，随后重试成功。公开结构布局和动态FIFO所有权不变。
+
+四项raw为 `(1-p1)(1-p2)(1-p3), p1(1-p2)(1-p3), p2(1-p3), p3`，分别shaping并归一化。p1=p2=p3=.5时四项weights为1/32、1/32、5/32、25/32，常量4/8/12/16输出 **14.75**；前两项完成而p3=.25时第三/第四项weight为.9/.1，输出 **12.4**。四项独立推进time/speed/loop/event和TRS采样，旋转按累计weight执行nlerp；mid、正/反loop-wrap均有直接回归。
+
+本帧事件/采样后每次求值最多移除一个队首：第二项成为当前项，第三项移入内联，第四项完整左移到tail 0，保留time/priority/weight/trans_time/speed/loop和tail容量。zero-weight继续推进；预淡出no-pose冻结旧当前time而后续项继续，提升不复活。第二或第三项clip缺失仍采样第四项；第四项clip缺失时其scratch仍从当前输出seed并参与weight，手算位置 **61/16**、scale **57/32** 及nlerp分量 **0.58234495/0.81294179**。
+
+Task 1新增七个四项回归及两层locomotion清理；Task 2十一类变异均实际RED并精确恢复，其中强制OOM只作用于第四项扩容提交路径。测试补强 `1d0c8528d3496746b4850bc300c4a48c0e9ce570` 以深快照观察第五项覆盖和OOM旧tail内容，不另起交付行。最终focused **4/4 PASS**、animation **103/103**、locomotion **10/10**，旧两项、三项和普通FIFO回归保持通过。
+
+本项只交付四项override活动。**五到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

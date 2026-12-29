@@ -2212,3 +2212,11 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 独立审查发现第二项lookup缺失会跳过第三项，`beb483832c725e4755b847d311832ea1bed9fb3a` 以seeded-pose语义解耦，64/7回归证明第三项仍采样。最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**，十类变异均RED并恢复。
 
 仍开放：**四到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分和完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-29）：只关闭四项活动override transition子集
+
+`6a201d32ee987be17bd087ed7b0679b1f521dfa4` 将活动能力扩为四项override：第四项存tail 1，第五项原子拒绝，容量复用和强制OOM保持旧tail及完整state。四项raw按1-p3缩放先前项后shaping/归一化，手算14.75和12.4；四项独立time/event/TRS，每次求值只移除一个队首，第四项左移并保留全部元数据。zero-weight、预淡出no-pose和locomotion均覆盖。
+
+第二/第三项clip缺失仍采样第四项，第四项缺失以seeded pose和weight参与，覆盖61/16、57/32和nlerp。最终focused **4/4 PASS**、animation **103/103**、locomotion **10/10**，十一类变异均RED后精确恢复；`1d0c8528d3496746b4850bc300c4a48c0e9ce570` 只补强深快照观测。旧两项、三项和普通FIFO保持通过。
+
+仍开放：**五到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

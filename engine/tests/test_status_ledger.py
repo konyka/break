@@ -146,6 +146,7 @@ DELIVERED = (
     ('9bf9ffd8', 'Cry兼容FIFO超16项性能告警'),
     ('ea621756', 'Cry兼容两项活动override transition'),
     ('80f90312', 'Cry兼容三项活动override transition'),
+    ('6a201d32', 'Cry兼容四项活动override transition'),
 )
 OPEN = (
     'editor 的 aspect 接线',

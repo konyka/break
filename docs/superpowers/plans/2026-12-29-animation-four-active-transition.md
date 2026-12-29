@@ -322,7 +322,7 @@ printf "    ('%s', 'Cry兼容四项活动override transition'),\n" "$TASK1_SHA8"
 - [ ] **Step 3: 当前文档与合同 GREEN**
 
 ```bash
-printf '| Cry兼容四项活动override transition | `%s` | `engine/src/animation/animation.h` | `bool transition_active;` | `test_animation` |\n' "$TASK1_SHA8"
+printf '| Cry兼容四项活动override transition | `%s` | `engine/src/animation/animation.c` | `u32 fourth = (L->queued_tail_count > 1u &&` | `test_animation` |\n' "$TASK1_SHA8"
 ```
 
 插入三项活动行后。当前文档记录第四项 tail 1、容量复用/强制OOM、四项 raw/shaping/归一化、14.75和12.4、独立 TRS/event、逐帧单项出队、第四项左移及元数据、缺失 clip seed、zero-weight/no-pose 和旧兼容。`cryengine_parity.md` 新增 `CRY-ANIM-FOUR-ACTIVE-TRANSITION-001`，只写 source-derived + unit/CTest，不写动态参考差分。
