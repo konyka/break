@@ -148,6 +148,7 @@ DELIVERED = (
     ('80f90312', 'Cry兼容三项活动override transition'),
     ('6a201d32', 'Cry兼容四项活动override transition'),
     ('00f440e5', 'Cry兼容五项活动override transition'),
+    ('66825c69', 'Cry兼容六项活动override transition'),
 )
 OPEN = (
     'editor 的 aspect 接线',

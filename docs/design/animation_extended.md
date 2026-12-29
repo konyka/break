@@ -304,3 +304,15 @@ TDD基线为animation **96/96**、aim **5/5**；加入回归后实际RED为anima
 Task 1新增七个五项回归及locomotion清理；Task 2十二类变异均实际RED并精确恢复，第六项覆盖和第五项OOM分别使用三项、两项深尾heap快照，OOM变异只进入第五项扩容提交路径。提前返回处用临时定向探针确认目标output/TRS/event/scale/nlerp断言实际执行，全部探针和生产变异恢复后diff为0。最终focused **5/5 PASS**、animation **117/117**、locomotion **10/10**、AIM **5/5**，旧两项、三项、四项和普通FIFO回归保持通过。
 
 本项只交付五项override活动。**六到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：Cry兼容六项活动override transition
+
+最终生产 `66825c6912fde0d64b7c8bcbb060e0808c7ad1ad` 复用 `AnimQueuedClip` 既有元数据，以tail 3保存第六项time/priority/weight/trans_time/active，active_count最大6；第七项及非法tail状态原子拒绝。正常第六项复用tail pointer/capacity，强制容量耗尽并注入OOM时不提交pointer/capacity/count或旧tail内容，三项深尾heap快照保持不变，随后重试成功。公开结构布局和动态FIFO所有权不变。
+
+六项raw为 `(1-p1)(1-p2)(1-p3)(1-p4)(1-p5), p1(1-p2)(1-p3)(1-p4)(1-p5), p2(1-p3)(1-p4)(1-p5), p3(1-p4)(1-p5), p4(1-p5), p5`，分别shaping并归一化。p1=p2=p3=p4=p5=.5时六项weights为2825/1702618、2825/1702618、12025/1702618、54353/1702618、271765/1702618、1358825/1702618，常量4/8/12/16/20/24输出 **19547474/851309**；前五项完成而第六项p5=.25的完成帧场景输出 **20.4**。六项独立推进time/speed/loop/event和TRS采样，旋转按累计weight执行nlerp；mid、正/反loop-wrap以及完成帧24、scale 3、180°Z均有直接回归。
+
+本帧事件/采样后每次求值最多移除一个队首：第二项成为当前项，第三项移入内联，第四项左移到tail 0，第五项左移到tail 1，第六项左移到tail 2，保留time/priority/weight/trans_time/speed/loop和tail容量。zero-weight继续推进；预淡出no-pose冻结旧当前time而后续项继续，提升不复活。第二、第三、第四或第五项clip缺失仍采样第六项；第六项clip缺失时其scratch仍从当前输出seed并参与weight，手算位置 **4600399/851309**、scale **3061443/1702618** 及nlerp分量 **0.59301102/0.80519435**。
+
+Task 1新增七个六项回归及locomotion清理；Task 2十三类变异均实际RED并精确恢复，no-pose停止、priority冻结与复活分别单点变异。第七项覆盖和第六项OOM分别使用四项、三项真实深尾heap快照，OOM变异只进入第六项扩容提交路径且旧FIFO保持GREEN。提前返回处用临时非中止探针确认目标output/TRS/event/scale/nlerp断言实际执行；第13类分别取得完成帧24/scale 3/180°Z、`sixth_complete_mid` 和zero-weight第六项time `.03125` RED。逐轮脚本与原始日志保留在 `build-animation-six-active/task2-mutation-logs/`。全部探针和生产变异恢复后diff为0，最终focused **5/5 PASS**、animation **124/124**、locomotion **10/10**、AIM **5/5**，旧两项至五项和普通FIFO回归保持通过。
+
+本项只交付六项override活动。**七到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -2228,3 +2228,11 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 第二/第三/第四项clip缺失仍采样第五项，第五项缺失以seeded pose和weight参与，覆盖 **16346/3553**、**6378/3553** 和nlerp。最终focused **5/5 PASS**、animation **117/117**、locomotion **10/10**、AIM **5/5**，十二类变异均RED后精确恢复；第六项覆盖与OOM分别使用三项和两项深尾heap快照，OOM只进入第五项扩容提交路径。旧两项、三项、四项和普通FIFO保持通过。
 
 仍开放：**六到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：只关闭六项活动override transition子集
+
+`66825c6912fde0d64b7c8bcbb060e0808c7ad1ad` 将活动能力扩为六项override：第六项存tail 3，第七项原子拒绝，容量复用和强制OOM保持旧tail及完整state。六项raw按1-p5缩放先前项后shaping/归一化，手算 **19547474/851309** 和 **20.4**；六项独立time/event/TRS，每次求值只移除一个队首，第四/第五/第六项左移并保留全部元数据。zero-weight、预淡出no-pose和locomotion均覆盖。
+
+第二/第三/第四/第五项clip缺失仍采样第六项，第六项缺失以seeded pose和weight参与，覆盖 **4600399/851309**、**3061443/1702618** 和nlerp；完成帧覆盖24、scale 3和180°Z。最终focused **5/5 PASS**、animation **124/124**、locomotion **10/10**、AIM **5/5**，十三类变异均RED后精确恢复；第七项覆盖与OOM分别使用四项和三项真实深尾heap快照，OOM只进入第六项扩容提交路径。旧两项、三项、四项、五项和普通FIFO保持通过。
+
+仍开放：**七到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
