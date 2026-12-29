@@ -1026,11 +1026,13 @@ typedef struct {
 
 `66825c69` 以tail 3交付六项override活动，active_count最大6且第七项原子拒绝。第六项容量复用/强制OOM三项深尾heap快照、六项raw/shaping/归一化、19547474/851309和20.4、独立time/event/TRS、逐帧单项出队及第四至第六项左移元数据均有回归；zero-weight/no-pose继续且不复活，第二至第五项clip缺失仍采样第六项，第六项缺失以seeded pose和weight参与。完成帧覆盖24、scale 3和180°Z，旧两项至五项和普通FIFO保持通过。
 
+`294b59f2` 以tail 4交付七项override活动，active_count最大7且第八项原子拒绝。第七项容量4到8必要增长保留旧尾字节，强制OOM四项真实深尾heap快照、七项raw/shaping/归一化、18218740720/675361351和24.4、独立time/event/TRS、逐帧单项出队及第四至第七项左移元数据均有回归；zero-weight/no-pose继续且不复活，第二至第六项clip缺失仍采样第七项，第七项缺失以seeded pose和weight参与。完成帧覆盖28、scale 3和180°Z，普通FIFO七项active_count=1，旧两项至六项和普通FIFO保持通过。
+
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **124/124**、locomotion **10/10**、aim **5/5**；包含animation、locomotion、`test_anim_aim`、公共C++20 API和core_app生命周期的五项focused CTest **5/5 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异、九类两项活动transition变异、十类三项活动transition变异、十一类四项活动transition变异、十二类五项活动transition变异和十三类六项活动transition变异均RED并精确恢复。六项override活动已交付；**七到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**仍开放；动态参考差分与真实GPU未验收。
+**当前单元测试：** `tests/test_animation.c` **131/131**、locomotion **10/10**、aim **5/5**；包含animation、locomotion、`test_anim_aim`、公共C++20 API和core_app生命周期的五项focused CTest **5/5 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异、九类两项活动transition变异、十类三项活动transition变异、十一类四项活动transition变异、十二类五项活动transition变异、十三类六项活动transition变异和十四类七项活动transition变异均RED并精确恢复。七项override活动已交付；**第八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**仍开放；动态参考差分与真实GPU未验收。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）

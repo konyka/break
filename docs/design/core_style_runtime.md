@@ -345,3 +345,11 @@ zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三/第四
 zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三/第四/第五项clip仍采样第六项，缺失第六项使用seeded pose，覆盖 **4600399/851309**、**3061443/1702618** 和nlerp；完成帧覆盖24、scale 3和180°Z。旧两项、三项、四项、五项及普通FIFO不变。最终focused **5/5 PASS**、animation **124/124**、locomotion **10/10**、AIM **5/5**；十三类变异均RED后精确恢复，no-pose time/priority/active/blend分别由单点变异覆盖，第七项覆盖使用四项深尾heap快照，OOM变异只进入第六项扩容提交路径。
 
 **七到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：阶段C的七项活动override transition
+
+`294b59f2d273fcef0fcf030e343a373813147d9c` 在既有动态尾项的tail 4保存第七项独立元数据，active_count最大7，第八项原子拒绝。第七项需要容量4到8的增长并保留旧尾字节，强制扩容OOM保持完整state和四项真实深尾heap快照；七项raw按1-p6缩放先前项后分别shaping并归一化，手算 **18218740720/675361351** 和 **24.4**。七项独立time/event/TRS，逐帧只出一个队首，第四/第五/第六/第七项左移并保留全部元数据。
+
+zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三/第四/第五/第六项clip仍采样第七项，缺失第七项使用seeded pose，覆盖 **4192949070/675361351**、**1214814876/675361351** 和nlerp；完成帧覆盖28、scale 3和180°Z。普通FIFO七项active_count仍为1，旧两项至六项及普通FIFO不变。最终focused **5/5 PASS**、animation **131/131**、locomotion **10/10**、AIM **5/5**；十四类共16个有效变异轮均RED后精确恢复，no-pose time/priority/active/blend分别由单点变异覆盖，第八项覆盖使用五项真实深尾heap快照，OOM变异只进入第七项扩容失败提交路径。
+
+**第八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
