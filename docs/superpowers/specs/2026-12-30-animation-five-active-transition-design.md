@@ -1,7 +1,7 @@
 # Animation 五项活动 Override Transition 设计
 
 日期：2026-12-30
-状态：设计已收敛，按既有增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+状态：已实施、独立审查通过、本地门禁完成。
 基线：`1a3c55826293588629db67eaf300dbe15ca394f8`。
 
 ## 1. 目标与参考证据
@@ -178,3 +178,12 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 同步八份当前文档及 `test_status_ledger.py`，新增第92个 delivered“Cry兼容五项活动override transition”，使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `u32 fifth = (L->queued_tail_count > 2u &&` 源锚点；`cryengine_parity.md` 新增对应 source-derived + unit/CTest 条目。14 open、32 kept 和9个合同文档不变。合同-only RED必须只有缺失该交付行，不能用历史四项 anchor 或修改验证器规避。
 
 仍开放：六到八项活动窗口、additive 活动混合、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+## 10. 实施、独立审查与本地验证
+
+- 真实提交链为Task 1生产 `00f440e5fd30f47377603a171075bafdc5d07a76`、完成帧time/event及当帧采样修复 `86d0ee8d4ac3cb6ca9daf8bacc4b86ba85565861`、Task 2十二类变异与文档 `eef2cfd9ff97804acc489d2a56c1957ae2c5e829`。第8节七个新增用例全部实现，locomotion既有清理用例扩为两层各五项；第8节十二类定向变异均由Task 2报告记录实际RED并精确恢复。
+- 首次即GREEN的历史限制保留：first-four修正测试槽位后的首次有效运行，以及TRS/event、zero/prefade、缺失clip和locomotion首次运行即GREEN，不伪造先行RED，由Task 2定向变异补证。mutation原始脚本/log未保留，现存依据为Task 2报告、正式测试和恢复后静态断言；本validation不声称独立重跑mutation。
+- focused **5/5 PASS**；ASan树直接animation **117/117**、locomotion **10/10**、AIM **5/5**，CTest注册保持 **704**。Clang **23.1.6** ASan+UBSan+显式 `ASAN_OPTIONS=detect_leaks=1` focused **5/5 PASS（0.11秒）**、TSan **3/3 PASS（0.04秒）**，均0诊断且未关闭LSan。
+- 默认全部目标构建成功；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（732.13秒）**，独立fuzz **37/37 PASS（6.48秒）**，七项合同 **7/7 PASS（202.16秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS；既有外部Lua `tmpnam`链接警告保留。
+- 树半 **92 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **92 rows + 0 findings**。独立whole-branch审查结论 **Ready to merge Yes**，Critical/Important/Minor均无。审查未重跑测试；上述门禁是独立实施者实际run，不冒充审查轮次run。
+- 本validation提交不预写精确最终HEAD archive/clean、master合并、推送或远端结果。**六到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，QNX暂停且不读取连接凭据，长期goal不complete。
