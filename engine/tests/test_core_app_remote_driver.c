@@ -1948,6 +1948,11 @@ int main(int argc, char **argv) {
                 "refresh, or identity fallback fixture mismatch\n");
         return 1;
     }
+    if (argc == 2 && strcmp(argv[1], "--client-view-self-test") == 0) {
+        if (core_app_remote_client_view_self_test()) return 0;
+        fprintf(stderr, "client view self-test failed: shared-key or anonymous full mismatch\n");
+        return 1;
+    }
     if (argc == 2 && strcmp(argv[1], "--prediction-context-self-test") == 0) {
         if (core_app_remote_prediction_context_self_test()) return 0;
         fprintf(stderr,
@@ -2060,6 +2065,7 @@ int main(int argc, char **argv) {
     fprintf(stderr,
             "usage: test_core_app_remote_driver --self-test REPORT\n"
             "       test_core_app_remote_driver --prediction-view-self-test\n"
+            "       test_core_app_remote_driver --client-view-self-test\n"
             "       test_core_app_remote_driver --prediction-context-self-test\n"
             "       test_core_app_remote_driver PORT_FILE REPORT auth --ca PATH\n"
             "       test_core_app_remote_driver PORT_FILE REPORT world|reload --ca PATH --target N\n"

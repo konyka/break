@@ -2994,7 +2994,9 @@ static void scenario_combat(void) {
     u64 old_level = client.snapshot.level_generation;
     u64 old_frame = client.snapshot.frame_id;
     u64 reload_deadline = now_ms() + 30000u;
-    while (client.snapshot.level_generation == old_level && now_ms() < reload_deadline) {
+    while ((client.snapshot.level_generation == old_level || !client.health_valid ||
+            client.health != BREAK_KERNEL_DEFAULT_HEALTH || client.dead != 0u) &&
+           now_ms() < reload_deadline) {
         BreakNetEnvelope env;
         int got = client_recv(&client.connection, &env, 50u);
         if (got < 0) {
@@ -3003,8 +3005,9 @@ static void scenario_combat(void) {
         }
         if (got == 1) combat_process(&client, &env);
     }
-    check(client.snapshot.level_generation == old_level + 1u && client.health == 100 &&
-              client.dead == 0u && client.protocol_errors == 0u,
+    check(client.snapshot.level_generation == old_level + 1u && client.health_valid &&
+              client.health == BREAK_KERNEL_DEFAULT_HEALTH && client.dead == 0u &&
+              client.protocol_errors == 0u,
           "combat_level_rebound");
     BreakCombatFireRequest stale;
     u8 stale_bytes[BREAK_COMBAT_FIRE_BYTES];

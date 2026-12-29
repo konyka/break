@@ -1207,7 +1207,7 @@ Task 3 实测完整 **733 = 729 PASS + 4 既有 SKIP + 0 FAIL（717.72 秒）**�
 
 ## 补充（2026-12-27）：正式生产回路的权威视角快照与诊断
 
-Task 1 `8a7d6847` 在每连接 transport 内保存只读 `CoreAppNetClientViewSnapshot`，Task 2 `d98516f4` 让既有生产服务端在成功 authority merge 后通过真实查询输出诊断。数据来源仅限当前 slot 的 `world_authoritative` 组件 19/20，条件是 merge 返回 OK 且 `report.written != 0`；diagnostic inbound 未 tick、rejected merge、他人 slot 或非可写组件都不推进快照。当前代拒绝保留上一份快照，缺少组件 19 或 20 则不发布半快照。
+Task 1 `8a7d6847` 在每连接 transport 内保存只读 `CoreAppNetClientViewSnapshot`，Task 2 `d98516f4` 让既有生产服务端在成功 authority merge 后通过真实查询输出诊断。数据来源仅限当前 slot 的 `world_authoritative` 组件 19/20；该切片当时的条件是 merge 返回 OK 且 `report.written != 0`，2026-12-29 的 fresh/unchanged 修订见文末。diagnostic inbound 未 tick、rejected merge、他人 slot 或非可写组件都不推进快照。当前代拒绝保留上一份快照，缺少组件 19 或 20 则不发布半快照。
 
 open 先使槽内旧值无效，再分配 inbound map/授权；close 立即使快照无效；session/level rebaseline 在重新授权前使所有快照无效。查询先清零输出，并同时核对 `world_open`、非零且等于当前连接的 session id、等于当前关卡的 level generation。相同 slot 重连得到新 session 后必须重新 merge，换级后即使权威 World 仍带 19/20 组件也必须等新 merge 才恢复有效。合法 `yaw=0,pitch=0` 返回 `valid=true` 和 +Z 方向，不能当作未设置。
 
@@ -1248,3 +1248,27 @@ Task 1 `576f0ed7` 的纯几何以完整世界旋转计算 chassis AABB，并以�
 view fixture 的 tick60–69 使用方向 bits **3210656048 1050693244 1052966569**，直接几何收据为中心 dot **0.710799**、盒内非中心目标距离 **1.837998**，证明 enter60 来自 box 而非 dot。tick1=0、enter60=1、exit70=1、enter80=0、enter90=1、100 条数据与 101 quit，以及 legacy 五事件均保持原期望；正式 remote vehicle-view 回路继续覆盖真实 server/client。
 
 本项只有唯一 chassis 候选，不实现通用 Interactor、多候选全局 dot/box 排序、物理 LOS、OBB/render bounds 或 BRCF 视角约束；原“交互与视线”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-29）：Aspect 换级等待当前 level 的 CSNP
+
+core_app 每 slot 新增 `aspect_csnp_level`，只有当前 snapshot 编码成功且该连接的 CSNP 发送返回 `BREAK_NET_SEND_OK` 才推进。换级后旧水位与新 level 不相等，完整 BRA 不得先发；encode/send 失败保留最后成功水位并等待，下一次新 level CSNP 成功后才请求一次 force baseline。其它已就绪 slot 独立推进。
+
+同 level 普通 dirty 和首次 baseline 继续在原 outbox 前路径执行，避免把“Aspect 对应当前 CSNP”的既有接收比较反转；outbox 后只处理旧 Aspect 水位非零且落后的换级 slot。因此顺序保证是**新 level CSNP → 完整 active BRA**，不是把所有 Aspect 流量都移到 CSNP 后。
+
+`net_slot_move` 现在同时迁移 Aspect synced/CSNP 水位并清源，close/release/add/destroy 均清理。直接 RED 为 195/199，修复后 **199/199**；聚焦 **4/4 PASS** 包含正式 remote 的 `test_core_app_network_remote_aspect_level`，其实际服务端 trace 为 `level_baselines=1`。wire、BRA1/BRA2、BRFG、Snowflake 和远端 owner drain 规则均未改变。
+
+## 补充（2026-12-29）：权威视角的 unchanged、重连与共享 PSK 生命周期
+
+正式 remote 的 `remote_send_view` 不再通过 `remote_own_slot` 猜自己的 prediction slot。每个成功呈现的新服务端 World 包最多触发一个 BRWD full：clone presentation 后，固定 `{3+i,1}` 中同时具有组件 19/20 的候选槽都写入当前量化 yaw/pitch，随后沿用递增 `view_delta_id`、当前 stream epoch 和既有分片发送。是否写入权威 World 仍完全由服务端当前连接的 slot grant 决定，通用 merge、welcome、AUTH 和 wire 不变。初始 0/0 与本地值未变化不再阻止发送。
+
+服务端只在每连接 drain 使 `applied_packets` 实际增加后执行 client-view merge；`drained` 不能替代 applied。原 `written!=0` 路径不变，fresh unchanged 只有在 `entities==1、skipped==0、written==0、unchanged+kept==2` 时才建立快照。close/reopen 换 session、rebaseline 换 level 都先作废旧快照，必须由新代 fresh full 恢复，即使 yaw/pitch 与权威 World 残留值相同也能恢复。无新包、rejected/malformed 和旧 diagnostic 不推进或复活快照，非法 pitch 与越权 slot 继续拒绝。
+
+新增生产 `test_core_app_network_remote_client_view_shared_psk` 同时启动两个正式 `core_app --connect`，双方共享 PSK/key-id、产生不同 yaw/pitch；断言两个 slot 都先发布合法初始 +Z，再分别保持各自最终方向，且 `applied==view_sent`。dual 采用 requested 强制回收，没有优雅退出统计，不再声称该回路断言 `rejected=0`；非法 pitch 与越权拒绝由 direct 的真实 BRWD full 承担。原有单客户端回路继续检查初始 0/0、精确非零方向及结束时的 `rejected=0`。直接 transport 用例经真实 BRWD full 覆盖 unchanged、同值重连/换代、缺组件、非法 pitch、无新包与 anonymous 缺组件 10；发送边界 self-test 另覆盖重复 key-id 和无组件 10 的实际分片重组/解码。匿名 direct/self-test 不冒充匿名正式 remote 生产验收。
+
+每个呈现包发送 full 会让 unchanged 视角也付出 clone、编码、分片、带宽、merge 和诊断流量，当前没有额外的 unchanged suppression 或 merge ACK。`view_sent` 仅是发送入口成功处理 full 的计数；BRWC ACK 仍只确认 World Session target，不能当作 authority merge 回执。`remote_prediction_project` 和 `core_app_remote_prediction_world` 对唯一 `remote_own_slot` 的本地预测资格限制保持独立且未修改。
+
+## 补充（2026-12-29）：combat 换代快照与血量恢复分别等待
+
+精确 Snowflake 85 项的第一次本轮完整执行为 **84 PASS + 1 FAIL**：`test_core_app_network_combat` 在 `combat_level_rebound` 失败，报告仍保持 `protocol_errors=0`，随后实际到达 level 2 并完成新 level 命中。原因是测试只在 `level_generation` 离开旧值时停止接收，但 CSNP 新代快照与恢复完整血量的 Aspect baseline 是不同消息；先读快照时仍可能保留旧代死亡血量。
+
+等待条件现同时要求新 level、`health_valid`、默认完整血量和非死亡，最终断言仍要求 `protocol_errors=0`；不把分离消息改成伪原子快照，也不接受超时、断连或旧代血量。修正后该真实生产回路连续 **5/5 PASS**。这是测试对消息到达边界的修正，未改 combat、Aspect、CSNP/BRA wire 或服务端换代逻辑；最终85项结果以状态文档的实际收据为准。

@@ -3747,3 +3747,21 @@ Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、animat
 `80f903124745ba5b162281a0889f5ff8ef288987` 扩展公开 `AnimQueuedClip` 和相关状态布局，交付最多三项override活动；动态FIFO所有权不变。core_app、公开C++20 API和core_app locomotion已整体重编译并通过，最终focused **4/4 PASS**、animation **95/95**、locomotion **10/10**。
 
 本项没有新增core_app CLI、资产、正式关卡或网络接线。完整八项窗口、additive、复杂flags、fade/crossfade完整组合和deferred queue未交付。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-29）：Aspect 换级 CSNP 顺序与 slot 水位
+
+`core_app_net_transport.c` 为每个连接槽增加 `aspect_csnp_level`。CSNP 只有在编码成功且该 slot 发送 OK 后才推进此值；encode/OVERLOAD/CLOSED 都保留最后成功 level。已有当前 level CSNP 的普通 sync 继续在 outbox 前执行，保持首次 baseline 与同 level dirty 的旧顺序；只有旧 `aspect_synced_level` 非零且落后的 slot，在当前 level CSNP 成功后才走 outbox 后的换级 sync。由此新 level CSNP 严格先于 full BRA，失败 slot 不抢跑，成功恢复只增加一次 `level_baselines`，随后同值 tick 不产生 DIRTY。
+
+`net_slot_move` 除既有首包标志、scope 和 AOI 外，同步迁移 `aspect_synced_level` 与 `aspect_csnp_level` 并清源；close/release/destroy/add 都清理新水位。新增真实 reclaim 回归使用既有 keyring/TLS 身份路径：A 的原槽由未认证 blocker 暂占，A 在临时槽完成初始 baseline；释放 blocker 后同一 tick 换到更高 level 且值不变，实际 `net_slot_move` 后发出恰好两个对象的 full，源槽水位为零。另一身份随后复用源槽只走自己的初始 baseline，不增加换级请求计数。
+
+四项新增回归在旧实现得到 **195 PASS + 4 FAIL / 199**，最终直接 **199/199 PASS**。聚焦 CTest **4/4 PASS**：`test_core_app_net_transport`、`test_core_app_remote_aspect`、`test_core_app_network_aspect`、`test_core_app_network_remote_aspect_level`；transport 后续重复 3 次均通过，指定生产换级回路实际记录 `level_baselines=1`。没有新增 wire、CLI、共享 World 或自动跨 Store handoff；本次未运行全量构建/CTest，不改写历史证据或状态总账。
+
+## 补充（2026-12-29）：权威客户端视角发送与快照新鲜度
+
+`remote_send_view` 不再依赖 `remote_own_slot`，也不再要求本地量化 yaw/pitch 与 presentation 中的值不同。每次 `remote_drain_world` 成功提交并呈现一个实际新应用的服务端 World 包后，该路径最多调用一次发送：clone presentation，遍历固定 prediction handles `{3+i,1}`，只对实际同时存在组件 19/20 的槽写入当前量化值，然后沿用原有 BRWD full、`view_delta_id`、stream epoch、64 字节分片和 envelope 发送。初始 0/0、换代同值与重连同值不会再被本地 equality gate 吞掉。
+
+这不是客户端自选槽位。客户端 full 中所有候选槽都带当前视角，服务端现有 authority merge 仍只给当前连接拥有的一槽授权；共享 PSK 导致重复 key-id、匿名 slot 缺组件 10 或身份目录迁移 slot 时都不需要客户端猜槽。通用 `world_merge`、welcome、schema、组件权限和 pitch 门不变。`remote_prediction_project` 与 `core_app_remote_prediction_world` 仍独立要求唯一 `remote_own_slot`，缺失/重复身份时仍回退权威 presentation；本次没有解除本地 prediction 的这一限制。
+
+服务端每连接 World drain 前后比较 `stats.applied_packets`，仅实际增加时执行 client-view merge/publish；`drained` 数量不作为 applied 证据。原 `written!=0` 成功路径不变，完整 unchanged 路径另要求 `entities==1、skipped==0、written==0、unchanged+kept==2`。无新包、malformed、rejected 或旧 diagnostic 不推进快照；close、session 重连和 rebaseline 仍先失效，必须由新代 fresh merge 恢复。缺 19/20、非法 pitch、越权写和 record/replay 拒绝保持原样。
+
+unchanged 也会发送意味着每个呈现的 World 包都承担 clone/full 编码、分片、带宽及服务端 merge/trace 成本，这是有意的合同而非 merge 节流。`view_sent` 只记全部分片成功经过发送入口的 full 数，既不是服务端已合并计数，也不是 merge ACK；BRWC ACK 仍只确认 World Session 包。测试分为发送边界 self-test、真实 BRWD full 的 transport direct，以及真实 core_app server/正式 remote 生产回路；双正式 remote 共享 PSK 的双向值由 `test_core_app_network_remote_client_view_shared_psk` 覆盖，匿名缺组件 10 的发送编码与 direct 合并覆盖不冒充匿名正式 remote 生产验收。

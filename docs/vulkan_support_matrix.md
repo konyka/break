@@ -30,9 +30,11 @@
 
 排查规则：
 
-1. 驱动事件与后端错误处理分开取证。`vkQueuePresentKHR` 的原始返回码现在会记录，`VK_ERROR_DEVICE_LOST` 立即锁存；丢失后不再发起 device/fence 等待或 command-buffer reset，资源释放继续。该路径由 `test_rhi_vk_device_lost` 的真实 Vulkan 故障注入覆盖，不能把故障注入结果当成真实硬件恢复证据。
+1. 驱动事件与后端错误处理分开取证。present、acquire、command-buffer end、wait/reset 首次观察到 `VK_ERROR_DEVICE_LOST` 即锁存，并同步公共 `RHI_DEVICE_STATUS_LOST`；后续 begin/end/present 保持 DEVICE_LOST，不再发起 device/fence/queue wait、command-buffer reset 或第二次 present/signal。非 lost 等待错误不得释放仍被 GPU 引用的资源、清 mip/one-shot pending 或进入终局 device slot/shutdown，destroy_ex 必须返回非成功并允许重试。该路径由 `test_rhi_vk_device_lost` 的真实 Vulkan 故障注入覆盖，不能把故障注入结果当成真实硬件恢复证据。
 2. 未定位的 `VK_ERROR_DEVICE_LOST` 与 Hi-Z {1,1} 异常先核对原始返回码、验证层、驱动事件及可重复对照，不能仅凭驱动名称推定根因。
 3. `TV_ONLY_PSHADOW`/`TV_ONLY_GBUFFER` 隔离门**永久保留**，不得删除或并入 CI；由 `test_vulkan_isolation_gates` 契约测试钉死。当前源码位置以实际搜索为准，旧行号不再作为定位依据。
+
+2026-12-29 Apple M2 MoltenVK 聚焦证据：device-lost **28/28 场景**通过（前四轮 26 + 聚合 offscreen/MRT 2），连同 alloc-fault、present-recovery、error-contract、wsi-attach、frame-lifecycle、capabilities、static-call-order 和完整 test_vulkan 为 **9/9 PASS**；真实图形 3/3，test_vulkan validation gate=0。聚合用例覆盖非 lost 回收失败、同句柄重试、commit 一次及 destroy 后 idle；ASan 修复前实际捕获两类 UAF，修复后完整 28 场景通过。`detect_leaks=0` 仅关闭 LSan，不当作无泄漏证明。AS 仅完成代码接线，本机无 acceleration-structure feature；连续多层 host OOM 的 fail-stop 未实测。新故障在真实驱动 wait 前注入，真实提交保持未完成引用；这验证后端错误处理而非真实 GPU 丢失，未改变上述 Windows/NVIDIA 根因仍未确定的结论。
 
 ## 实测数据行（计划 B，2026-10-15）
 

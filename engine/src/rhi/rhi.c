@@ -24,9 +24,13 @@ _Thread_local RHIDevice *g_current_device = NULL;
  * backend may downgrade to UNAVAILABLE via rhi_backend_note_create_result
  * (e.g. D3D12 with no hardware adapter). */
 static _Thread_local RHIResult g_backend_create_result = RHI_RESULT_ERROR;
+static _Thread_local RHIResult g_backend_destroy_result = RHI_RESULT_OK;
 
 void rhi_backend_note_create_result(RHIResult result) {
     g_backend_create_result = result;
+}
+void rhi_backend_note_destroy_result(RHIResult result) {
+    g_backend_destroy_result = result;
 }
 #ifdef ENGINE_RHI_TEST
 static _Thread_local RHIDevice *g_test_lifecycle_device;
@@ -145,8 +149,9 @@ RHIResult rhi_device_destroy_ex(RHIDevice *dev) {
         rhi_frame_owner_clear_preclaims(dev);
         return RHI_RESULT_BUSY;
     }
+    g_backend_destroy_result = RHI_RESULT_OK;
     rhi_device_destroy(dev);
-    return RHI_RESULT_OK;
+    return g_backend_destroy_result;
 }
 
 void rhi_device_attach_wsi(RHIDevice *dev, PlatformWsiSurface *wsi) {

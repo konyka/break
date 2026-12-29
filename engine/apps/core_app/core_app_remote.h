@@ -251,6 +251,7 @@ void core_app_remote_set_poller_mod_for_test(CoreAppRemotePollerModForTest callb
 void core_app_remote_aspect_open_local_result_for_test(BreakRuntimeError result);
 bool core_app_remote_prediction_context_self_test(void);
 bool core_app_remote_prediction_view_self_test(void);
+bool core_app_remote_client_view_self_test(void);
 bool core_app_remote_voice_playback_self_test(void);
 bool core_app_remote_voice_close_boundary_self_test(void);
 #endif

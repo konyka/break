@@ -302,7 +302,7 @@ bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
     if (!state || layer >= ANIM_MAX_LAYERS) return false;
     AnimationLayer *L = &state->layers[layer];
     if (L->queued_transition_active) return false;
-    if (!layer_has_current(L)) {
+    if (!layer_has_current(L) && !layer_has_queued(L)) {
         anim_layer_play(state, layer, clip_index, speed, loop);
         return true;
     }
@@ -602,6 +602,27 @@ static void fire_clip_events(const AnimClip *clip, f32 prev, f32 now,
                              AnimBlendState *state) {
     if (!state->event_callback || !clip || clip->event_count == 0) return;
     f32 adv = dt * speed;
+    if (looping && adv != 0.0f && duration > 0.0f &&
+        isfinite(adv) && isfinite(prev) && isfinite(now) && isfinite(duration)) {
+        double end = (double)prev + (double)adv;
+        double loops = adv > 0.0f ? floor(end / (double)duration)
+                                  : -floor(end / (double)duration);
+        if (isfinite(loops) && loops > 0.0 && loops <= (double)UINT32_MAX) {
+            u32 loop_count = (u32)loops;
+            if (adv > 0.0f) {
+                fire_events_in_range(clip, prev, duration, true, state);
+                for (u32 cycle = 1u; cycle < loop_count; ++cycle)
+                    fire_events_in_range(clip, 0.0f, duration, true, state);
+                fire_events_in_range(clip, 0.0f, now, false, state);
+            } else {
+                fire_events_in_range(clip, 0.0f, prev, false, state);
+                for (u32 cycle = 1u; cycle < loop_count; ++cycle)
+                    fire_events_in_range(clip, 0.0f, duration, true, state);
+                fire_events_in_range(clip, now, duration, true, state);
+            }
+            return;
+        }
+    }
     if (adv >= 0.0f) {
         if (now > prev) {
             bool at_end = !looping && duration > 0.0f && now >= duration;
@@ -1207,7 +1228,8 @@ void anim_ik_set_slot(IKSystem *ik, AnimIkSlot slot,
     if (!ik || (slot != ANIM_IK_SLOT_AIM && slot != ANIM_IK_SLOT_LOOK)) {
         return;
     }
-    if (root >= 64u || mid >= 64u || tip >= 64u) {
+    if (root >= SKELETON_MAX_JOINTS || mid >= SKELETON_MAX_JOINTS ||
+        tip >= SKELETON_MAX_JOINTS) {
         return;
     }
     u32 index = (u32)slot;

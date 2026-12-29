@@ -133,6 +133,7 @@ static bool resolve_server_aim(BreakCombatSession *session, Entity shooter,
     }
     Vec3 unit = vec3_normalize(request->direction);
     if (unit.e[0] == 0.0f && unit.e[1] == 0.0f && unit.e[2] == 0.0f) return false;
+    if (request->max_distance == 0.0f) return false;
     Vec3 claimed = vec3_add(request->origin, vec3_scale(unit, request->max_distance));
     Vec3 delta = vec3_sub(claimed, server_origin);
     f32 length = vec3_len(delta);

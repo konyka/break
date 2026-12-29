@@ -766,3 +766,21 @@ force 只清目标连接 ghost 的 `baseline_sent`，不清 `baseline_attempted`
 真实 E2E 使用生产 core_app 服务端和正式 remote client，经固定 Snowflake、TLS/AUTH、BRFG 与真实 socket 连接。无键盘输入不等于无自然 dirty：自主 chaser 仍持续更新位置，测试不添加伤害或 dirty 驱动，也不以排除自然投影作为通过条件。旧实现缺少 `level_baselines=1` 而 RED；恢复接线后结合请求计数、正式客户端收敛、identity 和 applied=drained 验证真实回路。Task 2 最终组合 **6/6**，core transport **191/191**，CTest **732**。
 
 本项不是自动跨 Store/跨 World handoff 或持久化，也不提供多连接协调、共享 live World、Runtime Core 新消息映射或权威 simulation 合并。Task 3 sanitizer、完整门禁与 clean 验证只按实际结果记入 `docs/Implementation_Status.md`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 当前修正（2026-12-29）：CSNP 接受水位与 Aspect 换级顺序
+
+每 slot `aspect_csnp_level` 表示该连接最近一次 **CSNP 已被 reactor 出站队列接受**的 level，不表示对端已经收到或应用。CSNP encode 失败或 send 非 OK 不推进水位；旧值因而继续阻断新 level 的 Aspect full baseline。当前 level CSNP 成功后，旧非零 `aspect_synced_level` 落后的 slot 才在 outbox 后调用既有 sync/force，确保远端先看到使 Aspect 投影失效的新 level，再看到完整 active BRA。
+
+普通同 level sync 与首次 baseline 仍走 outbox 前路径。这个两阶段顺序保留既有 CSNP/Aspect 值比较，不把上一 tick 的 Aspect 与当前 tick 的 CSNP 错配。`level_baselines` 仍是 force 请求计数，不是发送、送达或 apply 计数；远端仍只能经 owner `break_aspect_session_drain` 推进 record epoch。
+
+`net_slot_move` 迁移 synced/CSNP 两个水位并清源，close、release、add、destroy 清理，防止身份回收或槽复用串代。新增直接回归覆盖顺序、encode/OVERLOAD 恢复和真实 reclaim；直接 **199/199**，聚焦 CTest **4/4**，transport 另重复 **3/3** 运行通过。本次未运行全量门禁，也不改状态总账。
+
+## 补充（2026-12-29）：client-view 只允许新鲜 applied World 推进权威快照
+
+core_app 服务端的 client-view 私有逻辑位于每连接 owner `break_world_session_drain` 之后，但“执行过 drain”不等于“应用了包”。现在逐槽在 drain 前后读取 `BreakWorldSessionStats`，仅 `after.applied_packets > before.applied_packets` 时调用 `net_client_view_apply`；重组完成、`drained_packets` 增加、diagnostic World 被直接改动或旧值仍存在都不满足该前提。一次 drain 实际应用包后，对最终 diagnostic 状态至多执行一次 authority merge 和快照发布，通用 World merge 与 Runtime adapter 不变。
+
+merge 返回 OK 且 `written!=0` 的既有路径保持原样。fresh unchanged 快照额外要求唯一 owned entity、无 skipped、无 written，且 `unchanged+kept==2`（组件 19/20 都完整存在）；随后仍从 `world_authoritative` 而非 inbound 读值并 staged 提交。初始 0/0 因而不是“未设置”，可产生有效 +Z；同值 full 在 close/reopen 或 rebaseline 后可建立新 session/level 的快照。无 applied、malformed、rejected 或旧 diagnostic 都不能复活失效快照，close/rebaseline 的清理和查询的 session/level 复核不变。
+
+生产 remote 在自身 owner 的 World 呈现提交后发送视角，每个成功呈现的新 World 包最多一次 full。它不再通过 AUTH key-id 猜槽，而是在 outbound clone 中给所有具有组件 19/20 的固定候选槽写当前 yaw/pitch，最终只能由服务端当前连接 grant 选中自己的槽。这同时覆盖共享 PSK 的重复身份和不依赖组件 10 的发送编码，但 `remote_prediction_project`/prediction-world getter 仍保留唯一 `remote_own_slot` 的独立资格限制。
+
+unchanged 不再被 suppression 是有意的流量代价：每次发送都需 clone、full 编码和分片，服务端也需 merge/诊断。`view_sent` 仅表示客户端发送入口成功处理一个 full 的全部分片，不表示对端 applied 或 merged；现有 BRWC ACK 不构成 merge ACK。direct 测试必须使用真实 BRWD full 让 applied 计数增加，不能把直接写 diagnostic 冒充网络验收；发送捕获 self-test 也只证明编码，不替代真实双生产连接或匿名正式 remote 回路。

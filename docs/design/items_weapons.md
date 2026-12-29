@@ -643,3 +643,13 @@ Task 3 实测：ASan+UBSan+LSan 的注册 CTest 选择器为 **1/1 PASS**，另�
 `ff666dd2` 与 `f5f9dbbf` 只把当前权威视角用于远端 level user 的载具进入。Cry 参考是 `CInteractor` 的 `"p"` 查询和严格 `dotToItem > bestDotResult`，不是武器射线；Break 保留原 3 m 水平 reach，以 `character.position + (0,0.25,0)` 到 chassis 中心的归一化三维方向与权威 view direction 做严格 **dot > 0.8**。client-view 已启用但快照无效、applied intent 缺失或方向非法时 fail-closed；未启用时 legacy 仍只受原 reach 约束。exit、local enter 和驾驶不变。
 
 旧 7/8 字段录像继续按零 view 回放，新 12 字段录像以三个 u32 记录 f32 bits；视角和 interact 属于同一服务端应用 tick，replay 不重查网络。该门不改变 BRCF 方向、开火、ammo、命中、伤害、projectile、BRCE/BRPJ 或 Snowflake，也不实现完整 Interactor、AABB/fallback、物理遮挡 LOS 或通用目标优先级。离线 tick 60 由实际 dot -0.332 的 +X 修正为 dot 约 0.913 的 +Z，正式 remote 首次鼠标为 0.1；进入/下车与 replay 断言均未放宽。
+
+## 补充（2026-12-29）：弹丸射程数值边界与零射程服务端瞄准
+
+`ProjectileSlot.distance_traveled` 改为私有 `f64`，避免有限射程下 `f32` 累计在 2^24 后加 1 停滞。公共回归固定 `max_distance=16777218`、方向 `(1,1,0)`、同值 speed 和 origin `(-11863284,-11863284,0)`：首段仍精确累计 `16777216`，之后两个 `dt=2^-24` 小段各计 1；第二个小段恰好到达上限，只产生一次 EXPIRED、active=0，后续 advance 不再 raycast 或移动。公开 launch/view、函数签名和 wire 均未改变。
+
+段长的正常有限非零路径保留原 `f32` 平方和、`sqrtf` 与方向舍入；只有平方结果溢出，或非零 delta 的平方和下溢成长度 0 时，才用 double 恢复实际长度和单位方向。有限射程在实际长度到达 remaining 时先收窄 candidate 与 provider 距离：speed=1e20、dt=1、上限 5 时 provider 只收到 5，同 tick EXPIRED 且无错误；speed=1e-30、dt=1 时会执行一次长度 1e-30 的有限 raycast 和位移，不再静默停留。未被射程收窄的平方溢出仍按既有语义报告 INVALID；非有限 delta/candidate、非法方向、speed/lifetime/dt 拒绝及边界 IMPACT/BLOCKED 优先级不变。
+
+注册 `shooter_origin` 时，`resolve_server_aim` 对客户端 `max_distance=0` 明确拒绝，hitscan 和 projectile 均不再把 client claimed origin 与不同 server origin 的差值重建成非零射线。拒绝发生在扣弹、速度查询、pending/spawn、raycast、伤害和事件之前；测试还推进一次 projectile Session，确认 active/raycast/damage 仍为 0。未注册 origin 的路径、合法正射程请求和服务端武器封顶不变；武器描述符自身的 `max_distance=0` 仍是旧配置无限射程兼容值，不与本次客户端零请求混淆。
+
+TDD RED 实测 projectile **36 PASS + 3 FAIL / 39**、Session **60 PASS + 2 FAIL / 62**。最终 GREEN 为 projectile **39/39**、Session **62/62**、weapons **32/32**、kernel combat **12/12**，四项聚焦 CTest **4/4 PASS**；没有新增测试文件或 CTest 注册，没有运行全量构建。

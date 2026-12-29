@@ -15,7 +15,7 @@ static Mat4 translated(f32 x, f32 y, f32 z) {
     return m;
 }
 
-TEST(aim_slot_rejects_high_joints_and_zero_weight) {
+TEST(aim_slot_accepts_high_joints_rejects_255_and_zero_weight) {
     IKSystem ik;
     anim_ik_init(&ik);
     Vec3 target = vec3(1, 0, 0);
@@ -28,9 +28,16 @@ TEST(aim_slot_rejects_high_joints_and_zero_weight) {
     ASSERT_TRUE(ik.targets[0].active);
     ASSERT_FALSE(ik.targets[1].active);
 
-    IKTarget saved = ik.targets[0];
-    anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 64, 1, 2, vec3(9, 9, 9), pole, 0.2f);
-    ASSERT_EQ(memcmp(&ik.targets[0], &saved, sizeof(saved)), 0);
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 252, 253, 254, target, pole, 1.0f);
+    ASSERT_EQ(ik.targets[0].chain_root, 252u);
+    ASSERT_EQ(ik.targets[0].chain_mid, 253u);
+    ASSERT_EQ(ik.targets[0].chain_tip, 254u);
+    IKSystem saved;
+    memcpy(&saved, &ik, sizeof(saved));
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 255, 253, 254, vec3(9, 9, 9), pole, 0.2f);
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 252, 255, 254, vec3(9, 9, 9), pole, 0.2f);
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 252, 253, 255, vec3(9, 9, 9), pole, 0.2f);
+    ASSERT_EQ(memcmp(&ik, &saved, sizeof(saved)), 0);
 
     anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 0, 1, 2, target, pole, 0.0f);
     Quat rotations[3];
@@ -100,10 +107,12 @@ TEST(aim_and_look_slots_are_independent_and_clamped) {
     IKSystem ik;
     anim_ik_init(&ik);
     anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 0, 1, 2, vec3(1, 0, 0), vec3(0, 0, 1), 3.0f);
-    anim_ik_set_slot(&ik, ANIM_IK_SLOT_LOOK, 3, 4, 5, vec3(0, 1, 0), vec3(1, 0, 0), -2.0f);
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_LOOK, 252, 253, 254, vec3(0, 1, 0), vec3(1, 0, 0), -2.0f);
     ASSERT_FLOAT_EQ(ik.targets[0].weight, 1.0f, 1e-6);
     ASSERT_TRUE(ik.targets[0].active);
-    ASSERT_EQ(ik.targets[1].chain_root, 3u);
+    ASSERT_EQ(ik.targets[1].chain_root, 252u);
+    ASSERT_EQ(ik.targets[1].chain_mid, 253u);
+    ASSERT_EQ(ik.targets[1].chain_tip, 254u);
     ASSERT_FLOAT_EQ(ik.targets[1].weight, 0.0f, 1e-6);
     ASSERT_FALSE(ik.targets[1].active);
     ASSERT_EQ(ik.targets[0].chain_root, 0u);
@@ -129,7 +138,7 @@ TEST(aim_skips_chains_beyond_the_bone_count) {
 }
 
 TEST_MAIN_BEGIN()
-    RUN_TEST(aim_slot_rejects_high_joints_and_zero_weight);
+    RUN_TEST(aim_slot_accepts_high_joints_rejects_255_and_zero_weight);
     RUN_TEST(aim_solve_bends_the_chain_toward_a_reachable_target);
     RUN_TEST(aim_weight_scales_the_correction);
     RUN_TEST(aim_and_look_slots_are_independent_and_clamped);

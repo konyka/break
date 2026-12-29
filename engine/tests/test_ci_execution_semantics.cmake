@@ -499,16 +499,21 @@ foreach(remote_test IN ITEMS test_core_app_network_remote_auth test_core_app_net
         test_core_app_network_remote_input_fire_eof
         test_core_app_network_remote_input_fire_trace_sent
         test_core_app_network_remote_input_fire_stale
-        test_core_app_network_remote_input_fire_zero_frame)
+        test_core_app_network_remote_input_fire_zero_frame
+        test_core_app_network_remote_aspect_level
+        test_core_app_network_remote_auto_fire
+        test_core_app_network_remote_vehicle_view
+        test_core_app_network_remote_client_view
+        test_core_app_network_remote_client_view_shared_psk)
     string(FIND "${snowflake_step}" "${remote_test}" remote_offset)
     if(remote_offset EQUAL -1)
         fail("snowflake-replication-macos must execute ${remote_test}")
     endif()
 endforeach()
-foreach(remote_count IN ITEMS "Total Tests: 80" "0 tests failed out of 80")
+foreach(remote_count IN ITEMS "Total Tests: 85" "0 tests failed out of 85")
     string(FIND "${snowflake_step}" "${remote_count}" remote_count_offset)
     if(remote_count_offset EQUAL -1)
-        fail("snowflake-replication-macos registration/execution count must be 80")
+        fail("snowflake-replication-macos registration/execution count must be 85")
     endif()
 endforeach()
 

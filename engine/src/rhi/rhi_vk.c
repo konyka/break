@@ -374,6 +374,13 @@ typedef struct {
     } h;
 } VKRetired;
 
+typedef struct VKRetireFallback {
+    VKRetired object;
+    struct VKRetireFallback *next;
+} VKRetireFallback;
+
+struct VKPendingOneShot;
+
 typedef struct {
     VkInstance       instance;
     VkDebugUtilsMessengerEXT debug_messenger; /* R438: VK_NULL_HANDLE unless debug build w/ ext */
@@ -403,6 +410,7 @@ typedef struct {
                                         * WDDM TDR reset can leave fences
                                         * permanently unsignaled, so unbounded
                                         * waits would hang the process). */
+    RHIDevice       *owner;
     VkResolveModeFlagBits depth_resolve_mode;
     VkDevice                 device;
     VkQueue          graphics_queue;
@@ -538,6 +546,11 @@ typedef struct {
     VKRetired *retired;
     u32        retired_count;
     u32        retired_cap;
+    struct VKPendingOneShot *pending_one_shots;
+    VKRetireFallback *retire_fallback_head;
+    VKRetireFallback *retire_fallback_tail;
+    VKRetireFallback retire_fallback_inline;
+    bool             retire_fallback_inline_pending;
     u64        submit_serial;
     u64        fence_serial[VK_MAX_FRAMES];
     bool       fence_done[VK_MAX_FRAMES];
@@ -572,6 +585,34 @@ typedef struct {
     u32 readback_semaphore_count;
 #endif
 } VKBackend;
+
+#define VK_ONE_SHOT_MAX_ALWAYS 2u
+#define VK_ONE_SHOT_MAX_FAILURE 4u
+
+typedef enum {
+    VK_ONE_SHOT_COMPLETE,
+    VK_ONE_SHOT_FAILED,
+    VK_ONE_SHOT_PENDING,
+} VKOneShotResult;
+
+typedef void (*VKOneShotCommit)(void *context);
+
+struct VKPendingOneShot {
+    struct VKPendingOneShot *next;
+    VkFence fence;
+    VkCommandBuffer cmd;
+    VkCommandPool pool;
+    VkQueue queue;
+    bool destroy_always_on_success;
+    bool destroy_pool;
+    VKOneShotCommit commit;
+    void *commit_context;
+    u32 always_count;
+    u32 failure_count;
+    VKRetired always[VK_ONE_SHOT_MAX_ALWAYS];
+    VKRetired failure[VK_ONE_SHOT_MAX_FAILURE];
+};
+typedef struct VKPendingOneShot VKPendingOneShot;
 
 static bool vk_blas_buffer_address(VKBackend *vk, RHIDevice *dev,
                                    RHIBuffer buffer, usize offset,
@@ -610,6 +651,10 @@ static VKMipUploadPending g_mip_upload_pending;
 static void vk_note_result(VKBackend *vk, VkResult r) {
     if (r == VK_ERROR_DEVICE_LOST && !vk->device_lost) {
         vk->device_lost = true;
+        if (vk->owner) {
+            vk->owner->status = RHI_DEVICE_STATUS_LOST;
+            rhi_device_set_lifecycle_result(vk->owner, RHI_RESULT_DEVICE_LOST);
+        }
         LOG_ERROR("VK: device lost — latched; blocking waits now fail fast (R578)");
     }
 }
@@ -626,8 +671,31 @@ static RHIResult vk_lifecycle_result(VkResult result) {
 static bool g_vk_test_queue_wait_failure = false;
 static bool g_vk_test_fence_wait_failure = false;
 static bool g_vk_test_bind_image_failure = false;
+static bool g_vk_test_retire_alloc_failure = false;
+static RHIVkTestCounts g_vk_test_counts;
+static VkResult g_vk_test_present_result = VK_SUCCESS;
+static VkResult g_vk_test_acquire_result = VK_SUCCESS;
+static VkResult g_vk_test_end_command_buffer_result = VK_SUCCESS;
+static VkResult g_vk_test_device_wait_result = VK_SUCCESS;
+static u32 g_vk_test_device_wait_remaining;
+static u32 g_vk_test_retire_node_alloc_after = UINT32_MAX;
+static u32 g_vk_test_destroy_types[64];
+static u32 g_vk_test_destroy_type_count;
+static VkResult g_vk_test_fence_wait_result = VK_SUCCESS;
+static VkResult g_vk_test_queue_wait_result = VK_SUCCESS;
+static VkResult g_vk_test_queue_submit_result = VK_SUCCESS;
+static bool g_vk_test_fence_wait_after_armed = false;
+static u32 g_vk_test_fence_wait_after;
+static u64 g_vk_test_buffer_count;
+static u64 g_vk_test_memory_count;
+static u64 g_vk_test_one_shot_pending;
+static u64 g_vk_test_retire_fallback_pending;
+
 void rhi_vk_set_bind_image_failure_for_test(bool enable) {
     g_vk_test_bind_image_failure = enable;
+}
+void rhi_vk_set_retire_alloc_failure_for_test(bool enable) {
+    g_vk_test_retire_alloc_failure = enable;
 }
 static VkResult vk_test_bind_image_memory(VkDevice device, VkImage image,
                                           VkDeviceMemory memory, VkDeviceSize offset) {
@@ -640,8 +708,74 @@ void rhi_vk_set_queue_wait_failure_for_test(bool enable) {
 void rhi_vk_set_fence_wait_failure_for_test(bool enable) {
     g_vk_test_fence_wait_failure = enable;
 }
-static u64 g_vk_test_buffer_count;
-static u64 g_vk_test_memory_count;
+void rhi_vk_set_present_result_for_test(i32 result) {
+    g_vk_test_present_result = (VkResult)result;
+}
+void rhi_vk_set_acquire_result_for_test(i32 result) {
+    g_vk_test_acquire_result = (VkResult)result;
+}
+void rhi_vk_set_end_command_buffer_result_for_test(i32 result) {
+    g_vk_test_end_command_buffer_result = (VkResult)result;
+}
+void rhi_vk_set_device_wait_result_for_test(i32 result) {
+    g_vk_test_device_wait_result = (VkResult)result;
+    g_vk_test_device_wait_remaining = result == VK_SUCCESS ? 0u : 1u;
+}
+void rhi_vk_set_device_wait_result_count_for_test(u32 count, i32 result) {
+    g_vk_test_device_wait_result = count == 0u ? VK_SUCCESS : (VkResult)result;
+    g_vk_test_device_wait_remaining = count;
+}
+void rhi_vk_set_retire_node_alloc_failure_after_for_test(u32 successful) {
+    g_vk_test_retire_node_alloc_after = successful;
+}
+void rhi_vk_set_fence_wait_result_for_test(i32 result) {
+    g_vk_test_fence_wait_result = (VkResult)result;
+    g_vk_test_fence_wait_after_armed = false;
+}
+void rhi_vk_set_fence_wait_result_after_for_test(u32 successful_calls, i32 result) {
+    g_vk_test_fence_wait_result = (VkResult)result;
+    g_vk_test_fence_wait_after = successful_calls;
+    g_vk_test_fence_wait_after_armed = result != VK_SUCCESS;
+}
+void rhi_vk_set_queue_wait_result_for_test(i32 result) {
+    g_vk_test_queue_wait_result = (VkResult)result;
+}
+void rhi_vk_set_queue_submit_result_for_test(i32 result) {
+    g_vk_test_queue_submit_result = (VkResult)result;
+}
+static VkResult vk_test_take_result(VkResult *result) {
+    VkResult taken = *result;
+    *result = VK_SUCCESS;
+    return taken;
+}
+void rhi_vk_test_destroy_order_reset(void) {
+    g_vk_test_destroy_type_count = 0u;
+}
+u32 rhi_vk_test_destroy_order(u32 *types, u32 capacity) {
+    u32 count = g_vk_test_destroy_type_count < capacity
+        ? g_vk_test_destroy_type_count : capacity;
+    for (u32 i = 0u; i < count; ++i) types[i] = g_vk_test_destroy_types[i];
+    return count;
+}
+static void vk_test_record_destroy(u32 type) {
+    if (g_vk_test_destroy_type_count < 64u)
+        g_vk_test_destroy_types[g_vk_test_destroy_type_count++] = type;
+}
+void rhi_vk_test_counts(RHIVkTestCounts *out) {
+    if (out) *out = g_vk_test_counts;
+}
+void rhi_vk_test_pending_counts(u64 *mip_uploads, u64 *one_shots,
+                                u64 *retire_fallback) {
+    if (mip_uploads) *mip_uploads = g_mip_upload_pending.pending ? 1u : 0u;
+    if (one_shots) *one_shots = g_vk_test_one_shot_pending;
+    if (retire_fallback) *retire_fallback = g_vk_test_retire_fallback_pending;
+}
+void rhi_vk_test_blocking_wait_counts(u64 *device_idle, u64 *fences,
+                                      u64 *command_resets) {
+    if (device_idle) *device_idle = g_vk_test_counts.device_idle;
+    if (fences) *fences = g_vk_test_counts.fence_wait;
+    if (command_resets) *command_resets = g_vk_test_counts.command_reset;
+}
 static VkResult vk_test_create_buffer(VkDevice device,
                                       const VkBufferCreateInfo *info,
                                       const VkAllocationCallbacks *callbacks,
@@ -653,60 +787,129 @@ static VkResult vk_test_create_buffer(VkDevice device,
 static void vk_test_destroy_buffer(VkDevice device, VkBuffer buffer,
                                    const VkAllocationCallbacks *callbacks) {
     if (buffer == VK_NULL_HANDLE) return;
+    ++g_vk_test_counts.buffer_destroy;
     vkDestroyBuffer(device, buffer, callbacks);
     --g_vk_test_buffer_count;
 }
 static void vk_test_free_memory(VkDevice device, VkDeviceMemory memory,
                                 const VkAllocationCallbacks *callbacks) {
     if (memory == VK_NULL_HANDLE) return;
+    vk_test_record_destroy(VK_OBJECT_TYPE_DEVICE_MEMORY);
+    ++g_vk_test_counts.memory_free;
     vkFreeMemory(device, memory, callbacks);
     --g_vk_test_memory_count;
+}
+static void vk_test_destroy_image_view(VkDevice device, VkImageView view,
+                                       const VkAllocationCallbacks *callbacks) {
+    if (view == VK_NULL_HANDLE) return;
+    vk_test_record_destroy(VK_OBJECT_TYPE_IMAGE_VIEW);
+    ++g_vk_test_counts.image_view_destroy;
+    vkDestroyImageView(device, view, callbacks);
+}
+static void vk_test_destroy_image(VkDevice device, VkImage image,
+                                  const VkAllocationCallbacks *callbacks) {
+    if (image == VK_NULL_HANDLE) return;
+    vk_test_record_destroy(VK_OBJECT_TYPE_IMAGE);
+    vkDestroyImage(device, image, callbacks);
+}
+static void vk_test_free_command_buffers(VkDevice device, VkCommandPool pool,
+                                         u32 count, const VkCommandBuffer *buffers) {
+    g_vk_test_counts.command_free += count;
+    vkFreeCommandBuffers(device, pool, count, buffers);
 }
 void rhi_vk_test_resource_counts(u64 *buffers, u64 *memories) {
     if (buffers) *buffers = g_vk_test_buffer_count;
     if (memories) *memories = g_vk_test_memory_count;
 }
-static VkResult g_vk_test_present_result = VK_SUCCESS;
-static u64 g_vk_test_device_idle_count;
-static u64 g_vk_test_fence_wait_count;
-static u64 g_vk_test_command_reset_count;
-void rhi_vk_set_present_result_for_test(i32 result) {
-    g_vk_test_present_result = (VkResult)result;
-}
-void rhi_vk_test_blocking_wait_counts(u64 *device_idle, u64 *fences,
-                                      u64 *command_resets) {
-    if (device_idle) *device_idle = g_vk_test_device_idle_count;
-    if (fences) *fences = g_vk_test_fence_wait_count;
-    if (command_resets) *command_resets = g_vk_test_command_reset_count;
-}
 static VkResult vk_test_queue_present(VkQueue queue, const VkPresentInfoKHR *info) {
+    ++g_vk_test_counts.queue_present;
     if (g_vk_test_present_result != VK_SUCCESS) return g_vk_test_present_result;
     return vkQueuePresentKHR(queue, info);
 }
+static VkResult vk_test_acquire_next_image(VkDevice device, VkSwapchainKHR swapchain,
+                                           u64 timeout, VkSemaphore semaphore,
+                                           VkFence fence, u32 *image_index) {
+    ++g_vk_test_counts.acquire;
+    if (g_vk_test_acquire_result != VK_SUCCESS)
+        return vk_test_take_result(&g_vk_test_acquire_result);
+    return vkAcquireNextImageKHR(device, swapchain, timeout, semaphore, fence,
+                                 image_index);
+}
+static VkResult vk_test_end_command_buffer(VkCommandBuffer buffer) {
+    ++g_vk_test_counts.end_command_buffer;
+    if (g_vk_test_end_command_buffer_result != VK_SUCCESS)
+        return vk_test_take_result(&g_vk_test_end_command_buffer_result);
+    return vkEndCommandBuffer(buffer);
+}
+static VkResult vk_test_queue_submit(VkQueue queue, u32 count,
+                                     const VkSubmitInfo *info, VkFence fence) {
+    ++g_vk_test_counts.queue_submit;
+    if (g_vk_test_queue_submit_result != VK_SUCCESS)
+        return vk_test_take_result(&g_vk_test_queue_submit_result);
+    return vkQueueSubmit(queue, count, info, fence);
+}
 static VkResult vk_test_device_wait_idle(VkDevice device) {
-    ++g_vk_test_device_idle_count;
+    ++g_vk_test_counts.device_idle;
+    if (g_vk_test_device_wait_result != VK_SUCCESS &&
+        g_vk_test_device_wait_remaining != 0u) {
+        VkResult result = g_vk_test_device_wait_result;
+        --g_vk_test_device_wait_remaining;
+        if (g_vk_test_device_wait_remaining == 0u)
+            g_vk_test_device_wait_result = VK_SUCCESS;
+        return result;
+    }
     return vkDeviceWaitIdle(device);
+}
+static VkResult vk_test_queue_wait_idle(VkQueue queue) {
+    ++g_vk_test_counts.queue_wait_idle;
+    if (g_vk_test_queue_wait_result != VK_SUCCESS)
+        return vk_test_take_result(&g_vk_test_queue_wait_result);
+    ++g_vk_test_counts.driver_queue_wait_idle;
+    return vkQueueWaitIdle(queue);
 }
 static VkResult vk_test_wait_fences(VkDevice device, u32 count,
                                     const VkFence *fences, VkBool32 wait_all,
                                     u64 timeout) {
-    ++g_vk_test_fence_wait_count;
+    ++g_vk_test_counts.fence_wait;
+    if (g_vk_test_fence_wait_after_armed) {
+        if (g_vk_test_fence_wait_after == 0u) {
+            g_vk_test_fence_wait_after_armed = false;
+            return vk_test_take_result(&g_vk_test_fence_wait_result);
+        }
+        --g_vk_test_fence_wait_after;
+    } else if (g_vk_test_fence_wait_result != VK_SUCCESS) {
+        return vk_test_take_result(&g_vk_test_fence_wait_result);
+    }
+    ++g_vk_test_counts.driver_fence_wait;
     return vkWaitForFences(device, count, fences, wait_all, timeout);
 }
 static VkResult vk_test_reset_command_buffer(VkCommandBuffer buffer,
                                              VkCommandBufferResetFlags flags) {
-    ++g_vk_test_command_reset_count;
+    ++g_vk_test_counts.command_reset;
     return vkResetCommandBuffer(buffer, flags);
 }
 #define vkCreateBuffer vk_test_create_buffer
 #define vkDestroyBuffer vk_test_destroy_buffer
 #define vkFreeMemory vk_test_free_memory
+#define vkDestroyImageView vk_test_destroy_image_view
+#define vkDestroyImage vk_test_destroy_image
+#define vkFreeCommandBuffers vk_test_free_command_buffers
 #define vkBindImageMemory vk_test_bind_image_memory
 #define vkQueuePresentKHR vk_test_queue_present
+#define vkAcquireNextImageKHR vk_test_acquire_next_image
+#define vkEndCommandBuffer vk_test_end_command_buffer
+#define vkQueueSubmit vk_test_queue_submit
 #define vkDeviceWaitIdle vk_test_device_wait_idle
+#define vkQueueWaitIdle vk_test_queue_wait_idle
 #define vkWaitForFences vk_test_wait_fences
 #define vkResetCommandBuffer vk_test_reset_command_buffer
 #endif
+
+static VkResult vk_end_command_buffer(VKBackend *vk, VkCommandBuffer buffer) {
+    VkResult result = vkEndCommandBuffer(buffer);
+    vk_note_result(vk, result);
+    return result;
+}
 
 static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
     if (vk->device_lost) return VK_ERROR_DEVICE_LOST;
@@ -716,7 +919,7 @@ static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
         r = vkWaitForFences(vk->device, 1, &fence, VK_TRUE, bound_ns);
     if (r == VK_TIMEOUT) {
         LOG_ERROR("VK: fence unsignaled after 20 s — treating device as lost (R578)");
-        vk->device_lost = true;
+        vk_note_result(vk, VK_ERROR_DEVICE_LOST);
         return VK_ERROR_DEVICE_LOST;
     }
     vk_note_result(vk, r);
@@ -727,17 +930,22 @@ static VkResult vk_wait_fence(VKBackend *vk, VkFence fence) {
     return r;
 }
 
-static void vk_mip_upload_reclaim(VKBackend *vk) {
-    if (!g_mip_upload_pending.pending || !vk) return;
+static VkResult vk_mip_upload_reclaim(VKBackend *vk) {
+    VkResult wait_result = VK_SUCCESS;
+    if (!g_mip_upload_pending.pending || !vk) return VK_SUCCESS;
     if (g_mip_upload_pending.owner_backend != NULL &&
         g_mip_upload_pending.owner_backend != vk) {
-        return;
+        return VK_SUCCESS;
     }
     if (g_mip_upload_pending.fence) {
-        if (vk_wait_fence(vk, g_mip_upload_pending.fence) != VK_SUCCESS)
+        wait_result = vk_wait_fence(vk, g_mip_upload_pending.fence);
+        if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) {
             LOG_WARN("VK: vkWaitForFences failed reclaiming mip upload");
-        vkDestroyFence(vk->device, g_mip_upload_pending.fence, NULL);
+            return wait_result;
+        }
     }
+    if (g_mip_upload_pending.fence)
+        vkDestroyFence(vk->device, g_mip_upload_pending.fence, NULL);
     if (g_mip_upload_pending.cb)
         vkFreeCommandBuffers(vk->device, g_mip_upload_pending.pool, 1, &g_mip_upload_pending.cb);
     if (g_mip_upload_pending.staging)
@@ -745,6 +953,7 @@ static void vk_mip_upload_reclaim(VKBackend *vk) {
     if (g_mip_upload_pending.staging_mem)
         vkFreeMemory(vk->device, g_mip_upload_pending.staging_mem, NULL);
     memset(&g_mip_upload_pending, 0, sizeof(g_mip_upload_pending));
+    return wait_result;
 }
 
 static bool vk_mip_upload_owned_by_other(VKBackend *vk) {
@@ -835,8 +1044,8 @@ RHIDevice *rhi_test_gl_cache_owner(void) {
 }
 #endif
 
-static void vk_wait_frames(VKBackend *vk) {
-    if (vk->device_lost) return;
+static VkResult vk_wait_frames(VKBackend *vk) {
+    if (vk->device_lost) return VK_ERROR_DEVICE_LOST;
     /* R578: sequential bounded waits — never block forever on a dead device. */
     for (u32 i = 0; i < VK_MAX_FRAMES; i++) {
         /* R588: never wait on the fence of the frame that is currently being
@@ -848,12 +1057,14 @@ static void vk_wait_frames(VKBackend *vk) {
          * execute after any immediately-submitted work by queue order. */
         if (vk->frame_started && i == vk->current_frame)
             continue;
-        if (vk_wait_fence(vk, vk->fences[i]) != VK_SUCCESS) {
+        VkResult result = vk_wait_fence(vk, vk->fences[i]);
+        if (result != VK_SUCCESS) {
             LOG_WARN("VK: vkWaitForFences failed in wait_frames");
-            return;
+            return result;
         }
         vk->fence_done[i] = true;
     }
+    return VK_SUCCESS;
 }
 
 /* ---- FS6: fence-retired deferred destruction ---- */
@@ -873,6 +1084,7 @@ static VkResult vk_device_wait_idle(VKBackend *vk) {
 }
 
 static VkResult vk_queue_wait_idle(VKBackend *vk, VkQueue queue) {
+    if (vk->device_lost) return VK_ERROR_DEVICE_LOST;
     vk->sync_counters.queue_wait_idle++;
     VkResult r = vkQueueWaitIdle(queue);
     vk_note_result(vk, r);
@@ -1014,21 +1226,87 @@ static void vk_retire(VKBackend *vk, VkObjectType type, u32 delay,
     vk_retire_push(vk, &r);
 }
 
+static void vk_retire_fallback_defer(VKBackend *vk, const VKRetired *object) {
+    bool fail_node = false;
+#ifdef BREAK_RHI_VK_TESTING
+    if (g_vk_test_retire_node_alloc_after != UINT32_MAX) {
+        fail_node = g_vk_test_retire_node_alloc_after == 0u;
+        if (fail_node)
+            g_vk_test_retire_node_alloc_after = UINT32_MAX;
+        else
+            --g_vk_test_retire_node_alloc_after;
+    }
+#endif
+    VKRetireFallback *pending = fail_node ? NULL :
+        (VKRetireFallback *)malloc(sizeof(*pending));
+    if (!pending && !vk->retire_fallback_inline_pending) {
+        pending = &vk->retire_fallback_inline;
+        vk->retire_fallback_inline_pending = true;
+    }
+    if (!pending) {
+        /* Neither returning nor destroying the object can preserve GPU safety
+         * when no retry record can be retained. Fail-stop instead of UAF/leak. */
+        LOG_FATAL("VK: unable to retain an additional OOM deferred destroy");
+        abort();
+    }
+    pending->object = *object;
+    pending->next = NULL;
+    if (vk->retire_fallback_tail)
+        vk->retire_fallback_tail->next = pending;
+    else
+        vk->retire_fallback_head = pending;
+    vk->retire_fallback_tail = pending;
+#ifdef BREAK_RHI_VK_TESTING
+    ++g_vk_test_retire_fallback_pending;
+#endif
+}
+
+static VkResult vk_retire_fallback_reclaim(VKBackend *vk) {
+    if (!vk || !vk->retire_fallback_head)
+        return vk && vk->device_lost ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+    if (vk->frame_started && !vk->device_lost) return VK_TIMEOUT;
+    VkResult result = vk_device_wait_idle(vk);
+    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) return result;
+    while (vk->retire_fallback_head) {
+        VKRetireFallback *pending = vk->retire_fallback_head;
+        vk->retire_fallback_head = pending->next;
+        vk_retired_destroy(vk, &pending->object);
+        if (pending == &vk->retire_fallback_inline) {
+            vk->retire_fallback_inline_pending = false;
+        } else {
+            free(pending);
+        }
+    }
+    vk->retire_fallback_tail = NULL;
+#ifdef BREAK_RHI_VK_TESTING
+    g_vk_test_retire_fallback_pending = 0u;
+#endif
+    vk_retire_collect(vk, false);
+    return result;
+}
+
 static void vk_retire_push(VKBackend *vk, const VKRetired *rp) {
     VKRetired r = *rp;
     if (vk->retired_count == vk->retired_cap) {
         u32 cap = vk->retired_cap ? vk->retired_cap * 2u : 64u;
+#ifdef BREAK_RHI_VK_TESTING
+        VKRetired *grown = g_vk_test_retire_alloc_failure ? NULL :
+            realloc(vk->retired, (size_t)cap * sizeof(*grown));
+#else
         VKRetired *grown = realloc(vk->retired, (size_t)cap * sizeof(*grown));
+#endif
         if (!grown) {
-            /* OOM: fall back to the historical synchronous destroy. While a
-             * frame is recording its command buffer may still reference the
-             * object, so it is leaked rather than destroyed under it. */
+            /* The recording frame is not submitted yet, so device idle cannot
+             * prove this object complete. Retain it for the post-frame reclaim. */
             if (vk->frame_started) {
-                LOG_ERROR("VK: OOM queuing a deferred destroy; leaking object");
+                vk_retire_fallback_defer(vk, &r);
                 return;
             }
-            if (vk_device_wait_idle(vk) != VK_SUCCESS)
-                LOG_WARN("VK: vkDeviceWaitIdle failed in retire fallback");
+            VkResult wait_result = vk_device_wait_idle(vk);
+            if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) {
+                vk_retire_fallback_defer(vk, &r);
+                return;
+            }
             vk_retire_collect(vk, false);
             vk_retired_destroy(vk, &r);
             return;
@@ -1046,6 +1324,8 @@ static void vk_retire_push(VKBackend *vk, const VKRetired *rp) {
     do { if ((h) != VK_NULL_HANDLE) \
         vk_retire((vk), (type), VK_MAX_FRAMES, &(h)); } while (0)
 
+static void vk_one_shot_defer_queue(VKBackend *vk, VkCommandBuffer cmd);
+
 /* Every graphics-queue submission goes through here. A pending initial-layout
  * batch (vk_batch_image_layout) is submitted as the FIRST batch of the same
  * vkQueueSubmit call, so it executes before any work that may use those
@@ -1059,11 +1339,14 @@ static VkResult vk_queue_submit(VKBackend *vk, u32 count, const VkSubmitInfo *si
         return vkQueueSubmit(vk->graphics_queue, count, si, fence);
     VkCommandBuffer cb = vk->layout_cb;
     vk->layout_cb = VK_NULL_HANDLE;
-    VkResult r = vkEndCommandBuffer(cb);
+    VkResult r = vk_end_command_buffer(vk, cb);
     if (r != VK_SUCCESS) {
         LOG_FATAL("VK: failed to end layout batch command buffer");
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
-        return vkQueueSubmit(vk->graphics_queue, count, si, fence);
+        if (vk->device_lost) return r;
+        r = vkQueueSubmit(vk->graphics_queue, count, si, fence);
+        vk_note_result(vk, r);
+        return r;
     }
     VkSubmitInfo batches[2];
     memset(&batches[0], 0, sizeof(batches[0]));
@@ -1078,8 +1361,13 @@ static VkResult vk_queue_submit(VKBackend *vk, u32 count, const VkSubmitInfo *si
         LOG_ERROR("VK: layout batch submit failed (res=%d)", (int)r);
 
         vk_note_result(vk, r);
-        if (vk_queue_wait_idle(vk, vk->graphics_queue) == VK_SUCCESS)
+        if (vk->device_lost) {
             vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
+        } else if (vk_queue_wait_idle(vk, vk->graphics_queue) != VK_SUCCESS) {
+            vk_one_shot_defer_queue(vk, cb);
+        } else {
+            vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
+        }
         return r;
     }
     vk->sync_counters.layout_batches++;
@@ -1090,6 +1378,136 @@ static VkResult vk_queue_submit(VKBackend *vk, u32 count, const VkSubmitInfo *si
     rec.h.cmd_buffer = cb;
     vk_retire_push(vk, &rec);
     return r;
+}
+
+static VKRetired vk_one_shot_object(VkObjectType type, const void *handle) {
+    VKRetired object;
+    memset(&object, 0, sizeof(object));
+    object.type = type;
+    switch (type) {
+    case VK_OBJECT_TYPE_IMAGE_VIEW: object.h.image_view = *(const VkImageView *)handle; break;
+    case VK_OBJECT_TYPE_IMAGE: object.h.image = *(const VkImage *)handle; break;
+    case VK_OBJECT_TYPE_DEVICE_MEMORY: object.h.memory = *(const VkDeviceMemory *)handle; break;
+    case VK_OBJECT_TYPE_BUFFER: object.h.buffer = *(const VkBuffer *)handle; break;
+    case VK_OBJECT_TYPE_BUFFER_VIEW: object.h.buffer_view = *(const VkBufferView *)handle; break;
+    default: break;
+    }
+    return object;
+}
+
+static void vk_one_shot_destroy_list(VKBackend *vk, const VKRetired *objects,
+                                     u32 count) {
+    for (u32 i = 0u; i < count; ++i) vk_retired_destroy(vk, &objects[i]);
+}
+
+static VKPendingOneShot *vk_one_shot_prepare(
+    VKBackend *vk, VkQueue queue, bool destroy_always_on_success,
+    const VKRetired *failure_objects, u32 failure_count) {
+    if (!vk || failure_count > VK_ONE_SHOT_MAX_FAILURE) return NULL;
+    VKPendingOneShot *pending = (VKPendingOneShot *)calloc(1u, sizeof(*pending));
+    if (!pending) {
+        vk_one_shot_destroy_list(vk, failure_objects, failure_count);
+        return NULL;
+    }
+    pending->pool = vk->cmd_pool;
+    pending->queue = queue;
+    pending->destroy_always_on_success = destroy_always_on_success;
+    pending->failure_count = failure_count;
+    for (u32 i = 0u; i < failure_count; ++i)
+        pending->failure[i] = failure_objects[i];
+    return pending;
+}
+
+static bool vk_one_shot_add_always(VKPendingOneShot *pending, VkObjectType type,
+                                   const void *handle) {
+    if (!pending || pending->always_count >= VK_ONE_SHOT_MAX_ALWAYS) return false;
+    pending->always[pending->always_count++] = vk_one_shot_object(type, handle);
+    return true;
+}
+
+static void vk_one_shot_dispose(VKBackend *vk, VKPendingOneShot *pending,
+                                bool failed_operation) {
+    if (!pending) return;
+    if (pending->fence != VK_NULL_HANDLE)
+        vkDestroyFence(vk->device, pending->fence, NULL);
+    if (pending->cmd != VK_NULL_HANDLE)
+        vkFreeCommandBuffers(vk->device, pending->pool, 1u, &pending->cmd);
+    if (pending->destroy_pool && pending->pool != VK_NULL_HANDLE)
+        vkDestroyCommandPool(vk->device, pending->pool, NULL);
+    if (failed_operation || pending->destroy_always_on_success)
+        vk_one_shot_destroy_list(vk, pending->always, pending->always_count);
+    if (failed_operation)
+        vk_one_shot_destroy_list(vk, pending->failure, pending->failure_count);
+    free(pending);
+}
+
+static VKOneShotResult vk_one_shot_fail(VKBackend *vk, VKPendingOneShot *pending) {
+    vk_one_shot_dispose(vk, pending, true);
+    return VK_ONE_SHOT_FAILED;
+}
+
+static void vk_one_shot_commit(VKPendingOneShot *pending) {
+    if (pending->commit) {
+#ifdef BREAK_RHI_VK_TESTING
+        ++g_vk_test_counts.one_shot_commit;
+#endif
+        pending->commit(pending->commit_context);
+    }
+}
+
+static void vk_one_shot_defer_queue(VKBackend *vk, VkCommandBuffer cmd) {
+    VKPendingOneShot *pending = vk_one_shot_prepare(
+        vk, vk->graphics_queue, true, NULL, 0u);
+    if (!pending) {
+        LOG_FATAL("VK: unable to retain failed layout batch command buffer");
+        abort();
+    }
+    pending->cmd = cmd;
+    pending->next = vk->pending_one_shots;
+    vk->pending_one_shots = pending;
+#ifdef BREAK_RHI_VK_TESTING
+    ++g_vk_test_one_shot_pending;
+#endif
+}
+
+static VKOneShotResult vk_one_shot_submit(VKBackend *vk,
+                                          VKPendingOneShot *pending,
+                                          const VkSubmitInfo *submit) {
+    VkResult result = vk_queue_submit(vk, 1u, submit, pending->fence);
+    vk_note_result(vk, result);
+    if (result != VK_SUCCESS) return vk_one_shot_fail(vk, pending);
+    result = pending->queue != VK_NULL_HANDLE
+        ? vk_queue_wait_idle(vk, pending->queue)
+        : vk_wait_fence(vk, pending->fence);
+    if (result == VK_SUCCESS) {
+        vk_one_shot_commit(pending);
+        vk_one_shot_dispose(vk, pending, false);
+        return VK_ONE_SHOT_COMPLETE;
+    }
+    if (result == VK_ERROR_DEVICE_LOST) return vk_one_shot_fail(vk, pending);
+    pending->next = vk->pending_one_shots;
+    vk->pending_one_shots = pending;
+#ifdef BREAK_RHI_VK_TESTING
+    ++g_vk_test_one_shot_pending;
+#endif
+    return VK_ONE_SHOT_PENDING;
+}
+
+static VkResult vk_one_shot_reclaim_all(VKBackend *vk) {
+    while (vk && vk->pending_one_shots) {
+        VKPendingOneShot *pending = vk->pending_one_shots;
+        VkResult result = pending->queue != VK_NULL_HANDLE
+            ? vk_queue_wait_idle(vk, pending->queue)
+            : vk_wait_fence(vk, pending->fence);
+        if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) return result;
+        vk->pending_one_shots = pending->next;
+        if (result == VK_SUCCESS) vk_one_shot_commit(pending);
+        vk_one_shot_dispose(vk, pending, true);
+#ifdef BREAK_RHI_VK_TESTING
+        --g_vk_test_one_shot_pending;
+#endif
+    }
+    return vk && vk->device_lost ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
 }
 
 bool rhi_vk_sync_counters(const RHIDevice *dev, RHIVkSyncCounters *out) {
@@ -2228,7 +2646,7 @@ static RHIVkScreenReadbackStatus vk_screen_readback(void *user, u8 *pixels,
     vkCmdPipelineBarrier(vk->screen_readback.cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
                          VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, NULL, 0, NULL,
                          1, &barrier);
-    r = vkEndCommandBuffer(vk->screen_readback.cmd);
+    r = vk_end_command_buffer(vk, vk->screen_readback.cmd);
     if (r == VK_SUCCESS) r = vkResetFences(vk->device, 1, &vk->screen_readback.fence);
     if (r == VK_SUCCESS) {
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -2278,6 +2696,7 @@ static bool vk_init(RHIDevice *dev, void *window_native, void *display_native, u
     VKBackend *vk = calloc(1, sizeof(VKBackend));
     if (!vk) return false;
     dev->backend_data = vk;
+    vk->owner = dev;
     const bool startup_timing = getenv("BREAK_VK_STARTUP_TIMING") != NULL;
     const u64 startup_t0 = time_microseconds();
 
@@ -3311,6 +3730,13 @@ bool rhi_device_idle(RHIDevice *dev) {
         LOG_ERROR("rhi_device_idle: vkDeviceWaitIdle = %d", (int)r);
         return false;
     }
+    r = vk_retire_fallback_reclaim(vk);
+    if (r == VK_SUCCESS) r = vk_one_shot_reclaim_all(vk);
+    if (r == VK_SUCCESS) r = vk_mip_upload_reclaim(vk);
+    if (r != VK_SUCCESS) {
+        LOG_ERROR("rhi_device_idle: deferred reclaim = %d", (int)r);
+        return false;
+    }
     return true;
 }
 
@@ -3319,14 +3745,44 @@ bool rhi_device_lost(RHIDevice *dev) {
     return vk ? vk->device_lost : false; /* R578 */
 }
 
+static VkResult vk_prepare_destroy(VKBackend *vk) {
+    if (!vk || vk->device == VK_NULL_HANDLE) return VK_SUCCESS;
+    VkResult result = vk_device_wait_idle(vk);
+    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) return result;
+    if (!vk->device_lost) {
+        for (u32 i = 0; i < vk->cmd_buffer_count && i < VK_MAX_FRAMES; i++) {
+            if (vk->fences[i] != VK_NULL_HANDLE) {
+                result = vkWaitForFences(vk->device, 1u, &vk->fences[i],
+                                         VK_TRUE, UINT64_MAX);
+                vk_note_result(vk, result);
+                if (result != VK_SUCCESS) {
+                    LOG_WARN("VK: fence wait failed in device_destroy (frame %u)", i);
+                    if (!vk->device_lost) return result;
+                    break;
+                }
+            }
+            if (vk->cmd_buffers[i] != VK_NULL_HANDLE) {
+                result = vkResetCommandBuffer(vk->cmd_buffers[i], 0);
+                vk_note_result(vk, result);
+                if (result != VK_SUCCESS && !vk->device_lost) return result;
+                if (vk->device_lost) break;
+            }
+        }
+    }
+    result = vk_retire_fallback_reclaim(vk);
+    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) return result;
+    result = vk_one_shot_reclaim_all(vk);
+    if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) return result;
+    if (!vk_mip_upload_owned_by_other(vk)) {
+        result = vk_mip_upload_reclaim(vk);
+        if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) return result;
+    }
+    return vk->device_lost ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+}
+
 static void vk_shutdown(RHIDevice *dev) {
     VKBackend *vk = vk_backend(dev);
     if (!vk) return;
-    if (vk->device != VK_NULL_HANDLE && vk_device_wait_idle(vk) != VK_SUCCESS)
-        LOG_WARN("VK: vkDeviceWaitIdle failed in shutdown");
-    /* R175: Device idle — free deferred mip-upload resources without waiting. */
-    if (vk->device != VK_NULL_HANDLE && !vk_mip_upload_owned_by_other(vk))
-        vk_mip_upload_reclaim(vk);
     /* FS6: device idle — release every deferred destroy and an unsubmitted
      * layout batch before the command pool and the device go away. */
     if (vk->device != VK_NULL_HANDLE) {
@@ -3474,30 +3930,24 @@ RHIDevice *rhi_device_create(RHIBackend backend, void *window_native, void *disp
 
 void rhi_device_destroy(RHIDevice *dev) {
     if (!dev) return;
-    if (!rhi_frame_owner_begin_destroy(dev)) return;
+    if (!rhi_frame_owner_begin_destroy(dev)) {
+        rhi_backend_note_destroy_result(RHI_RESULT_BUSY);
+        return;
+    }
     VKBackend *vk = vk_backend(dev);
     if (!vk) {
         if (g_current_device == dev) g_current_device = NULL;
         free(dev);
         return;
     }
-    if (vk_device_wait_idle(vk) != VK_SUCCESS)
-        LOG_WARN("VK: vkDeviceWaitIdle failed in device_destroy");
-
-    /* Healthy device: wait each frame fence and reset its command buffer so
-     * the validation layer releases recorded bindings before slot cleanup.
-     * Device idle above makes these waits immediate. A latched lost device
-     * skips both operations; resource destruction below still proceeds. */
-    if (!vk->device_lost) {
-        for (u32 i = 0; i < vk->cmd_buffer_count && i < VK_MAX_FRAMES; i++) {
-            if (vk->fences[i] != VK_NULL_HANDLE &&
-                vkWaitForFences(vk->device, 1u, &vk->fences[i], VK_TRUE,
-                                UINT64_MAX) != VK_SUCCESS) {
-                LOG_WARN("VK: fence wait failed in device_destroy (frame %u)", i);
-            }
-            if (vk->cmd_buffers[i] != VK_NULL_HANDLE)
-                vkResetCommandBuffer(vk->cmd_buffers[i], 0);
-        }
+    VkResult prepare_result = vk_prepare_destroy(vk);
+    if (prepare_result != VK_SUCCESS && prepare_result != VK_ERROR_DEVICE_LOST) {
+        LOG_WARN("VK: device_destroy deferred until GPU work can be drained (res=%d)",
+                 (int)prepare_result);
+        rhi_device_set_lifecycle_result(dev, RHI_RESULT_SYNC_FAILED);
+        rhi_backend_note_destroy_result(RHI_RESULT_SYNC_FAILED);
+        rhi_frame_owner_clear_preclaims(dev);
+        return;
     }
 
     for (u32 i = 0; i < RHI_MAX_RESOURCES; i++) {
@@ -3710,8 +4160,19 @@ RHICmdBuffer *rhi_frame_begin(RHIDevice *dev) {
     dev->frame_partial_active = false;
     vk->frame_submitted = false;
 
-    /* R175: Ensure this device's deferred mip upload finished before sampling. */
-    vk_mip_upload_reclaim(vk);
+    /* R175: Ensure this device's deferred work finishes before sampling. */
+    VkResult reclaim_res = vk_retire_fallback_reclaim(vk);
+    if (reclaim_res == VK_SUCCESS) reclaim_res = vk_one_shot_reclaim_all(vk);
+    if (reclaim_res == VK_SUCCESS || reclaim_res == VK_ERROR_DEVICE_LOST) {
+        VkResult mip_result = vk_mip_upload_reclaim(vk);
+        if (reclaim_res == VK_SUCCESS) reclaim_res = mip_result;
+    }
+    if (reclaim_res != VK_SUCCESS) {
+        rhi_device_set_lifecycle_result(dev, vk_lifecycle_result(reclaim_res));
+        vk->frame_started = false;
+        rhi_frame_owner_release(dev);
+        return NULL;
+    }
 
     if (vk->device_lost) { /* R578: latched loss — quiet fail-fast, no spam */
         rhi_device_set_lifecycle_result(dev, RHI_RESULT_DEVICE_LOST);
@@ -3734,6 +4195,7 @@ RHICmdBuffer *rhi_frame_begin(RHIDevice *dev) {
     vk_retire_collect_budget(vk, false, VK_RETIRE_FRAME_BUDGET_US);
 
     VkResult reset_fence_res = vkResetFences(vk->device, 1, &vk->fences[vk->current_frame]);
+    vk_note_result(vk, reset_fence_res);
     if (reset_fence_res != VK_SUCCESS) {
         rhi_device_set_lifecycle_result(dev, vk_lifecycle_result(reset_fence_res));
         LOG_FATAL("VK: vkResetFences failed in frame_begin");
@@ -3742,6 +4204,7 @@ RHICmdBuffer *rhi_frame_begin(RHIDevice *dev) {
         return NULL;
     }
     VkResult reset_pool_res = vkResetDescriptorPool(vk->device, vk->desc_pools[vk->current_frame], 0);
+    vk_note_result(vk, reset_pool_res);
     if (reset_pool_res != VK_SUCCESS) {
         rhi_device_set_lifecycle_result(dev, vk_lifecycle_result(reset_pool_res));
         LOG_FATAL("VK: vkResetDescriptorPool failed in frame_begin");
@@ -3752,6 +4215,7 @@ RHICmdBuffer *rhi_frame_begin(RHIDevice *dev) {
 
     VkResult res = vkAcquireNextImageKHR(vk->device, vk->swapchain, UINT64_MAX,
         vk->image_semaphores[vk->current_frame], VK_NULL_HANDLE, &vk->image_index);
+    vk_note_result(vk, res);
     if (res == VK_ERROR_OUT_OF_DATE_KHR) {
         RHIResult recreate_result = vk_recreate_swapchain(vk, dev->width, dev->height);
         if (recreate_result != RHI_RESULT_OK) {
@@ -3762,6 +4226,7 @@ RHICmdBuffer *rhi_frame_begin(RHIDevice *dev) {
         }
         res = vkAcquireNextImageKHR(vk->device, vk->swapchain, UINT64_MAX,
             vk->image_semaphores[vk->current_frame], VK_NULL_HANDLE, &vk->image_index);
+        vk_note_result(vk, res);
         if (res != VK_SUCCESS && res != VK_SUBOPTIMAL_KHR) {
             rhi_device_set_lifecycle_result(dev, vk_lifecycle_result(res));
             vk->frame_started = false;
@@ -3794,6 +4259,7 @@ RHICmdBuffer *rhi_frame_begin(RHIDevice *dev) {
     }
 
     VkResult reset_cmd_res = vkResetCommandBuffer(vk->cmd_buffers[vk->current_frame], 0);
+    vk_note_result(vk, reset_cmd_res);
     if (reset_cmd_res != VK_SUCCESS) {
         rhi_device_set_lifecycle_result(dev, vk_lifecycle_result(reset_cmd_res));
         LOG_FATAL("VK: vkResetCommandBuffer failed in frame_begin");
@@ -3809,6 +4275,7 @@ RHICmdBuffer *rhi_frame_begin(RHIDevice *dev) {
     bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VkResult begin_res = vkBeginCommandBuffer(vk->cmd_buffers[vk->current_frame], &bi);
+    vk_note_result(vk, begin_res);
     if (begin_res != VK_SUCCESS) {
         rhi_device_set_lifecycle_result(dev, vk_lifecycle_result(begin_res));
         LOG_FATAL("VK: vkBeginCommandBuffer failed in frame_begin");
@@ -3882,6 +4349,7 @@ bool rhi_screenshot(RHIDevice *dev, u32 x, u32 y, u32 w, u32 h,
         LOG_WARN("VK: vkDeviceWaitIdle failed in screenshot");
         return false;
     }
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return false;
 
     /* Create a host-visible staging buffer. */
     VkDeviceSize buf_size = (VkDeviceSize)w * h * 4u;
@@ -3994,7 +4462,7 @@ bool rhi_screenshot(RHIDevice *dev, u32 x, u32 y, u32 w, u32 h,
                          VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                          0, 0, NULL, 0, NULL, 1, &barrier);
 
-    if (vkEndCommandBuffer(cmd) != VK_SUCCESS) {
+    if (vk_end_command_buffer(vk, cmd) != VK_SUCCESS) {
         LOG_FATAL("VK: failed to end screenshot command buffer");
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cmd);
         vkDestroyBuffer(vk->device, staging_buf, NULL);
@@ -4007,22 +4475,21 @@ bool rhi_screenshot(RHIDevice *dev, u32 x, u32 y, u32 w, u32 h,
     submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &cmd;
-    if (vk_queue_submit(vk, 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS) {
-        LOG_FATAL("VK: failed to submit screenshot command buffer");
+    VKPendingOneShot *pending = vk_one_shot_prepare(
+        vk, vk->graphics_queue, false, NULL, 0u);
+    if (!pending) {
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cmd);
         vkDestroyBuffer(vk->device, staging_buf, NULL);
         vkFreeMemory(vk->device, staging_mem, NULL);
         return false;
     }
-    if (vk_queue_wait_idle(vk, vk->graphics_queue) != VK_SUCCESS) {
-        LOG_WARN("VK: vkQueueWaitIdle failed in screenshot");
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cmd);
-        vkDestroyBuffer(vk->device, staging_buf, NULL);
-        vkFreeMemory(vk->device, staging_mem, NULL);
+    pending->cmd = cmd;
+    (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_BUFFER, &staging_buf);
+    (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_DEVICE_MEMORY, &staging_mem);
+    if (vk_one_shot_submit(vk, pending, &submit) != VK_ONE_SHOT_COMPLETE) {
+        LOG_WARN("VK: screenshot did not complete");
         return false;
     }
-
-    vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cmd);
 
     /* Map buffer and copy RGBA to pixels (VK swapchain is BGRA, convert to RGBA). */
     void *mapped;
@@ -4152,7 +4619,8 @@ void rhi_frame_end(RHIDevice *dev) {
         vkCmdEndRenderPass(vk->cmd_buffers[vk->current_frame]);
         vk->render_pass_active = false;
     }
-    VkResult end_res = vkEndCommandBuffer(vk->cmd_buffers[vk->current_frame]);
+    VkResult end_res = vk_end_command_buffer(
+        vk, vk->cmd_buffers[vk->current_frame]);
     if (end_res != VK_SUCCESS) {
         rhi_device_set_lifecycle_result(dev,
                                         end_res == VK_ERROR_DEVICE_LOST ?
@@ -5450,15 +5918,24 @@ void rhi_pipeline_destroy(RHIDevice *dev, RHIPipeline pipe) {
     VKBackend *vk = vk_backend(dev);
     VKPipelineData *pd = (VKPipelineData *)rhi_get_resource_typed(dev, pipe, RHI_RES_PIPELINE);
     if (!pd) return;
-    vk_wait_frames(vk);
+    VkResult wait_result = vk_wait_frames(vk);
+    if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) return;
     vk_pipeline_data_free(vk, pd);
     rhi_free_slot(dev, pipe);
 }
 
 /* R181: One-shot host→DEVICE_LOCAL buffer copy (create / rare update). */
-static bool vk_buffer_staging_upload(VKBackend *vk, VkBuffer dst, usize dst_offset,
-                                     const void *data, usize size) {
-    if (!data || size == 0u) return true;
+static VKOneShotResult vk_buffer_staging_upload(
+    VKBackend *vk, VkBuffer dst, usize dst_offset, const void *data, usize size,
+    const VKRetired *failure_objects, u32 failure_count) {
+    if (!data || size == 0u) return VK_ONE_SHOT_COMPLETE;
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) {
+        vk_one_shot_destroy_list(vk, failure_objects, failure_count);
+        return VK_ONE_SHOT_FAILED;
+    }
+    VKPendingOneShot *pending = vk_one_shot_prepare(
+        vk, vk->graphics_queue, true, failure_objects, failure_count);
+    if (!pending) return VK_ONE_SHOT_FAILED;
     VkBuffer staging;
     VkDeviceMemory staging_mem;
     VkBufferCreateInfo bci = {0};
@@ -5466,7 +5943,9 @@ static bool vk_buffer_staging_upload(VKBackend *vk, VkBuffer dst, usize dst_offs
     bci.size = size;
     bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(vk->device, &bci, NULL, &staging) != VK_SUCCESS) return false;
+    if (vkCreateBuffer(vk->device, &bci, NULL, &staging) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
+    (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_BUFFER, &staging);
 
     VkMemoryRequirements smr;
     vkGetBufferMemoryRequirements(vk->device, staging, &smr);
@@ -5476,79 +5955,54 @@ static bool vk_buffer_staging_upload(VKBackend *vk, VkBuffer dst, usize dst_offs
     smi.memoryTypeIndex = vk_find_memory(vk, smr.memoryTypeBits,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (smi.memoryTypeIndex == UINT32_MAX ||
-        vk_allocate_memory(vk, &smi, &staging_mem) != VK_SUCCESS) {
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
-    if (vkBindBufferMemory(vk->device, staging, staging_mem, 0) != VK_SUCCESS) {
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+        vk_allocate_memory(vk, &smi, &staging_mem) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
+    (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_DEVICE_MEMORY, &staging_mem);
+    if (vkBindBufferMemory(vk->device, staging, staging_mem, 0) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     void *mapped = NULL;
-    if (vk_map_memory(vk->device, staging_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+    if (vk_map_memory(vk->device, staging_mem, 0, size, 0, &mapped) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     memcpy(mapped, data, size);
     vkUnmapMemory(vk->device, staging_mem);
 
-    vk_wait_frames(vk);
+    if (vk_wait_frames(vk) != VK_SUCCESS) return vk_one_shot_fail(vk, pending);
     VkCommandBufferAllocateInfo cbai = {0};
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbai.commandPool = vk->cmd_pool;
     cbai.commandBufferCount = 1;
-    VkCommandBuffer tmp_cb;
-    if (vkAllocateCommandBuffers(vk->device, &cbai, &tmp_cb) != VK_SUCCESS) {
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+    if (vkAllocateCommandBuffers(vk->device, &cbai, &pending->cmd) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkCommandBufferBeginInfo cbi = {0};
     cbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (vkBeginCommandBuffer(tmp_cb, &cbi) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+    if (vkBeginCommandBuffer(pending->cmd, &cbi) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkBufferCopy region = {0};
     region.srcOffset = 0;
     region.dstOffset = dst_offset;
     region.size = size;
-    vkCmdCopyBuffer(tmp_cb, staging, dst, 1, &region);
-    if (vkEndCommandBuffer(tmp_cb) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+    vkCmdCopyBuffer(pending->cmd, staging, dst, 1, &region);
+    if (vk_end_command_buffer(vk, pending->cmd) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &tmp_cb;
-    if (vk_queue_submit(vk, 1, &si, VK_NULL_HANDLE) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
-    const bool uploaded = vk_queue_wait_idle(vk, vk->graphics_queue) == VK_SUCCESS;
-    if (!uploaded) LOG_WARN("VK: queue wait failed after buffer staging upload");
-    vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-    vkDestroyBuffer(vk->device, staging, NULL);
-    vkFreeMemory(vk->device, staging_mem, NULL);
-    return uploaded;
+    si.pCommandBuffers = &pending->cmd;
+    return vk_one_shot_submit(vk, pending, &si);
 }
 
 /* R186: One-shot DEVICE_LOCAL→host download (mega mesh bake / rare readback). */
-static bool vk_buffer_staging_download(VKBackend *vk, VkBuffer src, usize src_offset,
-                                       void *dst, usize size) {
-    if (!dst || size == 0u) return true;
-    if (vk->device_lost) return false; /* R578: fail fast on a dead device */
+static VKOneShotResult vk_buffer_staging_download(VKBackend *vk, VkBuffer src,
+                                                  usize src_offset, void *dst,
+                                                  usize size) {
+    if (!dst || size == 0u) return VK_ONE_SHOT_COMPLETE;
+    if (vk->device_lost) return VK_ONE_SHOT_FAILED;
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return VK_ONE_SHOT_FAILED;
+    VKPendingOneShot *pending = vk_one_shot_prepare(
+        vk, vk->graphics_queue, false, NULL, 0u);
+    if (!pending) return VK_ONE_SHOT_FAILED;
     VkBuffer staging;
     VkDeviceMemory staging_mem;
     VkBufferCreateInfo bci = {0};
@@ -5556,7 +6010,9 @@ static bool vk_buffer_staging_download(VKBackend *vk, VkBuffer src, usize src_of
     bci.size = size;
     bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    if (vkCreateBuffer(vk->device, &bci, NULL, &staging) != VK_SUCCESS) return false;
+    if (vkCreateBuffer(vk->device, &bci, NULL, &staging) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
+    (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_BUFFER, &staging);
 
     VkMemoryRequirements smr;
     vkGetBufferMemoryRequirements(vk->device, staging, &smr);
@@ -5566,77 +6022,50 @@ static bool vk_buffer_staging_download(VKBackend *vk, VkBuffer src, usize src_of
     smi.memoryTypeIndex = vk_find_memory(vk, smr.memoryTypeBits,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
     if (smi.memoryTypeIndex == UINT32_MAX ||
-        vk_allocate_memory(vk, &smi, &staging_mem) != VK_SUCCESS) {
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
-    if (vkBindBufferMemory(vk->device, staging, staging_mem, 0) != VK_SUCCESS) {
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+        vk_allocate_memory(vk, &smi, &staging_mem) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
+    (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_DEVICE_MEMORY, &staging_mem);
+    if (vkBindBufferMemory(vk->device, staging, staging_mem, 0) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
 
-    vk_wait_frames(vk);
+    if (vk_wait_frames(vk) != VK_SUCCESS) return vk_one_shot_fail(vk, pending);
     VkCommandBufferAllocateInfo cbai = {0};
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbai.commandPool = vk->cmd_pool;
     cbai.commandBufferCount = 1;
-    VkCommandBuffer tmp_cb;
-    if (vkAllocateCommandBuffers(vk->device, &cbai, &tmp_cb) != VK_SUCCESS) {
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+    if (vkAllocateCommandBuffers(vk->device, &cbai, &pending->cmd) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkCommandBufferBeginInfo cbi = {0};
     cbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (vkBeginCommandBuffer(tmp_cb, &cbi) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+    if (vkBeginCommandBuffer(pending->cmd, &cbi) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkBufferCopy region = {0};
     region.srcOffset = src_offset;
     region.dstOffset = 0;
     region.size = size;
-    vkCmdCopyBuffer(tmp_cb, src, staging, 1, &region);
-    if (vkEndCommandBuffer(tmp_cb) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
+    vkCmdCopyBuffer(pending->cmd, src, staging, 1, &region);
+    if (vk_end_command_buffer(vk, pending->cmd) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &tmp_cb;
-    VkResult sr = vk_queue_submit(vk, 1, &si, VK_NULL_HANDLE);
-    vk_note_result(vk, sr); /* R578 */
-    if (sr != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-        vkFreeMemory(vk->device, staging_mem, NULL);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
-    }
-    VkResult wr = vk_queue_wait_idle(vk, vk->graphics_queue);
-    vk_note_result(vk, wr); /* R578 */
-    if (wr != VK_SUCCESS)
-        LOG_WARN("VK: queue wait failed after buffer staging download");
-    vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
+    si.pCommandBuffers = &pending->cmd;
+    VKOneShotResult submitted = vk_one_shot_submit(vk, pending, &si);
+    if (submitted != VK_ONE_SHOT_COMPLETE) return submitted;
 
     void *mapped = NULL;
     if (vk_map_memory(vk->device, staging_mem, 0, size, 0, &mapped) != VK_SUCCESS) {
         vkFreeMemory(vk->device, staging_mem, NULL);
         vkDestroyBuffer(vk->device, staging, NULL);
-        return false;
+        return VK_ONE_SHOT_FAILED;
     }
     memcpy(dst, mapped, size);
     vkUnmapMemory(vk->device, staging_mem);
     vkDestroyBuffer(vk->device, staging, NULL);
     vkFreeMemory(vk->device, staging_mem, NULL);
-    return true;
+    return VK_ONE_SHOT_COMPLETE;
 }
 
 RHIBuffer rhi_buffer_create(RHIDevice *dev, const RHIBufferDesc *desc) {
@@ -5775,11 +6204,16 @@ RHIBuffer rhi_buffer_create(RHIDevice *dev, const RHIBufferDesc *desc) {
             memcpy(bd->mapped, desc->initial_data, desc->size);
         }
     } else if (desc->initial_data) {
-        if (!vk_buffer_staging_upload(vk, buf, 0, desc->initial_data, desc->size)) {
+        VKRetired failure_objects[3];
+        u32 failure_count = 0u;
+        if (texel_view != VK_NULL_HANDLE)
+            failure_objects[failure_count++] = vk_one_shot_object(
+                VK_OBJECT_TYPE_BUFFER_VIEW, &texel_view);
+        failure_objects[failure_count++] = vk_one_shot_object(VK_OBJECT_TYPE_BUFFER, &buf);
+        failure_objects[failure_count++] = vk_one_shot_object(VK_OBJECT_TYPE_DEVICE_MEMORY, &mem);
+        if (vk_buffer_staging_upload(vk, buf, 0, desc->initial_data, desc->size,
+                                     failure_objects, failure_count) != VK_ONE_SHOT_COMPLETE) {
             LOG_WARN("VK: DEVICE_LOCAL buffer staging upload failed");
-            if (texel_view) vkDestroyBufferView(vk->device, texel_view, NULL);
-            vkDestroyBuffer(vk->device, buf, NULL);
-            vkFreeMemory(vk->device, mem, NULL);
             free(bd);
             return RHI_HANDLE_NULL;
         }
@@ -5795,7 +6229,9 @@ void rhi_buffer_destroy(RHIDevice *dev, RHIBuffer buf) {
     VKBackend *vk = vk_backend(dev);
     VKBufferData *bd = (VKBufferData *)rhi_get_resource_typed(dev, buf, RHI_RES_BUFFER);
     if (!bd) return;
-    vk_wait_frames(vk);
+    VkResult wait_result = vk_one_shot_reclaim_all(vk);
+    if (wait_result == VK_SUCCESS) wait_result = vk_wait_frames(vk);
+    if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) return;
     if (bd->mapped) vkUnmapMemory(vk->device, bd->memory);
     free(bd->map_shadow); /* C-BUF-4: abandoned mid-map shadow */
     if (bd->texel_view != VK_NULL_HANDLE) vkDestroyBufferView(vk->device, bd->texel_view, NULL);
@@ -5905,7 +6341,9 @@ void rhi_backend_acceleration_structure_destroy(
     ad = (VKAccelerationStructureData *)rhi_get_resource_typed(
         dev, structure, RHI_RES_ACCELERATION_STRUCTURE);
     if (vk == NULL || ad == NULL) return;
-    vk_wait_frames(vk);
+    VkResult wait_result = vk_one_shot_reclaim_all(vk);
+    if (wait_result == VK_SUCCESS) wait_result = vk_wait_frames(vk);
+    if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) return;
     destroy_as = (PFN_vkDestroyAccelerationStructureKHR)vkGetDeviceProcAddr(
         vk->device, "vkDestroyAccelerationStructureKHR");
     if (destroy_as && ad->handle != VK_NULL_HANDLE)
@@ -5994,6 +6432,7 @@ bool rhi_backend_cmd_build_blas_one_triangle(
                                 desc->index_offset, &index_address) ||
         !vk_blas_buffer_address(vk, dev, scratch_buffer,
                                 scratch_offset, &scratch_address)) return false;
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return false;
 
     triangles.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
     triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
@@ -6055,7 +6494,7 @@ bool rhi_backend_cmd_build_blas_one_triangle(
             return false;
         }
         g_vk_cmd_build_as(one_shot, 1u, &build, ranges);
-        if (vkEndCommandBuffer(one_shot) != VK_SUCCESS) {
+        if (vk_end_command_buffer(vk, one_shot) != VK_SUCCESS) {
             vkFreeCommandBuffers(vk->device, as_pool, 1u, &one_shot);
             vkDestroyCommandPool(vk->device, as_pool, NULL);
             return false;
@@ -6063,14 +6502,18 @@ bool rhi_backend_cmd_build_blas_one_triangle(
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1u;
         submit.pCommandBuffers = &one_shot;
-        if (vk_queue_submit(vk, 1u, &submit, VK_NULL_HANDLE) != VK_SUCCESS ||
-            vk_queue_wait_idle(vk, vk->graphics_queue) != VK_SUCCESS) {
+        VKPendingOneShot *pending = vk_one_shot_prepare(
+            vk, vk->graphics_queue, true, NULL, 0u);
+        if (!pending) {
             vkFreeCommandBuffers(vk->device, as_pool, 1u, &one_shot);
             vkDestroyCommandPool(vk->device, as_pool, NULL);
             return false;
         }
-        vkFreeCommandBuffers(vk->device, as_pool, 1u, &one_shot);
-        vkDestroyCommandPool(vk->device, as_pool, NULL);
+        pending->pool = as_pool;
+        pending->destroy_pool = true;
+        pending->cmd = one_shot;
+        if (vk_one_shot_submit(vk, pending, &submit) != VK_ONE_SHOT_COMPLETE)
+            return false;
         LOG_INFO("RT BLAS built via device fallback path");
         return true;
     }
@@ -6179,6 +6622,7 @@ bool rhi_backend_cmd_build_tlas_one_instance(
                                 &instance_address) ||
         !vk_blas_buffer_address(vk, dev, scratch_buffer,
                                 scratch_offset, &scratch_address)) return false;
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return false;
 
     geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
     geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
@@ -6231,7 +6675,7 @@ bool rhi_backend_cmd_build_tlas_one_instance(
             return false;
         }
         g_vk_cmd_build_as(one_shot, 1u, &build, ranges);
-        if (vkEndCommandBuffer(one_shot) != VK_SUCCESS) {
+        if (vk_end_command_buffer(vk, one_shot) != VK_SUCCESS) {
             vkFreeCommandBuffers(vk->device, as_pool, 1u, &one_shot);
             vkDestroyCommandPool(vk->device, as_pool, NULL);
             return false;
@@ -6239,14 +6683,18 @@ bool rhi_backend_cmd_build_tlas_one_instance(
         submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         submit.commandBufferCount = 1u;
         submit.pCommandBuffers = &one_shot;
-        if (vk_queue_submit(vk, 1u, &submit, VK_NULL_HANDLE) != VK_SUCCESS ||
-            vk_queue_wait_idle(vk, vk->graphics_queue) != VK_SUCCESS) {
+        VKPendingOneShot *pending = vk_one_shot_prepare(
+            vk, vk->graphics_queue, true, NULL, 0u);
+        if (!pending) {
             vkFreeCommandBuffers(vk->device, as_pool, 1u, &one_shot);
             vkDestroyCommandPool(vk->device, as_pool, NULL);
             return false;
         }
-        vkFreeCommandBuffers(vk->device, as_pool, 1u, &one_shot);
-        vkDestroyCommandPool(vk->device, as_pool, NULL);
+        pending->pool = as_pool;
+        pending->destroy_pool = true;
+        pending->cmd = one_shot;
+        if (vk_one_shot_submit(vk, pending, &submit) != VK_ONE_SHOT_COMPLETE)
+            return false;
         LOG_INFO("RT TLAS built via device fallback path");
         return true;
     }
@@ -6257,6 +6705,7 @@ bool rhi_backend_cmd_build_tlas_one_instance(
 RHITexture rhi_texture_create(RHIDevice *dev, const RHITextureDesc *desc) {
     if (dev == NULL || !rhi_texture_desc_validate(desc)) return RHI_HANDLE_NULL;
     VKBackend *vk = vk_backend(dev);
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return RHI_HANDLE_NULL;
     VkFormat fmt = vk_format_from_rhi(desc->format);
     bool is_depth = (desc->format == RHI_FORMAT_D32_FLOAT);
     /* Depth textures must use the DEPTH aspect (view + barriers); COLOR is
@@ -6474,7 +6923,7 @@ RHITexture rhi_texture_create(RHIDevice *dev, const RHITextureDesc *desc) {
         vkCmdPipelineBarrier(tmp_cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier2);
 
-        if (vkEndCommandBuffer(tmp_cb) != VK_SUCCESS) {
+        if (vk_end_command_buffer(vk, tmp_cb) != VK_SUCCESS) {
             LOG_FATAL("VK: failed to end texture staging command buffer");
             vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
             vkDestroyBuffer(vk->device, staging, NULL);
@@ -6503,33 +6952,31 @@ RHITexture rhi_texture_create(RHIDevice *dev, const RHITextureDesc *desc) {
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1;
         si.pCommandBuffers = &tmp_cb;
-        if (vk_queue_submit(vk, 1, &si, upload_fence) != VK_SUCCESS) {
-            LOG_FATAL("VK: failed to submit texture staging commands");
+        VKRetired failure_objects[3] = {
+            vk_one_shot_object(VK_OBJECT_TYPE_IMAGE_VIEW, &view),
+            vk_one_shot_object(VK_OBJECT_TYPE_IMAGE, &image),
+            vk_one_shot_object(VK_OBJECT_TYPE_DEVICE_MEMORY, &mem),
+        };
+        VKPendingOneShot *pending = vk_one_shot_prepare(
+            vk, VK_NULL_HANDLE, true, failure_objects, 3u);
+        if (!pending) {
             vkDestroyFence(vk->device, upload_fence, NULL);
             vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
             vkDestroyBuffer(vk->device, staging, NULL);
             vkFreeMemory(vk->device, staging_mem, NULL);
-            vkDestroyImageView(vk->device, view, NULL);
-            vkDestroyImage(vk->device, image, NULL);
-            vkFreeMemory(vk->device, mem, NULL);
             return RHI_HANDLE_NULL;
         }
-        if (vk_wait_fence(vk, upload_fence) != VK_SUCCESS) {
-            LOG_WARN("VK: vkWaitForFences failed for texture staging");
-            vkDestroyFence(vk->device, upload_fence, NULL);
-            vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-            vkDestroyBuffer(vk->device, staging, NULL);
-            vkFreeMemory(vk->device, staging_mem, NULL);
-            vkDestroyImageView(vk->device, view, NULL);
-            vkDestroyImage(vk->device, image, NULL);
-            vkFreeMemory(vk->device, mem, NULL);
+        pending->fence = upload_fence;
+        pending->cmd = tmp_cb;
+        if (!vk_one_shot_add_always(pending, VK_OBJECT_TYPE_BUFFER, &staging) ||
+            !vk_one_shot_add_always(pending, VK_OBJECT_TYPE_DEVICE_MEMORY, &staging_mem)) {
+            (void)vk_one_shot_fail(vk, pending);
             return RHI_HANDLE_NULL;
         }
-
-        vkDestroyFence(vk->device, upload_fence, NULL);
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-        vkDestroyBuffer(vk->device, staging, NULL);
-        vkFreeMemory(vk->device, staging_mem, NULL);
+        if (vk_one_shot_submit(vk, pending, &si) != VK_ONE_SHOT_COMPLETE) {
+            LOG_WARN("VK: texture staging did not complete");
+            return RHI_HANDLE_NULL;
+        }
     } else {
         VkCommandBufferAllocateInfo cbai = {0};
         cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -6570,7 +7017,7 @@ RHITexture rhi_texture_create(RHIDevice *dev, const RHITextureDesc *desc) {
         barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(tmp_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
-        if (vkEndCommandBuffer(tmp_cb) != VK_SUCCESS) {
+        if (vk_end_command_buffer(vk, tmp_cb) != VK_SUCCESS) {
             LOG_FATAL("VK: failed to end texture layout command buffer");
             vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
             vkDestroyImageView(vk->device, view, NULL);
@@ -6595,27 +7042,24 @@ RHITexture rhi_texture_create(RHIDevice *dev, const RHITextureDesc *desc) {
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1;
         si.pCommandBuffers = &tmp_cb;
-        if (vk_queue_submit(vk, 1, &si, layout_fence) != VK_SUCCESS) {
-            LOG_FATAL("VK: failed to submit texture layout commands");
+        VKRetired failure_objects[3] = {
+            vk_one_shot_object(VK_OBJECT_TYPE_IMAGE_VIEW, &view),
+            vk_one_shot_object(VK_OBJECT_TYPE_IMAGE, &image),
+            vk_one_shot_object(VK_OBJECT_TYPE_DEVICE_MEMORY, &mem),
+        };
+        VKPendingOneShot *pending = vk_one_shot_prepare(
+            vk, VK_NULL_HANDLE, true, failure_objects, 3u);
+        if (!pending) {
             vkDestroyFence(vk->device, layout_fence, NULL);
             vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-            vkDestroyImageView(vk->device, view, NULL);
-            vkDestroyImage(vk->device, image, NULL);
-            vkFreeMemory(vk->device, mem, NULL);
             return RHI_HANDLE_NULL;
         }
-        if (vk_wait_fence(vk, layout_fence) != VK_SUCCESS) {
-            LOG_FATAL("VK: vkWaitForFences failed for texture layout");
-            vkDestroyFence(vk->device, layout_fence, NULL);
-            vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-            vkDestroyImageView(vk->device, view, NULL);
-            vkDestroyImage(vk->device, image, NULL);
-            vkFreeMemory(vk->device, mem, NULL);
+        pending->fence = layout_fence;
+        pending->cmd = tmp_cb;
+        if (vk_one_shot_submit(vk, pending, &si) != VK_ONE_SHOT_COMPLETE) {
+            LOG_WARN("VK: texture layout did not complete");
             return RHI_HANDLE_NULL;
         }
-
-        vkDestroyFence(vk->device, layout_fence, NULL);
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
     }
 
     VKTextureData *td = calloc(1, sizeof(VKTextureData));
@@ -6664,7 +7108,7 @@ void rhi_texture_upload_mip(RHIDevice *dev, RHITexture tex, u32 mip_level,
         LOG_WARN("VK: mip upload slot is owned by another device");
         return;
     }
-    vk_mip_upload_reclaim(vk);
+    if (vk_mip_upload_reclaim(vk) != VK_SUCCESS) return;
 
     /* Host-visible staging buffer holding the mip's pixels. */
     VkDeviceSize data_size = (VkDeviceSize)size;
@@ -6766,7 +7210,7 @@ void rhi_texture_upload_mip(RHIDevice *dev, RHITexture tex, u32 mip_level,
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &to_read);
 
-    if (vkEndCommandBuffer(cb) != VK_SUCCESS) {
+    if (vk_end_command_buffer(vk, cb) != VK_SUCCESS) {
         LOG_FATAL("VK: failed to end mip upload command buffer");
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
         vkDestroyBuffer(vk->device, staging, NULL);
@@ -6882,47 +7326,54 @@ static void vk_array_transfer_record(VkCommandBuffer cb, void *p) {
 }
 
 /* R441: one-shot synchronous staging submit (bake-time texture-array paths).
- * Returns false on any failure; on success the GPU work has completed. */
-static bool vk_texture_sync_submit(VKBackend *vk, VkBuffer staging,
-                                   VkDeviceMemory staging_mem,
-                                   void (*record)(VkCommandBuffer, void *), void *record_ctx) {
+ * COMPLETE means the GPU work has finished. Other results leave no submitted
+ * resource with the caller: a transient failure is owned by pending_one_shots. */
+static VKOneShotResult vk_texture_sync_submit(
+    VKBackend *vk, VkBuffer staging, VkDeviceMemory staging_mem,
+    bool destroy_staging_on_success, const VKRetired *failure_objects,
+    u32 failure_count, void (*record)(VkCommandBuffer, void *), void *record_ctx) {
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) {
+        if (staging) vkDestroyBuffer(vk->device, staging, NULL);
+        if (staging_mem) vkFreeMemory(vk->device, staging_mem, NULL);
+        vk_one_shot_destroy_list(vk, failure_objects, failure_count);
+        return VK_ONE_SHOT_FAILED;
+    }
+    VKPendingOneShot *pending = vk_one_shot_prepare(
+        vk, VK_NULL_HANDLE, destroy_staging_on_success,
+        failure_objects, failure_count);
+    if (!pending) {
+        if (staging) vkDestroyBuffer(vk->device, staging, NULL);
+        if (staging_mem) vkFreeMemory(vk->device, staging_mem, NULL);
+        return VK_ONE_SHOT_FAILED;
+    }
+    if (staging)
+        (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_BUFFER, &staging);
+    if (staging_mem)
+        (void)vk_one_shot_add_always(pending, VK_OBJECT_TYPE_DEVICE_MEMORY, &staging_mem);
     VkCommandBufferAllocateInfo cbai = {0};
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbai.commandPool = vk->cmd_pool;
     cbai.commandBufferCount = 1;
-    VkCommandBuffer cb;
-    if (vkAllocateCommandBuffers(vk->device, &cbai, &cb) != VK_SUCCESS) return false;
+    if (vkAllocateCommandBuffers(vk->device, &cbai, &pending->cmd) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkCommandBufferBeginInfo cbi = {0};
     cbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
     cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    if (vkBeginCommandBuffer(cb, &cbi) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
-        return false;
-    }
-    record(cb, record_ctx);
-    if (vkEndCommandBuffer(cb) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
-        return false;
-    }
-    VkFence fence;
+    if (vkBeginCommandBuffer(pending->cmd, &cbi) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
+    record(pending->cmd, record_ctx);
+    if (vk_end_command_buffer(vk, pending->cmd) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkFenceCreateInfo fci = {0};
     fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    if (vkCreateFence(vk->device, &fci, NULL, &fence) != VK_SUCCESS) {
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
-        return false;
-    }
+    if (vkCreateFence(vk->device, &fci, NULL, &pending->fence) != VK_SUCCESS)
+        return vk_one_shot_fail(vk, pending);
     VkSubmitInfo si = {0};
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
-    si.pCommandBuffers = &cb;
-    bool ok = vk_queue_submit(vk, 1, &si, fence) == VK_SUCCESS &&
-              vk_wait_fence(vk, fence) == VK_SUCCESS;
-    vkDestroyFence(vk->device, fence, NULL);
-    vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &cb);
-    if (staging) vkDestroyBuffer(vk->device, staging, NULL);
-    if (staging_mem) vkFreeMemory(vk->device, staging_mem, NULL);
-    return ok;
+    si.pCommandBuffers = &pending->cmd;
+    return vk_one_shot_submit(vk, pending, &si);
 }
 
 /* Host-visible staging buffer + memcpy of `size` bytes from `src` (NULL src
@@ -7062,12 +7513,15 @@ RHITexture rhi_texture_array_create(RHIDevice *dev, u32 width, u32 height,
     ctx.mid_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     ctx.copy = false;
     ctx.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    if (!vk_texture_sync_submit(vk, VK_NULL_HANDLE, VK_NULL_HANDLE,
-                                vk_array_transfer_record, &ctx)) {
+    VKRetired failure_objects[3] = {
+        vk_one_shot_object(VK_OBJECT_TYPE_IMAGE_VIEW, &view),
+        vk_one_shot_object(VK_OBJECT_TYPE_IMAGE, &image),
+        vk_one_shot_object(VK_OBJECT_TYPE_DEVICE_MEMORY, &mem),
+    };
+    if (vk_texture_sync_submit(vk, VK_NULL_HANDLE, VK_NULL_HANDLE, true,
+                               failure_objects, 3u,
+                               vk_array_transfer_record, &ctx) != VK_ONE_SHOT_COMPLETE) {
         LOG_WARN("VK: texture array layout transition failed");
-        vkDestroyImageView(vk->device, view, NULL);
-        vkFreeMemory(vk->device, mem, NULL);
-        vkDestroyImage(vk->device, image, NULL);
         free(td);
         return RHI_HANDLE_NULL;
     }
@@ -7107,8 +7561,8 @@ void rhi_texture_array_upload_layer(RHIDevice *dev, RHITexture tex,
     ctx.mid_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     ctx.copy = true;
     ctx.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    if (!vk_texture_sync_submit(vk, staging, staging_mem,
-                                vk_array_transfer_record, &ctx)) {
+    if (vk_texture_sync_submit(vk, staging, staging_mem, true, NULL, 0u,
+                               vk_array_transfer_record, &ctx) != VK_ONE_SHOT_COMPLETE) {
         LOG_WARN("VK: texture array layer upload failed");
     }
 }
@@ -7146,8 +7600,10 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
         u32 bpp = (cd->format == VK_FORMAT_R16G16B16A16_SFLOAT) ? 8u : 4u;
         VkDeviceSize data_size = (VkDeviceSize)cd->size * cd->size * bpp * 6u;
         if (size < (usize)data_size) return false;
-        if (vk_device_wait_idle(vk) != VK_SUCCESS)
+        if (vk_device_wait_idle(vk) != VK_SUCCESS) {
             LOG_WARN("VK: vkDeviceWaitIdle failed in cubemap readback");
+            return false;
+        }
         VkBuffer staging;
         VkDeviceMemory staging_mem;
         if (!vk_texture_staging_alloc(vk, data_size, NULL, &staging, &staging_mem)) {
@@ -7165,11 +7621,9 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
         ctx.mid_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         ctx.copy = true;
         ctx.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-        if (!vk_texture_sync_submit(vk, VK_NULL_HANDLE, VK_NULL_HANDLE,
-                                    vk_array_transfer_record, &ctx)) {
+        if (vk_texture_sync_submit(vk, staging, staging_mem, false, NULL, 0u,
+                                   vk_array_transfer_record, &ctx) != VK_ONE_SHOT_COMPLETE) {
             LOG_WARN("VK: cubemap readback submit failed");
-            vkDestroyBuffer(vk->device, staging, NULL);
-            vkFreeMemory(vk->device, staging_mem, NULL);
             return false;
         }
         void *mapped;
@@ -7199,8 +7653,10 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
     if (size < (usize)data_size) return false;
 
     /* Bake-time sync readback — in-flight frames must not race the barrier. */
-    if (vk_device_wait_idle(vk) != VK_SUCCESS)
+    if (vk_device_wait_idle(vk) != VK_SUCCESS) {
         LOG_WARN("VK: vkDeviceWaitIdle failed in texture readback");
+        return false;
+    }
 
     VkBuffer staging;
     VkDeviceMemory staging_mem;
@@ -7241,13 +7697,11 @@ bool rhi_texture_read_pixels(RHIDevice *dev, RHITexture tex, void *dst_rgba8, us
      * spec-noncompliant; the value only survived by driver leniency). */
     ctx.aspect = (td->format == VK_FORMAT_D32_SFLOAT)
                ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
-    /* NULL staging args: the caller still needs the mapped memory afterwards,
-     * so sync_submit must not free it here. */
-    if (!vk_texture_sync_submit(vk, VK_NULL_HANDLE, VK_NULL_HANDLE,
-                                vk_array_transfer_record, &ctx)) {
+    /* Success leaves staging with the caller for mapping; failure/pending
+     * transfers it to sync_submit so no pending command references freed memory. */
+    if (vk_texture_sync_submit(vk, staging, staging_mem, false, NULL, 0u,
+                               vk_array_transfer_record, &ctx) != VK_ONE_SHOT_COMPLETE) {
         LOG_WARN("VK: texture readback submit failed");
-        vkDestroyBuffer(vk->device, staging, NULL);
-        vkFreeMemory(vk->device, staging_mem, NULL);
         return false;
     }
 
@@ -7269,11 +7723,14 @@ void rhi_texture_destroy(RHIDevice *dev, RHITexture tex) {
     VKBackend *vk = vk_backend(dev);
     VKTextureData *td = (VKTextureData *)rhi_get_resource_typed(dev, tex, RHI_RES_TEXTURE);
     if (!td) return;
+    VkResult reclaim_result = vk_one_shot_reclaim_all(vk);
+    if (reclaim_result != VK_SUCCESS && reclaim_result != VK_ERROR_DEVICE_LOST) return;
+    /* R176: Pending mip upload may still reference this image — reclaim first. */
+    reclaim_result = vk_mip_upload_reclaim(vk);
+    if (reclaim_result != VK_SUCCESS && reclaim_result != VK_ERROR_DEVICE_LOST) return;
     /* The material-texture fallback caches this view
      * (rhi_cmd_bind_shadow_texture) — drop the cache before destroying it. */
     if (vk->shadow_tex_view == td->view) vk->shadow_tex_view = VK_NULL_HANDLE;
-    /* R176: Pending mip upload may still reference this image — reclaim first. */
-    vk_mip_upload_reclaim(vk);
     /* FS6: fence-retired release instead of waiting for every frame. */
     for (u32 m = 0; m < VK_MAX_MIP_VIEWS; m++) {
         VK_RETIRE(vk, VK_OBJECT_TYPE_IMAGE_VIEW, td->mip_views[m]);
@@ -9316,8 +9773,12 @@ void rhi_shadow_map_destroy(RHIDevice *dev, RHIShadowMap *sm) {
     VKBackend *vk = vk_backend(dev);
     VKShadowData *sd = rhi_get_resource_typed(dev, sm->fbo, RHI_RES_FRAMEBUFFER);
     if (!sd) return;
-    if (vk_device_wait_idle(vk) != VK_SUCCESS)
-        LOG_WARN("VK: vkDeviceWaitIdle failed in shadow_map_destroy");
+    VkResult wait_result = vk_one_shot_reclaim_all(vk);
+    if (wait_result == VK_SUCCESS) wait_result = vk_device_wait_idle(vk);
+    if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) {
+        LOG_WARN("VK: shadow_map_destroy deferred until pending work completes");
+        return;
+    }
     /* Drop the cached fallback shadow view before it dangles (it aliases
      * sd->depth_view, destroyed just below). */
     if (vk->shadow_tex_view == sd->depth_view) vk->shadow_tex_view = VK_NULL_HANDLE;
@@ -9450,6 +9911,7 @@ void rhi_cmd_clear_depth(RHICmdBuffer *cmd) {
 RHICubemap rhi_cubemap_create(RHIDevice *dev, const RHICubemapDesc *desc) {
     if (dev == NULL || !rhi_cubemap_desc_validate(desc)) return RHI_HANDLE_NULL;
     VKBackend *vk = vk_backend(dev);
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return RHI_HANDLE_NULL;
 
     VKCubemapData *cd = calloc(1, sizeof(VKCubemapData));
     if (!cd) return RHI_HANDLE_NULL;
@@ -9565,7 +10027,7 @@ RHICubemap rhi_cubemap_create(RHIDevice *dev, const RHICubemapDesc *desc) {
         vkCmdPipelineBarrier(tmp_cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
 
-        if (vkEndCommandBuffer(tmp_cb) != VK_SUCCESS) {
+        if (vk_end_command_buffer(vk, tmp_cb) != VK_SUCCESS) {
             LOG_FATAL("VK: failed to end cubemap layout command buffer");
             vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
             vkDestroyImageView(vk->device, cd->view, NULL);
@@ -9591,28 +10053,26 @@ RHICubemap rhi_cubemap_create(RHIDevice *dev, const RHICubemapDesc *desc) {
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1;
         si.pCommandBuffers = &tmp_cb;
-        if (vk_queue_submit(vk, 1, &si, fence) != VK_SUCCESS) {
-            LOG_FATAL("VK: failed to submit cubemap layout commands");
+        VKRetired failure_objects[3] = {
+            vk_one_shot_object(VK_OBJECT_TYPE_IMAGE_VIEW, &cd->view),
+            vk_one_shot_object(VK_OBJECT_TYPE_IMAGE, &cd->image),
+            vk_one_shot_object(VK_OBJECT_TYPE_DEVICE_MEMORY, &cd->memory),
+        };
+        VKPendingOneShot *pending = vk_one_shot_prepare(
+            vk, VK_NULL_HANDLE, true, failure_objects, 3u);
+        if (!pending) {
             vkDestroyFence(vk->device, fence, NULL);
             vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-            vkDestroyImageView(vk->device, cd->view, NULL);
-            vkDestroyImage(vk->device, cd->image, NULL);
-            vkFreeMemory(vk->device, cd->memory, NULL);
             free(cd);
             return RHI_HANDLE_NULL;
         }
-        if (vk_wait_fence(vk, fence) != VK_SUCCESS) {
-            LOG_FATAL("VK: vkWaitForFences failed for cubemap layout");
-            vkDestroyFence(vk->device, fence, NULL);
-            vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-            vkDestroyImageView(vk->device, cd->view, NULL);
-            vkDestroyImage(vk->device, cd->image, NULL);
-            vkFreeMemory(vk->device, cd->memory, NULL);
+        pending->fence = fence;
+        pending->cmd = tmp_cb;
+        if (vk_one_shot_submit(vk, pending, &si) != VK_ONE_SHOT_COMPLETE) {
+            LOG_WARN("VK: cubemap layout did not complete");
             free(cd);
             return RHI_HANDLE_NULL;
         }
-        vkDestroyFence(vk->device, fence, NULL);
-        vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
     }
 
     /* R586: upload CPU-provided faces — previously the faces[] payload was
@@ -9648,8 +10108,8 @@ RHICubemap rhi_cubemap_create(RHIDevice *dev, const RHICubemapDesc *desc) {
             ctx.mid_layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
             ctx.copy = true;
             ctx.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-            if (!vk_texture_sync_submit(vk, staging, staging_mem,
-                                        vk_array_transfer_record, &ctx))
+            if (vk_texture_sync_submit(vk, staging, staging_mem, true, NULL, 0u,
+                                       vk_array_transfer_record, &ctx) != VK_ONE_SHOT_COMPLETE)
                 LOG_WARN("VK: cubemap face %u upload failed", i);
         }
     }
@@ -9665,8 +10125,12 @@ void rhi_cubemap_destroy(RHIDevice *dev, RHICubemap cm) {
     VKBackend *vk = vk_backend(dev);
     VKCubemapData *cd = rhi_get_resource_typed(dev, cm, RHI_RES_CUBEMAP);
     if (!cd) return;
-    if (vk_device_wait_idle(vk) != VK_SUCCESS)
-        LOG_WARN("VK: vkDeviceWaitIdle failed in cubemap_destroy");
+    VkResult wait_result = vk_one_shot_reclaim_all(vk);
+    if (wait_result == VK_SUCCESS) wait_result = vk_device_wait_idle(vk);
+    if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) {
+        LOG_WARN("VK: cubemap_destroy deferred until pending work completes");
+        return;
+    }
     for (u32 i = 0; i < 6; i++) {
         for (u32 m = 0; m < VK_MAX_MIP_VIEWS; m++) {
             if (cd->face_views[i][m]) vkDestroyImageView(vk->device, cd->face_views[i][m], NULL);
@@ -9687,8 +10151,11 @@ void rhi_cubemap_transition_to_read(RHIDevice *dev, RHICubemap cm) {
 
     /* Prior compute writes ran in earlier queue submissions; make sure they
      * finished before re-transitioning, then barrier GENERAL -> SHADER_READ. */
-    if (vk_device_wait_idle(vk) != VK_SUCCESS)
+    if (vk_device_wait_idle(vk) != VK_SUCCESS) {
         LOG_WARN("VK: vkDeviceWaitIdle failed in cubemap_transition_to_read");
+        return;
+    }
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return;
 
     VkCommandBufferAllocateInfo cbai = {0};
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -9724,7 +10191,7 @@ void rhi_cubemap_transition_to_read(RHIDevice *dev, RHICubemap cm) {
     vkCmdPipelineBarrier(tmp_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
 
-    if (vkEndCommandBuffer(tmp_cb) != VK_SUCCESS) {
+    if (vk_end_command_buffer(vk, tmp_cb) != VK_SUCCESS) {
         LOG_WARN("VK: failed to end cubemap transition command buffer");
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
         return;
@@ -9742,16 +10209,24 @@ void rhi_cubemap_transition_to_read(RHIDevice *dev, RHICubemap cm) {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &tmp_cb;
-    if (vk_queue_submit(vk, 1, &si, fence) != VK_SUCCESS) {
-        LOG_WARN("VK: failed to submit cubemap transition commands");
+    VKPendingOneShot *pending = vk_one_shot_prepare(
+        vk, VK_NULL_HANDLE, true, NULL, 0u);
+    if (!pending) {
         vkDestroyFence(vk->device, fence, NULL);
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
         return;
     }
-    if (vk_wait_fence(vk, fence) != VK_SUCCESS)
-        LOG_WARN("VK: vkWaitForFences failed for cubemap transition");
-    vkDestroyFence(vk->device, fence, NULL);
-    vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
+    pending->fence = fence;
+    pending->cmd = tmp_cb;
+    if (vk_one_shot_submit(vk, pending, &si) != VK_ONE_SHOT_COMPLETE)
+        LOG_WARN("VK: cubemap transition did not complete");
+}
+
+static void vk_texture_transition_commit(void *context) {
+    VKTextureData *texture = (VKTextureData *)context;
+    texture->cur_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    for (u32 mip = 0u; mip < texture->mip_levels && mip < VK_MAX_MIP_VIEWS; ++mip)
+        texture->mip_layout[mip] = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 }
 
 void rhi_texture_transition_to_read(RHIDevice *dev, RHITexture tex) {
@@ -9760,8 +10235,11 @@ void rhi_texture_transition_to_read(RHIDevice *dev, RHITexture tex) {
     VKTextureData *td = (VKTextureData *)rhi_get_resource_typed(dev, tex, RHI_RES_TEXTURE);
     if (!td || td->image == VK_NULL_HANDLE) return;
 
-    if (vk_device_wait_idle(vk) != VK_SUCCESS)
+    if (vk_device_wait_idle(vk) != VK_SUCCESS) {
         LOG_WARN("VK: vkDeviceWaitIdle failed in texture_transition_to_read");
+        return;
+    }
+    if (vk_one_shot_reclaim_all(vk) != VK_SUCCESS) return;
 
     VkCommandBufferAllocateInfo cbai = {0};
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -9797,7 +10275,7 @@ void rhi_texture_transition_to_read(RHIDevice *dev, RHITexture tex) {
     vkCmdPipelineBarrier(tmp_cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
 
-    if (vkEndCommandBuffer(tmp_cb) != VK_SUCCESS) {
+    if (vk_end_command_buffer(vk, tmp_cb) != VK_SUCCESS) {
         LOG_WARN("VK: failed to end texture transition command buffer");
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
         return;
@@ -9815,18 +10293,21 @@ void rhi_texture_transition_to_read(RHIDevice *dev, RHITexture tex) {
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &tmp_cb;
-    if (vk_queue_submit(vk, 1, &si, fence) != VK_SUCCESS) {
-        LOG_WARN("VK: failed to submit texture transition commands");
+    VKPendingOneShot *pending = vk_one_shot_prepare(
+        vk, VK_NULL_HANDLE, true, NULL, 0u);
+    if (!pending) {
         vkDestroyFence(vk->device, fence, NULL);
         vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
         return;
     }
-    if (vk_wait_fence(vk, fence) != VK_SUCCESS)
-        LOG_WARN("VK: vkWaitForFences failed for texture transition");
-    vkDestroyFence(vk->device, fence, NULL);
-    vkFreeCommandBuffers(vk->device, vk->cmd_pool, 1, &tmp_cb);
-
-    if (td->cur_layout) td->cur_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    pending->fence = fence;
+    pending->cmd = tmp_cb;
+    pending->commit = vk_texture_transition_commit;
+    pending->commit_context = td;
+    if (vk_one_shot_submit(vk, pending, &si) != VK_ONE_SHOT_COMPLETE) {
+        LOG_WARN("VK: texture transition did not complete");
+        return;
+    }
 }
 
 void rhi_cmd_bind_cubemap(RHICmdBuffer *cmd, RHICubemap cm, RHISampler sampler, u32 unit) {
@@ -9901,7 +10382,8 @@ void rhi_buffer_update(RHIDevice *dev, RHIBuffer buf, const void *data, usize si
         memcpy(bd->mapped, data, size);
     } else if (bd->device_local) {
         /* R181: rare updates to static DEVICE_LOCAL meshes (e.g. terrain flatten). */
-        if (!vk_buffer_staging_upload(vk, bd->buffer, 0, data, size))
+        if (vk_buffer_staging_upload(vk, bd->buffer, 0, data, size,
+                                     NULL, 0u) != VK_ONE_SHOT_COMPLETE)
             LOG_WARN("VK: rhi_buffer_update staging failed");
     } else {
         void *mapped;
@@ -9924,7 +10406,8 @@ void rhi_buffer_update_region(RHIDevice *dev, RHIBuffer buf, usize offset, const
     if (bd->mapped) {
         memcpy(bd->mapped + offset, data, size);
     } else if (bd->device_local) {
-        if (!vk_buffer_staging_upload(vk, bd->buffer, offset, data, size))
+        if (vk_buffer_staging_upload(vk, bd->buffer, offset, data, size,
+                                     NULL, 0u) != VK_ONE_SHOT_COMPLETE)
             LOG_WARN("VK: rhi_buffer_update_region staging failed");
     } else {
         void *mapped;
@@ -9951,7 +10434,8 @@ void* rhi_buffer_map(RHIDevice *dev, RHIBuffer buf) {
         if (bd->map_shadow) return bd->map_shadow; /* nested map */
         bd->map_shadow = malloc(bd->size);
         if (!bd->map_shadow) return NULL;
-        if (!vk_buffer_staging_download(vk, bd->buffer, 0, bd->map_shadow, bd->size)) {
+        if (vk_buffer_staging_download(vk, bd->buffer, 0, bd->map_shadow,
+                                       bd->size) != VK_ONE_SHOT_COMPLETE) {
             free(bd->map_shadow);
             bd->map_shadow = NULL;
             LOG_WARN("VK: staging download failed in buffer_map");
@@ -9976,7 +10460,8 @@ void rhi_buffer_unmap(RHIDevice *dev, RHIBuffer buf) {
     /* C-BUF-4: publish the shadow's writes back to the DEVICE_LOCAL buffer. */
     if (bd->device_local) {
         if (bd->map_shadow) {
-            if (!vk_buffer_staging_upload(vk, bd->buffer, 0, bd->map_shadow, bd->size))
+            if (vk_buffer_staging_upload(vk, bd->buffer, 0, bd->map_shadow,
+                                         bd->size, NULL, 0u) != VK_ONE_SHOT_COMPLETE)
                 LOG_WARN("VK: staging upload failed in buffer_unmap");
             free(bd->map_shadow);
             bd->map_shadow = NULL;
@@ -9998,7 +10483,8 @@ bool rhi_buffer_read(RHIDevice *dev, RHIBuffer buf, void *dst, usize offset, usi
         return true;
     }
     if (bd->device_local)
-        return vk_buffer_staging_download(vk, bd->buffer, offset, dst, size);
+        return vk_buffer_staging_download(vk, bd->buffer, offset, dst, size) ==
+               VK_ONE_SHOT_COMPLETE;
     if (vk->device_lost) return false; /* R578: vkMapMemory can block on a dead device */
     void *mapped = NULL;
     if (vk_map_memory(vk->device, bd->memory, offset, size, 0, &mapped) != VK_SUCCESS)
@@ -10675,6 +11161,8 @@ void rhi_offscreen_fbo_destroy(RHIDevice *dev, RHIOffscreenFBO *fbo) {
     VKBackend *vk = vk_backend(dev);
     VKFBOData *fd = rhi_get_resource_typed(dev, fbo->fb, RHI_RES_FRAMEBUFFER);
     if (!fd) return;
+    VkResult reclaim_result = vk_one_shot_reclaim_all(vk);
+    if (reclaim_result != VK_SUCCESS && reclaim_result != VK_ERROR_DEVICE_LOST) return;
     if (rhi_handle_valid(fbo->color_tex)) {
         VKTextureData *ctd = (VKTextureData *)rhi_get_resource_typed(
             dev, fbo->color_tex, RHI_RES_TEXTURE);
@@ -11215,6 +11703,8 @@ void rhi_mrt_fbo_destroy(RHIDevice *dev, RHIMRTFBO *fbo) {
     VKBackend *vk = vk_backend(dev);
     VKMRTFBOData *md = (VKMRTFBOData *)rhi_get_resource_typed(dev, fbo->fb, RHI_RES_MRT_FBO);
     if (!md) { memset(fbo, 0, sizeof(*fbo)); return; }
+    VkResult reclaim_result = vk_one_shot_reclaim_all(vk);
+    if (reclaim_result != VK_SUCCESS && reclaim_result != VK_ERROR_DEVICE_LOST) return;
 
     /* FS6: fence-retired release instead of a vkDeviceWaitIdle per destroy. */
     VK_RETIRE(vk, VK_OBJECT_TYPE_FRAMEBUFFER, md->framebuffer);
@@ -11578,8 +12068,12 @@ void rhi_cubemap_depth_fbo_destroy(RHIDevice *dev, RHICubemapDepthFBO *fbo) {
     VKCubemapDepthFBOData *cd = (VKCubemapDepthFBOData *)rhi_get_resource_typed(
         dev, fbo->fb, RHI_RES_CUBEMAP_DEPTH_FBO);
     if (!cd) { memset(fbo, 0, sizeof(*fbo)); return; }
-    if (vk_device_wait_idle(vk) != VK_SUCCESS)
-        LOG_WARN("VK: vkDeviceWaitIdle failed in cubemap_depth_fbo_destroy");
+    VkResult wait_result = vk_one_shot_reclaim_all(vk);
+    if (wait_result == VK_SUCCESS) wait_result = vk_device_wait_idle(vk);
+    if (wait_result != VK_SUCCESS && wait_result != VK_ERROR_DEVICE_LOST) {
+        LOG_WARN("VK: cubemap_depth_fbo_destroy deferred until pending work completes");
+        return;
+    }
 
     for (u32 face = 0; face < 6; face++) {
         vkDestroyFramebuffer(vk->device, cd->face_fbos[face], NULL);

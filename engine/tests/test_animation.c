@@ -1311,7 +1311,20 @@ TEST(skeleton_255_joint_parent_socket_and_ik)
     IKSystem ik;
     anim_ik_init(&ik);
     Vec3 target = {{0.9f, 0.4f, 0.7f}};
-    anim_ik_set_target(&ik, 0u, 252u, 253u, 254u, target, (Vec3){{0, 0, 5}});
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 252u, 253u, 254u,
+                     target, (Vec3){{0, 0, 5}}, 1.0f);
+    anim_ik_solve(&ik, pos, rot, world, 255u);
+    skeleton_compute_world_transforms(&sk, pos, rot, scl, world);
+    ASSERT_FLOAT_EQ(world[254].e[3][0], target.e[0], 2e-3f);
+    ASSERT_FLOAT_EQ(world[254].e[3][1], target.e[1], 2e-3f);
+    ASSERT_FLOAT_EQ(world[254].e[3][2], target.e[2], 2e-3f);
+
+    rot[252] = QUAT_IDENTITY;
+    rot[253] = QUAT_IDENTITY;
+    skeleton_compute_world_transforms(&sk, pos, rot, scl, world);
+    anim_ik_init(&ik);
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_LOOK, 252u, 253u, 254u,
+                     target, (Vec3){{0, 0, 5}}, 1.0f);
     anim_ik_solve(&ik, pos, rot, world, 255u);
     skeleton_compute_world_transforms(&sk, pos, rot, scl, world);
     ASSERT_FLOAT_EQ(world[254].e[3][0], target.e[0], 2e-3f);
@@ -1321,7 +1334,11 @@ TEST(skeleton_255_joint_parent_socket_and_ik)
     Quat before[255];
     memcpy(before, rot, sizeof(before));
     anim_ik_init(&ik);
-    anim_ik_set_target(&ik, 0u, 252u, 253u, 255u, target, (Vec3){{0, 0, 5}});
+    IKSystem ik_before;
+    memcpy(&ik_before, &ik, sizeof(ik_before));
+    anim_ik_set_slot(&ik, ANIM_IK_SLOT_AIM, 252u, 253u, 255u,
+                     target, (Vec3){{0, 0, 5}}, 1.0f);
+    ASSERT_TRUE(memcmp(&ik_before, &ik, sizeof(ik)) == 0);
     anim_ik_solve(&ik, pos, rot, world, 255u);
     ASSERT_TRUE(memcmp(before, rot, sizeof(before)) == 0);
 
@@ -2397,6 +2414,75 @@ TEST(animation_queue_zero_weight_fadeout_promotes_at_zero)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_queue_zero_weight_prefadeout_append_preserves_fifo)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 8, 0, 0, 8, 0, 0);
+    init_translation_clip(&g_clips[2], 0u, 1.0f, 12, 0, 0, 12, 0, 0);
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 1u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 2u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_fade_out(&st, 1u, 1.0f));
+    anim_layer_set_weight(&st, 1u, 0.0f);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 2u);
+
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 0u, 0.75f, true));
+    ASSERT_EQ(st.layers[1].clip_index, 0u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].weight, 0.0f, 0.0f);
+    ASSERT_TRUE(st.layers[1].has_queued_clip);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 1u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 2u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 2u);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 0u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].speed, 0.75f, 0.0f);
+    ASSERT_TRUE(st.layers[1].queued_tail[1].looping);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 3u);
+
+    anim_blend_evaluate(&st, 1.0f, g_clips, 3u);
+    ASSERT_EQ(st.layers[1].clip_index, 1u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 2u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 1u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 0u);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 3u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 8.0f, 1e-6f);
+
+    anim_blend_evaluate(&st, 1.0f, g_clips, 3u);
+    ASSERT_EQ(st.layers[1].clip_index, 2u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 0u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 2u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 12.0f, 1e-6f);
+
+    anim_blend_evaluate(&st, 1.0f, g_clips, 3u);
+    ASSERT_EQ(st.layers[1].clip_index, 0u);
+    ASSERT_FLOAT_EQ(st.layers[1].speed, 0.75f, 0.0f);
+    ASSERT_TRUE(st.layers[1].looping);
+    ASSERT_FALSE(st.layers[1].has_queued_clip);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 1u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4.0f, 1e-6f);
+
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 1u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 2u, 1.0f, false));
+    anim_layer_play(&st, 1u, 2u, 1.0f, false);
+    ASSERT_EQ(st.layers[1].clip_index, 2u);
+    ASSERT_FALSE(st.layers[1].has_queued_clip);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 1u);
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false));
+    ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, 1u, 1.0f, false));
+    anim_layer_stop(&st, 1u);
+    ASSERT_FALSE(st.layers[1].has_queued_clip);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 0u);
+    anim_blend_state_destroy(&st);
+}
+
 TEST(animation_queue_promoted_state_applies_metadata)
 {
     AnimBlendState st;
@@ -3006,6 +3092,64 @@ TEST(animation_three_active_time_varying_trs_and_events)
     anim_blend_state_destroy(&st);
 }
 
+static void animation_active_loop_event_assertions(u32 active_count, f32 dt,
+                                                   u32 expected_count,
+                                                   f32 expected_time) {
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 3u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 1.0f, x, 0, 0, x, 0, 0);
+    }
+    u32 target = active_count - 1u;
+    const char *name = target == 1u ? "second_loop_end" : "third_loop_end";
+    anim_clip_add_event(&g_clips[target], 1.0f, name);
+    g_two_active_event_count = 0u;
+    anim_set_event_callback(&st, two_active_event_cb, NULL);
+    for (u32 i = 0; i < active_count; ++i)
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, i, 1.0f, true, 4.0f));
+
+    anim_blend_evaluate(&st, dt, g_clips, 3u);
+    ASSERT_EQ(g_two_active_event_count, expected_count);
+    for (u32 i = 0; i < expected_count; ++i)
+        ASSERT_STR_EQ(g_two_active_events[i], name);
+    f32 actual_time = target == 1u ? st.layers[0].queued_time
+                                   : st.layers[0].queued_tail[0].time;
+    ASSERT_FLOAT_EQ(actual_time, expected_time, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), active_count);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_second_active_loop_forward_1_25)
+{
+    animation_active_loop_event_assertions(2u, 1.25f, 1u, 0.25f);
+}
+
+TEST(animation_second_active_loop_forward_two_cycles)
+{
+    animation_active_loop_event_assertions(2u, 2.0f, 2u, 0.0f);
+}
+
+TEST(animation_second_active_loop_reverse_two_cycles)
+{
+    animation_active_loop_event_assertions(2u, -2.0f, 2u, 0.0f);
+}
+
+TEST(animation_third_active_loop_forward_1_25)
+{
+    animation_active_loop_event_assertions(3u, 1.25f, 1u, 0.25f);
+}
+
+TEST(animation_third_active_loop_forward_two_cycles)
+{
+    animation_active_loop_event_assertions(3u, 2.0f, 2u, 0.0f);
+}
+
+TEST(animation_third_active_loop_reverse_two_cycles)
+{
+    animation_active_loop_event_assertions(3u, -2.0f, 2u, 0.0f);
+}
+
 TEST(animation_three_active_zero_weight_and_prefadeout)
 {
     AnimBlendState st;
@@ -3142,6 +3286,12 @@ TEST_MAIN_BEGIN()
     RUN_TEST(animation_three_active_weights_times_and_two_step_removal);
     RUN_TEST(animation_three_active_first_completes_before_third);
     RUN_TEST(animation_three_active_time_varying_trs_and_events);
+    RUN_TEST(animation_second_active_loop_forward_1_25);
+    RUN_TEST(animation_second_active_loop_forward_two_cycles);
+    RUN_TEST(animation_second_active_loop_reverse_two_cycles);
+    RUN_TEST(animation_third_active_loop_forward_1_25);
+    RUN_TEST(animation_third_active_loop_forward_two_cycles);
+    RUN_TEST(animation_third_active_loop_reverse_two_cycles);
     RUN_TEST(animation_three_active_zero_weight_and_prefadeout);
     RUN_TEST(animation_three_active_oom_and_fourth_reject);
     RUN_TEST(animation_two_active_transition_prefadeout_no_revive);
@@ -3155,6 +3305,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(animation_queue_already_zero_fadeout_requeue_starts);
     RUN_TEST(animation_queue_zero_weight_current_reaches_pending);
     RUN_TEST(animation_queue_zero_weight_fadeout_promotes_at_zero);
+    RUN_TEST(animation_queue_zero_weight_prefadeout_append_preserves_fifo);
     RUN_TEST(animation_queue_promoted_state_applies_metadata);
     RUN_TEST(animation_dynamic_fifo_promotes_in_order);
     RUN_TEST(animation_dynamic_fifo_lifecycle_preserves_tail);
