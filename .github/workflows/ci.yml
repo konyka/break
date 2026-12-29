@@ -1709,22 +1709,19 @@ jobs:
           if printf '%s\n' "$out" | grep -q "VUID-"; then rc=1; fi
           if [ "$rc" -ne 0 ]; then
             printf '%s\n' "$out" | awk '
-              { recent[NR % 60] = $0 }
-              /VUID-/ { validation = validation $0 "%0A" }
-              /\*\*\*Failed/ {
-                context = ""
-                for (line = NR - 59; line <= NR; ++line) {
-                  if (line > 0) context = context recent[line % 60] "%0A"
-                }
-              }
+              { recent[NR % 240] = $0 }
               END {
-                if (context != "") {
-                  gsub(/%/, "%25", context)
-                  printf "::error title=Wayland Vulkan validation context::%s\n", context
+                context = ""
+                for (line = NR - 239; line <= NR; ++line) {
+                  if (line > 0) {
+                    entry = recent[line % 240]
+                    gsub(/%/, "%25", entry)
+                    gsub(/\r/, "%0D", entry)
+                    context = context entry "%0A"
+                  }
                 }
-                if (validation != "") {
-                  gsub(/%/, "%25", validation)
-                  printf "::error title=Wayland Vulkan validation::%s\n", validation
+                if (context != "") {
+                  printf "::error title=Wayland Vulkan validation context::%s\n", context
                 }
               }'
           fi
