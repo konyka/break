@@ -1708,10 +1708,16 @@ jobs:
           printf '%s\n' "$out"
           if printf '%s\n' "$out" | grep -q "VUID-"; then rc=1; fi
           if [ "$rc" -ne 0 ]; then
-            printf '%s\n' "$out" | grep -E '\*\*\*Failed|VUID-' | head -n 20 |
-              while IFS= read -r line; do
-                printf '::error title=Wayland Vulkan validation::%s\n' "$line"
-              done
+            printf '%s\n' "$out" | awk '
+              { recent[NR % 60] = $0 }
+              /VUID-/ { printf "::error title=Wayland Vulkan validation::%s\n", $0 }
+              /\*\*\*Failed/ {
+                for (line = NR - 59; line <= NR; ++line) {
+                  if (line > 0) {
+                    printf "::error title=Wayland Vulkan validation context::%s\n", recent[line % 60]
+                  }
+                }
+              }'
           fi
           skipped=$(printf '%s\n' "$out" | grep -c '\*\*\*Skipped' || true)
           passed=$(printf '%s\n' "$out" | grep -c '   Passed' || true)
