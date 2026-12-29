@@ -204,6 +204,12 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 
 四项活动Task 2与合同补充（2026-12-29）：十一类变异实际animation计数依次为 **98+5、99+4、99+4、101+2、83+20、100+3、102+1、102+1、102+1、96+7、102+1 / 103**；第10类locomotion为 **9+1 / 10**，其余locomotion均10/10。第7类初次浅快照无法观察heap字段覆盖，测试补强 `1d0c8528d3496746b4850bc300c4a48c0e9ce570` 增加深快照后，同一 `queued_tail[1].clip_index` 变异由深比较取得102+1 RED；OOM变异只进入第四项扩容提交路径。全部精确恢复，focused **4/4 PASS**、animation **103/103**、locomotion **10/10**，CTest注册703。合同-only RED唯一finding为缺 `6a201d32` 行；改用该生产提交首次引入的 `.c` anchor后，树半 **91 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **91 rows + 0 findings**。四项override活动已交付，**五到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**保持开放，长期goal不complete。
 
+四项活动旧基线Task 3与独立审查补充（2026-12-29）：测试修复 `17ecd6f2c5505f10c0311b79fe56ca5a375858d6` 将 `g_clips` 容量改为4，修复后同内容ASan/UBSan/显式LSan **4/4**、直接animation **103/103**、locomotion **10/10**且0诊断；旧基线完整 **703 = 699 PASS + 4 SKIP + 0 FAIL（720.11秒）**、fuzz **37/37（7.41秒）**、七项合同 **7/7（192.85秒）**。独立whole-branch审查完整读取1210行diff，Ready to merge且Critical/Important/Minor均无；审查轮未新增构建或测试，修复后ASan和直接计数为调用方确认的同内容证据，不计作审查轮次新run。
+
+四项活动origin/master整合与合并后门禁（2026-12-29）：普通merge `5d51cf27a88d37c665538ca1ff238ab40fff06fc`，父提交为 `17ecd6f2c5505f10c0311b79fe56ca5a375858d6` 和 `9e1155ae85a2a126b9df7f205bafc12e07b697b2`，未rebase；双方文档章节完整保留，远端FIFO/多圈事件/高关节IK与四项活动同时保留，`g_clips[4]`不变。普通focused **5/5**，直接animation **110/110**、locomotion **10/10**、aim **5/5**，注册 **704**；ASan/UBSan/显式LSan **5/5（0.11秒）**、TSan **3/3（0.04秒）**，0诊断且未关闭LSan。默认全部目标构建 **18.43秒**；未过滤 **704 = 700 PASS + 4 SKIP + 0 FAIL（725.61秒）**；独立fuzz **37/37（7.02秒）**，配置/构建 **1.45/11.84秒**；七项合同 **7/7（187.03秒）**，compat/config **51.25/187.02秒**。四个SKIP为D3D12依赖门及三个core_app NM能力合同，仅见既有Lua `tmpnam`链接警告。
+
+四项活动后续收据与开放边界（2026-12-29）：本validation提交不预写精确最终HEAD archive/clean、合并到master、推送或远端结果。**五到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，长期goal不complete。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
