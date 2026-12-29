@@ -28,7 +28,7 @@
 - Consumes: 现有 `lane-headless-linux-clang` 作业定义及 `test_ci_execution_semantics`、`test_status_ledger` 两个 CTest 合同。
 - Produces: 同一作业的 30 分钟时间预算；其它 YAML 内容保持原样。
 
-- [ ] **Step 1: 保留取消作业的基线证据**
+- [x] **Step 1: 保留取消作业的基线证据**
 
 Run:
 
@@ -39,7 +39,7 @@ gh run view 52296203876 --json jobs --jq '.jobs[]|select(.name|contains("Linux +
 
 Expected: 被取消作业恰好约 20 分钟；此前同产品源码作业约 9 分 49 秒成功。CTest 原始日志在取消前已到 540/568，未显示断言失败。
 
-- [ ] **Step 2: 只修改作业时限**
+- [x] **Step 2: 只修改作业时限**
 
 将 `.github/workflows/ci.yml` 中 `lane-headless-linux-clang` 的配置改为：
 
@@ -49,7 +49,7 @@ Expected: 被取消作业恰好约 20 分钟；此前同产品源码作业约 9 
 
 该作业其它字段，包括容器、Configure、Build、Test、失败重跑和证据收据，不做修改。
 
-- [ ] **Step 3: 验证既有合同**
+- [x] **Step 3: 验证既有合同**
 
 Run:
 
@@ -60,7 +60,7 @@ ctest --test-dir build-vk --output-on-failure -R '^(test_ci_execution_semantics|
 
 Expected: 两项合同通过，diff 检查无错误；配置差异仅为 `timeout-minutes: 20` 改为 `timeout-minutes: 30`。
 
-- [ ] **Step 4: 提交配置修正**
+- [x] **Step 4: 提交配置修正**
 
 Run:
 
@@ -80,7 +80,7 @@ git commit -m "ci: allow time for Linux Release validation"
 - Consumes: Task 1 的配置提交，以及新触发的 GitHub Actions 工作流。
 - Produces: 可追溯的取消根因、时限修正和实际 CI 结果。
 
-- [ ] **Step 1: 推送并监视新工作流**
+- [x] **Step 1: 推送并监视新工作流**
 
 Run:
 
@@ -94,13 +94,13 @@ gh run watch "$RUN_ID" --interval 30 --exit-status
 
 Expected: 普通推送成功。监视期间逐项检查 `lane-headless-linux-clang` 的 Configure、Build、完整 headless CTest 和收据上传，不能把 UNAVAILABLE 收据当作通过。另检查 Windows D3D12 与 Proton 工作流；其它平台问题单独归因。
 
-- [ ] **Step 2: 更新验证文档**
+- [x] **Step 2: 更新验证文档**
 
 在 `docs/testing/cross_platform_matrix.md` 追加本次取消根因和实际结果，包含：作业 `162282490759` 的 20 分钟取消、checkout 约 8 分 27 秒、此前成功作业约 9 分 49 秒、20→30 分钟配置修正，以及新工作流的 run ID 和各阶段实际结果。不要预写成功计数或时间。
 
 同步勾选本计划已实际完成的步骤；只写已执行证据。
 
-- [ ] **Step 3: 最终检查并提交文档**
+- [x] **Step 3: 最终检查并提交文档**
 
 Run:
 

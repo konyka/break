@@ -864,3 +864,11 @@ identity-directory 测试证书现在 30 天有效，每次构建都会检查一
 `test_break_combat_session`、`test_core_app_net_transport`、`test_core_app_network_remote_auto_fire`、`test_core_app_network_remote_vehicle_view` 因本机 `BREAK_ENABLE_SNOWFLAKE=OFF` 未注册，不将这些真实网络会话场景计为通过。
 
 基线主 CI [run 52296203876](https://github.com/konyka/break/actions/runs/52296203876) 为 **21 success + 3 skipped + 4 cancelled + 0 failure**。取消项为 macOS Redis、macOS Cocoa+MoltenVK、macOS native Metal、iOS Simulator，均 `steps=[]`，未进入编译或测试。Windows D3D12 [run 52296203880](https://github.com/konyka/break/actions/runs/52296203880) 和 Proton [run 52298808777](https://github.com/konyka/break/actions/runs/52298808777) 均成功。本记录提交后的工作流结果以实际执行状态为准。
+
+## 2026-12-29：Linux Release CI 时限修正
+
+主 CI [run 52458685650](https://github.com/konyka/break/actions/runs/52458685650) 的 Linux Release 作业 `162282490759` 在完整 headless 测试仍推进时被 20 分钟作业上限取消，日志已到 540/568 且未显示断言失败。checkout 用时约 8 分 27 秒；相同产品源码的此前成功作业 `161731953438` 总耗时约 9 分 49 秒，其中 checkout 约 5 秒、测试约 6 分 30 秒。慢 checkout 与正常构建、测试波动共同耗尽了原时间预算。
+
+`.github/workflows/ci.yml:46` 的 `lane-headless-linux-clang` 时限由 **20 调整为 30 分钟**，提交 `2b1f41d1`。Configure、Build、测试选择、失败重跑、证据收据和上传流程均保持原样。本地 `test_ci_execution_semantics`、`test_status_ledger` 均通过。
+
+新主 CI [run 52463278372](https://github.com/konyka/break/actions/runs/52463278372) 中，Linux Release 从 06:19:33 到 06:31:38 完成，约 **12 分 05 秒**；Configure、Build、完整 headless CTest、证据生成及上传全部成功。该 run 总计 **23 success + 3 skipped + 2 cancelled + 0 failure**，取消项为 macOS Cocoa+MoltenVK 和 macOS Snowflake replication，均 `steps=[]`，未进入编译或测试。Windows D3D12 [run 52463277987](https://github.com/konyka/break/actions/runs/52463277987) 和 Proton [run 52465231214](https://github.com/konyka/break/actions/runs/52465231214) 均成功。本收据文档提交自身的工作流不循环追加。
