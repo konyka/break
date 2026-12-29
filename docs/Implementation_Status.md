@@ -18776,6 +18776,16 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **最终完整 macOS**：在第五轮Vulkan和换代读取修正后，按顺序重新构建并运行两个既有树。Metal `engine/build-macos-current` 为 **562 registered = 557 PASS + 5条件SKIP + 0 FAIL（471.77秒）**；auto/Vulkan `engine/build-macos` 为 **569 registered = 563 PASS + 6条件SKIP + 0 FAIL（279.85秒）**。Metal SKIP为D3D12依赖门、三个NM能力合同和crash-context；auto另含 `test_mypal_screen_vulkan_sim` 条件SKIP。两树的core_app compat/config均实际执行通过，不把SKIP算作PASS。
 - **静态合同**：树半保持 **90 delivered + 14 open + 32 kept，9 documents，0 findings**；Git半 **90 rows，0 findings**，静态调用顺序 **1126 files，0 findings**，`git diff --check`通过。完整普通/网络最终复验和实际推送/远端收据见下文，未执行项目不预写通过。
 
+## 本轮审查修复的推送与远端收据（2026-12-29）
+
+- **合并与最终HEAD合同**：本地修复提交为 `6c1d1cf21960652f3e7c26bac495829d4aa41993`，上游文档提交 `5c7bf0efc3f898adf257298cf13222f0a769e63c` 到达后，以普通merge保留双方完整状态文档，合并HEAD为 `5b9ade3e365a3623f070e82f06c8ac0a46c0358e`。该实际合并HEAD的compat/config **2/2 PASS（515.44秒）**，分别102.88/412.53秒；merge前后生产代码无变化，冲突仅状态文档追加。
+- **普通推送**：`5c7bf0ef..5b9ade3e` 普通推送成功，当时本地、tracking和 `ls-remote` 完整SHA一致，左右计数0/0。随后CI诊断、mip测试修正均各自普通提交并推送，没有强推或覆盖远端历史。最终修正SHA为 `b83cec245bab5ae3cbb059c4c297e1943107eac3`；本节为后续实际收据，不改写前述提交历史。
+- **validation的真实失败与闭合**：诊断run `52524945793` 的job `162503979605` 实际定位到Linux lavapipe的 `mip_wait_retry` 计数断言，原始日志接口要求权限，故workflow补充公开失败CASE上下文注解。修正区分mip staging与纹理自身合法回收后，最终run `52527396835` 的validation job `162512266597` 为 `completed/success`，图形执行、收据上传和证据门全部实际成功。
+- **最终修正的主CI**：run `52527396835` 为 `completed/failure`，28个job精确为 **21 success + 4 cancelled + 3 skipped + 0 failed job**，不能称为全绿，但没有失败业务job。四个零步骤取消为macOS Redis `162511837215`、iOS Simulator `162511837249`、macOS native Metal `162511837355`、macOS Cocoa/MoltenVK `162511837513`，对应验收均 **NOT RUN**，不归因于产品失败。
+- **条件与私有依赖边界**：macOS Snowflake job `162511837379` 虽success，但Snowflake checkout、依赖、configure/build、复制/socket、identity和fuzz步骤全部skipped，远端Snowflake **NOT RUN**；本地固定源树精确85项是独立实际证据。Windows D3D12 GPU-runtime `162511839880`、Proton reference `162511839642`、Steam Deck `162511839675` 均0 steps skipped，不计PASS。
+- **独立Windows与Proton**：Windows D3D12 run `52527396815` 和workflow_run触发的Proton run `52530740684` 均为 `completed/success`。这里记录workflow级实际终态，不据success推断未逐步读取的Real GPU或实体机覆盖。原始job日志权限和匿名API限流只影响额外读取，不把未取得的细节写成证据。
+- **QUIC与持续边界**：产品合并SHA触发的QUIC run `52510707348` 唯一macOS job `162455480147` 为零业务步骤cancelled，四个弱网场景 **NOT RUN**；后续诊断/mip提交未满足QUIC路径过滤，也没有实际通过记录。真实TDR、真实AS硬件、连续多层host OOM、匿名正式remote生产回路、同值重连专门生产验收、并行ASan施压下vehicle时序敏感性和其它实体机均不冒充已覆盖。本收据提交自身的CI不循环追加文档。
+
 ## 三项活动Transition推送与远端收据（2026-12-29）
 
 - **提交、合并与普通推送**：生产 `80f903124745ba5b162281a0889f5ff8ef288987`，独立第二项缺失采样修复 `beb483832c725e4755b847d311832ea1bed9fb3a`，第三项缺失seeded-pose修复 `c402ba1fee948c47ed6b452bc18c8ce8203ffbe3`，最终功能交付 `cecbf1169cc498e4c2a9eef8a22e6733f66bcb4a`。主工作树fast-forward `0988e69f..cecbf116`，合并后focused加七项合同 **11/11 PASS（180.65秒）**；`c5982664..cecbf116` 普通推送成功，当时本地、tracking和 `ls-remote` 一致，未强推。
