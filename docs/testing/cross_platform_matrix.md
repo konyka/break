@@ -847,3 +847,20 @@ identity-directory 测试证书现在 30 天有效，每次构建都会检查一
 `test_break_combat_session`、`test_core_app_net_transport`、`test_core_app_network_remote_aspect_level` 因本机 `BREAK_ENABLE_SNOWFLAKE=OFF` 未注册，不将这些真实会话场景计为通过。
 
 基线主 CI [run 51974046995](https://github.com/konyka/break/actions/runs/51974046995) 为 **22 success + 3 skipped + 3 cancelled + 0 failure**。取消项为 macOS Redis、macOS Cocoa+MoltenVK、iOS Simulator，均 `steps=[]`，未进入编译或测试。Windows D3D12 [run 51974046975](https://github.com/konyka/break/actions/runs/51974046975) 和 Proton [run 51976560275](https://github.com/konyka/break/actions/runs/51976560275) 均成功。本记录提交后的工作流结果以实际执行状态为准。
+
+## 2026-12-29：`cecbf116` Windows 动画与交互复核
+
+从 `f21425d3` 快进同步 124 个提交至 `cecbf1169cc498e4c2a9eef8a22e6733f66bcb4a`，所有远程分支均已 fetch。改动审查范围为动画分层与过渡、255 关节蒙皮、车辆交互、core_app 自动开火和对应测试。
+
+| 验证 | 实际结果 |
+|---|---|
+| Clang 受影响构建与测试 | **18/18 PASS**：动画、蒙皮、车辆、core_app、公开 API 与真实 Vulkan；包含动画过渡和 255 关节检查 |
+| MSVC 受影响构建与测试 | **17/17 PASS**：相同 Windows 可执行交集，含 OpenGL；`test_rhi_vk_device_lost` 不适用于此配置 |
+| MinGW 受影响构建与测试 | **17/17 PASS**：相同 Windows 可执行交集，含 OpenGL；未发现新的 GCC 编译错误 |
+| D3D12 WARP | `test_d3d12_warp_runtime` **1/1 PASS（29.83 秒）**；蒙皮 HLSL 编译与运行通过 |
+| Clang/Vulkan 完整 CTest | **553 项 = 546 PASS + 7 条件 SKIP + 0 FAIL（1275.94 秒）** |
+| 根框架构建契约 | **1/1 PASS（124.38 秒）** |
+
+`test_break_combat_session`、`test_core_app_net_transport`、`test_core_app_network_remote_auto_fire`、`test_core_app_network_remote_vehicle_view` 因本机 `BREAK_ENABLE_SNOWFLAKE=OFF` 未注册，不将这些真实网络会话场景计为通过。
+
+基线主 CI [run 52296203876](https://github.com/konyka/break/actions/runs/52296203876) 为 **21 success + 3 skipped + 4 cancelled + 0 failure**。取消项为 macOS Redis、macOS Cocoa+MoltenVK、macOS native Metal、iOS Simulator，均 `steps=[]`，未进入编译或测试。Windows D3D12 [run 52296203880](https://github.com/konyka/break/actions/runs/52296203880) 和 Proton [run 52298808777](https://github.com/konyka/break/actions/runs/52298808777) 均成功。本记录提交后的工作流结果以实际执行状态为准。
