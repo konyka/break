@@ -33,7 +33,7 @@
 - 第七项通过既有 `grow_queued_tail` 原子扩容后写 tail 4，`time/priority/weight` 为0，`transition_time` 保存原始有限参数，`transition_active=true`。
 - 成功后 queue count/active count 为7；第八项、已有额外 tail、其他冲突调用和普通 `anim_layer_queue_clip` 均原子失败。
 
-普通第七项激活不得无谓 realloc，指针和 capacity 保持不变。测试另将逻辑 capacity 设为当前 count 4，以覆盖第七项确实需要扩容时的 OOM：完整 state、旧指针/capacity/内容均不得改变，恢复后第七项可成功。原子性快照必须深复制 tail 字节，不能浅复制 `AnimBlendState` 后比较指针别名。
+第七项对应 tail 4，既有默认容量通常为4，因此正常激活在 `count==capacity==4` 时必须按既有策略单次扩容到8；`realloc` 允许原地扩展，不能断言指针一定改变。成功后 capacity 必须大于旧值且旧 tail 字节保持，不得把必要的这次扩容误判为性能回归；若调用方已有更大 capacity 则直接复用。测试另将逻辑 capacity 设为当前 count 4并注入 OOM：完整 state、旧指针/capacity/内容均不得改变，恢复后第七项可成功且容量按需增长。原子性快照必须深复制 tail 字节，不能浅复制 `AnimBlendState` 后比较指针别名。
 
 `anim_layer_queue_active_count` 分别统计当前、内联第二项及有效 tail 0/tail 1/tail 2/tail 3/tail 4，最大为7。普通顺序尾项的 `transition_active` 为0，不计入活动数。原“六项后的第七项拒绝”测试改为锁定普通 FIFO 冲突，第八项拒绝由七项测试接管。
 
@@ -134,7 +134,7 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 
 新增七个现有测试可执行体内的用例：
 
-1. **激活、OOM与第八项拒绝**：第七项成功、active_count=7、普通容量复用、强制扩容 OOM 完整深快照原子、第八项和普通 FIFO 拒绝；另覆盖七个普通clip的 tail 4存在但active_count=1。
+1. **激活、OOM与第八项拒绝**：第七项成功、active_count=7、默认容量4到8的必要单次增长及旧尾字节保留、强制扩容 OOM 完整深快照原子、第八项和普通 FIFO 拒绝；另覆盖七个普通clip的 tail 4存在但active_count=1。
 2. **18218740720/675361351手算、独立time与六次出队**：验证七个 weight/time，p全部到1后每次求值只移除一个队首，第七项全部元数据在提升中保留。
 3. **前六项先完成**：p1=p2=p3=p4=p5=1、p6=.25输出24.4，本帧只移除当前项；后续继续单项出队。
 4. **第七项TRS与事件**：非零time平移/缩放/旋转、完成帧28/scale3/180°Z及事件、正反向wrap和完整周期。
