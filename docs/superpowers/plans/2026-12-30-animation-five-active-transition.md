@@ -169,7 +169,7 @@ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 67196.0f/3553.0f, 2e-5f);
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 5u);
 ```
 
-第二次 `dt=.5` 输出20且只移除旧第一项：当前为 clip1/time .5/speed .5，内联为 clip2/time .25/priority 1，tail 0为 clip3/time .125/speed .125，tail 1为 clip4/time .03125/speed .0625/loop 状态/priority 1/weight 1/trans_time 1，active_count=4、tail_count=2。第三次 `dt=0` 当前为 clip2、内联 clip3、tail 0为clip4、active_count=3、tail_count=1；第四次 `dt=0` 当前为clip3、内联clip4、active_count=2、tail_count=0；第五次 `dt=0` 当前为clip4/time .03125、active_count=1。最后 `dt=.5` 当前 time=.0625。
+第二次 `dt=.5` 输出20且只移除旧第一项：当前为 clip1/time .5/speed .5，内联为 clip2/time .25/priority 1，tail 0为 clip3/time .125/speed .125，tail 1为 clip4/time .0625/speed .0625/loop 状态/priority 1/weight 1/trans_time 1，active_count=4、tail_count=2。旧首项完成帧仍先推进第五项 time/event并采样，不得用 `transition_weight==0` 冻结第五项。第三次 `dt=0` 当前为 clip2、内联 clip3、tail 0为clip4、active_count=3、tail_count=1；第四次 `dt=0` 当前为clip3、内联clip4、active_count=2、tail_count=0；第五次 `dt=0` 当前为clip4/time .0625、active_count=1。最后 `dt=.5` 当前 time=.09375。
 
 直接运行，预期 weights、第五项 time、输出或提升状态 RED。手算67196/3553和后续time不得随生产结果修改。
 
@@ -268,12 +268,12 @@ if (five_active) {
 新增 `animation_five_active_time_varying_trs_and_events`：
 
 - 当前至第四项为常量4/8/12/16、identity、scale1；第五项平移16→20、scale1→3、rotation identity→180°Z，事件 `fifth_mid@0.25`，trans time 全1，dt=.5。
-- 第五项 time=.5 样本为18/scale2/90°Z；断言位置 **61546/3553**、scale **6378/3553**、rotation z/w **0.59113665/0.80657142**，事件一次且 active_count=5。
+- 第五项 time=.5 样本为18/scale2/90°Z；断言位置 **61546/3553**、scale **6378/3553**、rotation z/w **0.59113665/0.80657142**，事件一次且 active_count=5。第五项另加 `fifth_complete_mid@0.75`；继续第二次 `dt=.5`，priority全部到1后仍须先把第五项推进到time 1并完成当帧采样，输出20、scale3、180°Z且第二次事件名称为 `fifth_complete_mid`，随后只提升为active_count=4、tail_count=2，tail 1第五项time为1。
 - 另建五项 loop 场景，第五项事件 `fifth_loop_end@1.0`；依次 `dt=1,-.25,-1`，断言第五项 time `0,.75,.75`、事件三次、active_count始终5。
 
 新增 `animation_five_active_zero_weight_and_prefadeout`：
 
-- 正常五项将 layer weight 设0，`dt=.5` 后断言五个 time/priority 继续、weight仍0、active_count=5；下一次 `.5` 只提升一次，再用三个 `dt=0` 验证5→4→3→2→1。
+- 正常五项将 layer weight 设0，`dt=.5` 后断言五个 time/priority 继续、weight仍0、active_count=5；下一次 `.5` 仍须推进第五项time/event，tail 1第五项time为 `.0625`，且只提升一次，再用三个 `dt=0` 验证5→4→3→2→1。zero-weight完成帧也必须断言推进，不能只检查clip/active_count。
 - 非基础层先以0.25秒 fade-out 再建立五项，后续四项 trans time 全1。连续四次 `dt=.25` 后 blend 到零且四个 priority 到1；旧 time 从第二次求值起冻结，后续项 time/priority继续，`fifth_fade_mid@0.4` 在第二次求值触发一次。第四次求值只提升为四项，再用三个 `dt=0` 验证逐次留下三项、两项和一项；inactive/blend0始终保留，普通 FIFO no-pose 旧用例不变。
 
 先运行这些用例取得实际 RED，再补齐正常/no-pose推进、采样和提升；不改手算值。若某场景在首次运行已 GREEN，记录历史限制并由Task 2定向变异证明覆盖，不伪造RED。
