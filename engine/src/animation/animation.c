@@ -948,7 +948,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                              fourth->speed, fourth->looping,
                              dt, fourth_dur, state);
         }
-        if (five_active && L->transition_weight > 0.0f) {
+        if (five_active) {
             AnimQueuedClip *fifth = &L->queued_tail[2];
             advance_time_value(&fifth->time, fifth->speed, fifth->looping,
                                dt, fifth_dur);
