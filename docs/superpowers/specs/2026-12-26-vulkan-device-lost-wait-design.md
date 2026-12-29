@@ -83,3 +83,11 @@ GREEN（本机 Apple M2 MoltenVK）：前四轮 26 + 第五轮 2 合计 **28/28 
 - `docs/design/rhi_runtime_backend.md`：记录锁存与销毁语义、测试覆盖和真实验证边界。
 - `docs/testing/cross_platform_matrix.md`：把剪贴板持续失败的处理改为检查 `GetLastError`、`GetOpenClipboardWindow` 和远程剪贴板同步状态；进程仍在运行且测试通过时不得直接归因于 ToDesk。
 - `docs/vulkan_support_matrix.md`：更新当前 NVIDIA 驱动与事件 153 的历史观察，区分硬件首次报错原因和后端错误处理修复。
+
+## Linux lavapipe 的 mip 计数修正（2026-12-29）
+
+CI run `52524945793` 的 validation job `162503979605` 在真实 Linux lavapipe 上检出 `mip_wait_retry` 的 `mip pending resources were released more than once`。这里不是确认的生产双重释放：`rhi_texture_destroy` 还会退休纹理自己的 memory，而 `vk_retire` 在帧已完成、非录制且无 pending layout 时可以立即释放。不同驱动/时序下这一步可在 texture destroy 当场发生，因此不能把任何 `memory_free` 增量都归为 mip staging。
+
+回归测试仍精确要求 begin 回收 staging buffer/memory 各一次、真实 driver fence wait 增加且 pending=0；texture destroy 后 staging buffer 不得再次释放、pending 仍为零。纹理自己的 memory 只允许不变或增加一次，设备终局仍要求所有资源归零。原有 fence 注入、提前释放、替换 pending 和最终资源检查均未放宽。独立 scoped 审查确认在当前重复回收必然同时触碰 staging buffer 的路径上没有漏检。
+
+修正后本机普通 focused **9/9 PASS**、RelWithDebInfo+ASan **28/28**；Linux 远端结果以 `docs/Implementation_Status.md` 的最终收据为准。前文“未做全量构建”等语句描述各子任务阶段；本轮随后完成的两个完整 macOS 构建树与 Snowflake 85 项也记录在该状态文档，不回写子任务历史。

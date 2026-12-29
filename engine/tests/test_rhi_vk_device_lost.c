@@ -503,9 +503,11 @@ static int case_mip_wait_retry(void) {
         } else {
             RHICmdBuffer *cmd = begin_frame(device, &failures);
             RHIVkTestCounts retry = test_counts();
+            PendingCounts retry_pending = pending_counts();
             expect_true(retry.buffer_destroy == before.buffer_destroy + 1u &&
                         retry.memory_free == before.memory_free + 1u &&
-                        retry.driver_fence_wait > before.driver_fence_wait,
+                        retry.driver_fence_wait > before.driver_fence_wait &&
+                        retry_pending.mip == 0u,
                         "successful mip reclaim did not clear pending exactly once",
                         &failures);
             if (cmd != NULL) {
@@ -514,9 +516,18 @@ static int case_mip_wait_retry(void) {
                             "mip retry frame present failed", &failures);
             }
             rhi_texture_destroy(device, texture);
-            expect_true(test_counts().buffer_destroy == retry.buffer_destroy &&
-                        test_counts().memory_free == retry.memory_free,
-                        "mip pending resources were released more than once", &failures);
+            RHIVkTestCounts destroyed = test_counts();
+            PendingCounts destroyed_pending = pending_counts();
+            expect_true(destroyed.buffer_destroy == retry.buffer_destroy &&
+                        destroyed_pending.mip == 0u,
+                        "texture destroy released the reclaimed mip staging buffer again",
+                        &failures);
+            /* A completed frame lets the driver reclaim the texture's own
+             * memory here; that release is distinct from the mip staging. */
+            expect_true(destroyed.memory_free == retry.memory_free ||
+                        destroyed.memory_free == retry.memory_free + 1u,
+                        "texture/mip memory release count was not bounded by ownership",
+                        &failures);
         }
     }
     fixture_destroy(&fixture);
