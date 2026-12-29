@@ -1274,9 +1274,71 @@ typedef struct AspectOutboundObservation {
     u32 welcomes;
     u32 snapshots;
     u32 fragments;
+    u32 baselines;
+    u32 full_baselines;
+    u32 dirty;
+    u64 last_snapshot_level;
     bool snapshot_seen;
     bool fragment_before_snapshot;
+    bool malformed;
 } AspectOutboundObservation;
+
+static bool aspect_observation_varint(const u8 *data, usize size, usize *offset, u64 *value) {
+    u64 result = 0u;
+    for (u32 i = 0u; i < 10u; ++i) {
+        u8 byte;
+        if (*offset >= size) return false;
+        byte = data[(*offset)++];
+        if (i == 9u && byte > 1u) return false;
+        result |= (u64)(byte & 0x7fu) << (i * 7u);
+        if ((byte & 0x80u) == 0u) {
+            *value = result;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void aspect_observe_fragment(AspectOutboundObservation *observation,
+                                    const BreakNetOwnedMessage *outbound) {
+    BreakReplicationFragment decoded;
+    usize offset;
+    u64 epoch;
+    u64 mask;
+    u8 kind;
+    observation->fragments++;
+    if (!observation->snapshot_seen) observation->fragment_before_snapshot = true;
+    if (break_replication_wire_decode(outbound->data, outbound->size, &decoded) !=
+            BREAK_REPLICATION_FRAGMENT_OK ||
+        decoded.fragment_count != 1u || decoded.fragment_index != 0u || decoded.size < 23u) {
+        observation->malformed = true;
+        return;
+    }
+    if (memcmp(decoded.data, "BRA1", 4u) == 0) {
+        offset = 20u;
+    } else if (memcmp(decoded.data, "BRA2", 4u) == 0 && decoded.size >= 31u) {
+        offset = 28u;
+    } else {
+        observation->malformed = true;
+        return;
+    }
+    if (!aspect_observation_varint(decoded.data, decoded.size, &offset, &epoch) ||
+        offset >= decoded.size) {
+        observation->malformed = true;
+        return;
+    }
+    kind = decoded.data[offset++];
+    if (!aspect_observation_varint(decoded.data, decoded.size, &offset, &mask)) {
+        observation->malformed = true;
+        return;
+    }
+    if (kind == BREAK_ASPECT_BASELINE) {
+        observation->baselines++;
+        if (mask == UINT64_C(0x3f)) observation->full_baselines++;
+    } else if (kind == BREAK_ASPECT_DIRTY) {
+        observation->dirty++;
+    }
+}
 
 static void aspect_observe_outbound(AspectTransportFixture *fixture, BreakConnectionKey key,
                                     AspectOutboundObservation *observation,
@@ -1298,11 +1360,17 @@ static void aspect_observe_outbound(AspectTransportFixture *fixture, BreakConnec
             if (outbound.message_id == CORE_APP_SESSION_WELCOME_MESSAGE_ID) {
                 selected->welcomes++;
             } else if (outbound.message_id == CORE_APP_SNAPSHOT_MESSAGE_ID) {
+                CoreAppSnapshot snapshot;
                 selected->snapshots++;
                 selected->snapshot_seen = true;
+                if (core_app_snapshot_decode(outbound.data, outbound.size, &snapshot) ==
+                    CORE_APP_SNAPSHOT_OK) {
+                    selected->last_snapshot_level = snapshot.level_generation;
+                } else {
+                    selected->malformed = true;
+                }
             } else if (outbound.message_id == BREAK_NET_MESSAGE_ID_REPLICATION_FRAGMENT) {
-                selected->fragments++;
-                if (!selected->snapshot_seen) selected->fragment_before_snapshot = true;
+                aspect_observe_fragment(selected, &outbound);
             }
         }
         break_net_message_release(&outbound);
@@ -1430,6 +1498,148 @@ done:
 
 TEST(aspect_transport_second_welcome_does_not_delay_established_peer) {
     ASSERT_TRUE(aspect_second_welcome_case());
+}
+
+static bool aspect_established_baseline(AspectTransportFixture *fixture, const char *name,
+                                        BreakConnectionKey key) {
+    AspectOutboundObservation welcomed;
+    AspectOutboundObservation initial;
+    if (!aspect_fixture_start(fixture, name, true) || !aspect_fixture_open(fixture, key) ||
+        !core_app_net_transport_authenticate_for_test(fixture->transport, key)) {
+        return false;
+    }
+    aspect_fixture_tick(fixture);
+    aspect_observe_outbound(fixture, key, &welcomed, 0u, NULL);
+    if (welcomed.welcomes != 1u || welcomed.snapshots != 1u || welcomed.fragments != 0u ||
+        welcomed.malformed) {
+        return false;
+    }
+    aspect_fixture_tick(fixture);
+    aspect_observe_outbound(fixture, key, &initial, 0u, NULL);
+    return initial.snapshots == 1u && initial.last_snapshot_level == 9u &&
+           initial.fragments == 2u && initial.full_baselines == 2u && initial.dirty == 0u &&
+           !initial.malformed;
+}
+
+static bool aspect_level_order_case(void) {
+    AspectTransportFixture fixture;
+    CoreAppNetAspectTestView view;
+    AspectOutboundObservation changed;
+    AspectOutboundObservation quiet;
+    const BreakConnectionKey key = 0x4531u;
+    bool ok = true;
+    memset(&fixture, 0, sizeof(fixture));
+    ASPECT_CASE_CHECK(aspect_established_baseline(
+        &fixture, "core_app_aspect_level_csnp_order.port", key));
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASPECT_CASE_CHECK(view.level_baselines == 0u);
+
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    aspect_observe_outbound(&fixture, key, &changed, 0u, NULL);
+    printf("  level change snapshot=%u level=%llu full=%u dirty=%u before=%d\n",
+           changed.snapshots, (unsigned long long)changed.last_snapshot_level,
+           changed.full_baselines, changed.dirty, changed.fragment_before_snapshot ? 1 : 0);
+    ASPECT_CASE_CHECK(changed.snapshots == 1u);
+    ASPECT_CASE_CHECK(changed.last_snapshot_level == 10u);
+    ASPECT_CASE_CHECK(changed.fragments == 2u);
+    ASPECT_CASE_CHECK(changed.baselines == 2u);
+    ASPECT_CASE_CHECK(changed.full_baselines == 2u);
+    ASPECT_CASE_CHECK(changed.dirty == 0u);
+    ASPECT_CASE_CHECK(!changed.malformed);
+    ASPECT_CASE_CHECK(!changed.fragment_before_snapshot);
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASPECT_CASE_CHECK(view.level_baselines == 1u);
+    ASPECT_CASE_CHECK(view.synced_levels[0] == 10u);
+    ASPECT_CASE_CHECK(view.csnp_levels[0] == 10u);
+
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    aspect_observe_outbound(&fixture, key, &quiet, 0u, NULL);
+    ASPECT_CASE_CHECK(quiet.snapshots == 1u);
+    ASPECT_CASE_CHECK(quiet.fragments == 0u);
+    ASPECT_CASE_CHECK(quiet.dirty == 0u);
+    ASPECT_CASE_CHECK(!quiet.malformed);
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASPECT_CASE_CHECK(view.level_baselines == 1u);
+
+done:
+    if (fixture.reactor && !transport_fixture_destroy(&fixture)) ok = false;
+    aspect_fixture_dispose(&fixture);
+    return ok;
+}
+
+TEST(aspect_transport_level_csnp_precedes_full_baseline_without_dirty) {
+    ASSERT_TRUE(aspect_level_order_case());
+}
+
+static bool aspect_level_snapshot_failure_case(const char *name, BreakConnectionKey key,
+                                               bool encode_failure) {
+    AspectTransportFixture fixture;
+    CoreAppNetAspectTestView view;
+    AspectOutboundObservation failed;
+    AspectOutboundObservation recovered;
+    AspectOutboundObservation quiet;
+    bool ok = true;
+    memset(&fixture, 0, sizeof(fixture));
+    ASPECT_CASE_CHECK(aspect_established_baseline(&fixture, name, key));
+    if (encode_failure) {
+        core_app_net_transport_snapshot_fail_next_encode_for_test(fixture.transport);
+    } else {
+        core_app_net_transport_snapshot_overload_next_send_for_test(fixture.transport);
+    }
+
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    aspect_observe_outbound(&fixture, key, &failed, 0u, NULL);
+    printf("  level failure mode=%d snapshot=%u full=%u before=%d\n",
+           encode_failure ? 1 : 0, failed.snapshots, failed.full_baselines,
+           failed.fragment_before_snapshot ? 1 : 0);
+    ASPECT_CASE_CHECK(failed.snapshots == 0u);
+    ASPECT_CASE_CHECK(failed.fragments == 0u);
+    ASPECT_CASE_CHECK(failed.dirty == 0u);
+    ASPECT_CASE_CHECK(!failed.malformed);
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASPECT_CASE_CHECK(view.level_baselines == 0u);
+    ASPECT_CASE_CHECK(view.synced_levels[0] == 9u);
+    ASPECT_CASE_CHECK(view.csnp_levels[0] == 9u);
+
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    aspect_observe_outbound(&fixture, key, &recovered, 0u, NULL);
+    printf("  level recovery mode=%d snapshot=%u full=%u dirty=%u before=%d\n",
+           encode_failure ? 1 : 0, recovered.snapshots, recovered.full_baselines,
+           recovered.dirty, recovered.fragment_before_snapshot ? 1 : 0);
+    ASPECT_CASE_CHECK(recovered.snapshots == 1u);
+    ASPECT_CASE_CHECK(recovered.last_snapshot_level == 10u);
+    ASPECT_CASE_CHECK(recovered.fragments == 2u);
+    ASPECT_CASE_CHECK(recovered.full_baselines == 2u);
+    ASPECT_CASE_CHECK(recovered.dirty == 0u);
+    ASPECT_CASE_CHECK(!recovered.malformed);
+    ASPECT_CASE_CHECK(!recovered.fragment_before_snapshot);
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASPECT_CASE_CHECK(view.level_baselines == 1u);
+    ASPECT_CASE_CHECK(view.synced_levels[0] == 10u);
+    ASPECT_CASE_CHECK(view.csnp_levels[0] == 10u);
+
+    aspect_fixture_tick_at_generation(&fixture, 10u);
+    aspect_observe_outbound(&fixture, key, &quiet, 0u, NULL);
+    ASPECT_CASE_CHECK(quiet.snapshots == 1u);
+    ASPECT_CASE_CHECK(quiet.fragments == 0u);
+    ASPECT_CASE_CHECK(quiet.dirty == 0u);
+    ASPECT_CASE_CHECK(core_app_net_transport_aspect_for_test(fixture.transport, &view));
+    ASPECT_CASE_CHECK(view.level_baselines == 1u);
+
+done:
+    if (fixture.reactor && !transport_fixture_destroy(&fixture)) ok = false;
+    aspect_fixture_dispose(&fixture);
+    return ok;
+}
+
+TEST(aspect_transport_level_snapshot_encode_failure_delays_full_baseline) {
+    ASSERT_TRUE(aspect_level_snapshot_failure_case(
+        "core_app_aspect_level_encode_failure.port", 0x4541u, true));
+}
+
+TEST(aspect_transport_level_snapshot_overload_delays_full_baseline) {
+    ASSERT_TRUE(aspect_level_snapshot_failure_case(
+        "core_app_aspect_level_overload.port", 0x4551u, false));
 }
 
 #undef ASPECT_CASE_CHECK
@@ -5793,6 +6003,14 @@ static void ring_tick(RingFixture *f) {
     f->hooks.tick(f->hooks.user, ++f->tick, 1u, NULL, 0u, 0u);
 }
 
+static void ring_aspect_tick(RingFixture *f, u64 level_generation) {
+    const CoreAppSnapshotEntity entities[2] = {
+        {7u, 3u, 1.5f, -2.0f, 3.25f, 11u},
+        {8u, 4u, -4.0f, 5.5f, 6.0f, 22u},
+    };
+    f->hooks.tick(f->hooks.user, ++f->tick, level_generation, entities, 2u, 0u);
+}
+
 static void ring_fixture_paths(RingFixture *f, const char *name) {
     const char *fixtures = CORE_APP_TEST_STR(CORE_APP_TEST_SSL_FIXTURE_DIR);
     char file[128];
@@ -8568,6 +8786,191 @@ static u32 client_view_at(World *world, Entity slot) {
     return yaw ? *yaw : 0xffffffffu;
 }
 
+static bool client_view_queue_full(AspectTransportFixture *fixture, BreakConnectionKey key,
+                                   World *world) {
+    CoreAppNetWorldTestView view;
+    BreakWorldSnapshot *snapshot;
+    bool ok;
+    if (!core_app_net_transport_world_for_test(fixture->transport, &view)) return false;
+    snapshot = break_world_snapshot_build(world, view.schemas, 1000u + fixture->tick + 1u);
+    if (!snapshot) return false;
+    ok = world_queue_full(fixture, key, snapshot, 5000u + fixture->tick + 1u);
+    break_world_snapshot_release(snapshot);
+    return ok;
+}
+
+static bool client_view_apply_staged_full(AspectTransportFixture *fixture,
+                                          BreakConnectionKey key) {
+    World *inbound = core_app_net_transport_world_inbound_for_test(fixture->transport, key);
+    if (!inbound || !client_view_queue_full(fixture, key, inbound)) return false;
+    world_fixture_tick(fixture);
+    return true;
+}
+
+static void client_view_assert_snapshot_zero(const CoreAppNetClientViewSnapshot *snapshot);
+
+TEST(client_view_snapshot_requires_a_fresh_complete_applied_full) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    CoreAppNetClientViewSnapshot snapshot;
+    BreakWorldSessionStats before;
+    BreakWorldSessionStats after;
+    const BreakConnectionKey key = 0x7e02u;
+    int slot;
+    ASSERT_TRUE(client_view_start(&fixture, "core_app_client_view_snapshot_fresh.port"));
+    ASSERT_TRUE(world_fixture_open(&fixture, key));
+    ASSERT_TRUE(world_fixture_welcome(&fixture, key));
+    slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
+    ASSERT_TRUE(slot >= 0);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    break_world_session_stats(view.session, &before);
+
+    /* A fresh full whose owned components already equal the authoritative zero
+     * values still publishes the valid initial +Z view. */
+    ASSERT_TRUE(client_view_queue_full(&fixture, key, view.authoritative));
+    world_fixture_tick(&fixture);
+    break_world_session_stats(view.session, &after);
+    ASSERT_EQ(after.applied_packets, before.applied_packets + 1u);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.client_view_merged, 1u);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_EQ(snapshot.direction[0], 0.0f);
+    ASSERT_EQ(snapshot.direction[1], 0.0f);
+    ASSERT_EQ(snapshot.direction[2], 1.0f);
+
+    /* A second fresh full is also a merge even though neither value changes. */
+    before = after;
+    ASSERT_TRUE(client_view_queue_full(&fixture, key, view.authoritative));
+    world_fixture_tick(&fixture);
+    break_world_session_stats(view.session, &after);
+    ASSERT_EQ(after.applied_packets, before.applied_packets + 1u);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.client_view_merged, 2u);
+
+    /* Neither an idle drain nor a diagnostic-only mutation is a fresh merge. */
+    world_fixture_tick(&fixture);
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 19u, 0x4000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 20u, 0u));
+    world_fixture_tick(&fixture);
+    break_world_session_stats(view.session, &before);
+    ASSERT_EQ(before.applied_packets, after.applied_packets);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.client_view_merged, 2u);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.direction[2], 1.0f);
+
+    /* Rebaseline invalidates the old snapshot. Neither malformed input nor a
+     * rejected fresh full may resurrect it; only a complete fresh full of the
+     * same zero values establishes the snapshot for the new level. */
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot), BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    break_world_session_stats(view.session, &before);
+    {
+        u8 byte = 0u;
+        BreakNetOwnedMessage malformed;
+        memset(&malformed, 0, sizeof(malformed));
+        malformed.message_id = BREAK_NET_MESSAGE_ID_WORLD_DELTA;
+        malformed.protocol_version = BREAK_REPLICATION_WIRE_VERSION;
+        malformed.data = &byte;
+        malformed.size = sizeof(byte);
+        ASSERT_FALSE(break_replication_session_handle_message(
+            key, &malformed, break_world_session_bridge(view.session)));
+    }
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    break_world_session_stats(view.session, &after);
+    ASSERT_EQ(after.applied_packets, before.applied_packets);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot), BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 19u, 0u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 20u, 14565u));
+    ASSERT_TRUE(client_view_queue_full(
+        &fixture, key,
+        core_app_net_transport_world_inbound_for_test(fixture.transport, key)));
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    break_world_session_stats(view.session, &after);
+    ASSERT_EQ(after.applied_packets, before.applied_packets + 1u);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot), BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.client_view_rejected, 1u);
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 20u, 0u));
+    before = after;
+    ASSERT_TRUE(client_view_queue_full(
+        &fixture, key,
+        core_app_net_transport_world_inbound_for_test(fixture.transport, key)));
+    world_fixture_tick_level(&fixture, 10u, 7u);
+    break_world_session_stats(view.session, &after);
+    ASSERT_EQ(after.applied_packets, before.applied_packets + 1u);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.level_generation, 10u);
+    ASSERT_EQ(snapshot.yaw, 0u);
+    ASSERT_EQ(snapshot.pitch, 0);
+    ASSERT_EQ(snapshot.direction[2], 1.0f);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
+TEST(client_view_anonymous_full_needs_no_identity_component) {
+    AspectTransportFixture fixture;
+    CoreAppNetWorldTestView view;
+    CoreAppNetClientViewSnapshot snapshot;
+    const BreakConnectionKey key = 0x7e03u;
+    int slot;
+    memset(&fixture, 0, sizeof(fixture));
+    fixture.config.prediction = true;
+    fixture.config.prediction_anonymous = true;
+    fixture.config.level_users = true;
+    fixture.config.world_client_view = true;
+    ASSERT_TRUE(world_fixture_start_with(&fixture, "core_app_client_view_anonymous.port",
+                                         true, false));
+    ASSERT_TRUE(world_fixture_open(&fixture, key));
+    ASSERT_TRUE(world_fixture_welcome(&fixture, key));
+    slot = core_app_net_transport_world_slot_for_test(fixture.transport, key);
+    ASSERT_TRUE(slot >= 0);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_TRUE(break_schema_lookup(view.schemas, 10u) == NULL);
+    ASSERT_TRUE(world_get_component(view.authoritative, view.prediction_slots[slot], 10u) == NULL);
+    ASSERT_NOT_NULL(world_get_component(view.authoritative, view.prediction_slots[slot], 19u));
+    ASSERT_NOT_NULL(world_get_component(view.authoritative, view.prediction_slots[slot], 20u));
+
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 19u, 0x4000u));
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key, (u32)slot, 20u, 0u));
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key));
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot]), 0x4000u);
+    ASSERT_TRUE(world_get_component(view.diagnostic, view.prediction_slots[slot], 10u) == NULL);
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot, &snapshot), BREAK_RUNTIME_OK);
+    ASSERT_TRUE(snapshot.valid);
+    ASSERT_EQ(snapshot.yaw, 0x4000u);
+    ASSERT_EQ(snapshot.direction[0], 1.0f);
+    ASSERT_TRUE(transport_fixture_destroy(&fixture));
+    aspect_fixture_dispose(&fixture);
+}
+
 /* Like the reference's DelegateAuthority to the connection's own actor: an
  * open connection may write component 19 of its own prediction slot and
  * nothing else; a close revokes it and a level rebaseline re-grants it. */
@@ -8593,10 +8996,10 @@ TEST(client_view_merges_only_the_connections_own_slot) {
     inbound_a = core_app_net_transport_world_inbound_for_test(fixture.transport, key_a);
     ASSERT_NOT_NULL(inbound_a);
 
-    /* The connection's own slot merges. */
+    /* The connection's own slot merges from a real applied full. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_a,
                                                                   (u32)slot_a, 19u, 0x4000u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
     ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_a]), 0x4000u);
     ASSERT_EQ(view.client_view_merged, 1u);
@@ -8604,14 +9007,14 @@ TEST(client_view_merges_only_the_connections_own_slot) {
     /* Another connection's slot is read-only to it. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_a,
                                                                   (u32)slot_b, 19u, 0x1234u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
     ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_b]), 0u);
     ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_a]), 0x4000u);
     /* b's own write lands, and a still cannot touch b's slot. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_b,
                                                                   (u32)slot_b, 19u, 0x2222u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_b));
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
     ASSERT_EQ(client_view_at(view.authoritative, view.prediction_slots[slot_b]), 0x2222u);
 
@@ -8620,6 +9023,9 @@ TEST(client_view_merges_only_the_connections_own_slot) {
     world_fixture_tick_level(&fixture, 10u, 7u);
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(fixture.transport, key_a,
                                                                   (u32)slot_a, 19u, 0x5000u));
+    ASSERT_TRUE(client_view_queue_full(
+        &fixture, key_a,
+        core_app_net_transport_world_inbound_for_test(fixture.transport, key_a)));
     world_fixture_tick_level(&fixture, 10u, 7u);
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
     ASSERT_EQ(view.level_generation, 10u);
@@ -8666,7 +9072,7 @@ TEST(client_view_pitch_merges_within_the_standing_limits) {
 
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, (u32)(i32)-14564));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
     pitch = (const i32 *)world_get_component(view.authoritative, view.prediction_slots[slot_a], 20u);
     ASSERT_NOT_NULL(pitch);
@@ -8676,7 +9082,7 @@ TEST(client_view_pitch_merges_within_the_standing_limits) {
     /* Past the limit: rejected, the value stays. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 14565u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
     pitch = (const i32 *)world_get_component(view.authoritative, view.prediction_slots[slot_a], 20u);
     ASSERT_EQ(*pitch, -14564);
@@ -8685,7 +9091,7 @@ TEST(client_view_pitch_merges_within_the_standing_limits) {
     /* Another connection's slot stays read-only. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_b, (u32)slot_a, 20u, 100u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_b));
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
     pitch = (const i32 *)world_get_component(view.authoritative, view.prediction_slots[slot_a], 20u);
     ASSERT_EQ(*pitch, -14564);
@@ -8731,11 +9137,22 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
               BREAK_RUNTIME_OK);
     client_view_assert_snapshot_zero(&snapshot);
 
+    /* An unchanged but incomplete owned slot is not a client-view snapshot. */
+    ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
+        fixture.transport, key_a, (u32)slot_a, 19u, 0u));
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
+    ASSERT_EQ(core_app_net_transport_client_view_snapshot(
+                  fixture.transport, (u32)slot_a, &snapshot),
+              BREAK_RUNTIME_OK);
+    client_view_assert_snapshot_zero(&snapshot);
+    ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
+    ASSERT_EQ(view.client_view_merged, 0u);
+
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8757,7 +9174,7 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
         fixture.transport, key_a, (u32)slot_a, 19u, 0u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8768,6 +9185,7 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
     ASSERT_TRUE(fabsf(snapshot.direction[1]) < 2e-6f);
     ASSERT_TRUE(fabsf(snapshot.direction[2] - 1.0f) < 2e-6f);
 
+    /* Staging alone is not an applied packet and cannot update the query. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
@@ -8781,7 +9199,7 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
 
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 14565u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8795,10 +9213,10 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
         fixture.transport, key_a, (u32)slot_a, 19u, 0u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_b, 19u, 0x2222u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8809,10 +9227,10 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
 
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_b, 19u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 1u, 0x1234u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8829,7 +9247,7 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
         fixture.transport, key_a, (u32)slot_a, 19u, 49152u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8844,7 +9262,7 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
         fixture.transport, key_a, (u32)slot_a, 19u, 32768u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8859,7 +9277,7 @@ TEST(client_view_snapshot_reads_only_current_authoritative_merge) {
         fixture.transport, key_a, (u32)slot_a, 19u, 0u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, (u32)(i32)-8192));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8896,7 +9314,7 @@ TEST(client_view_snapshot_invalidates_on_close_reconnect_and_rebaseline) {
         fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot),
               BREAK_RUNTIME_OK);
@@ -8926,18 +9344,20 @@ TEST(client_view_snapshot_invalidates_on_close_reconnect_and_rebaseline) {
               BREAK_RUNTIME_OK);
     client_view_assert_snapshot_zero(&snapshot);
 
+    /* The new session must publish even when its view equals the previous
+     * session's value still stored in the authoritative World. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
-        fixture.transport, key_b, (u32)slot_b, 19u, 0x2000u));
+        fixture.transport, key_b, (u32)slot_b, 19u, 0x4000u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_b, (u32)slot_b, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_b));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_b, &snapshot),
               BREAK_RUNTIME_OK);
     ASSERT_TRUE(snapshot.valid);
     ASSERT_EQ(snapshot.session_id, connection.session_id);
     ASSERT_NEQ(snapshot.session_id, old_session);
-    ASSERT_EQ(snapshot.yaw, 0x2000u);
+    ASSERT_EQ(snapshot.yaw, 0x4000u);
 
     world_fixture_tick_level(&fixture, 10u, 7u);
     ASSERT_TRUE(core_app_net_transport_world_for_test(fixture.transport, &view));
@@ -8950,10 +9370,14 @@ TEST(client_view_snapshot_invalidates_on_close_reconnect_and_rebaseline) {
               BREAK_RUNTIME_OK);
     client_view_assert_snapshot_zero(&snapshot);
 
+    /* The same value must also establish a fresh snapshot after rebaseline. */
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
-        fixture.transport, key_b, (u32)slot_b, 19u, 0x6000u));
+        fixture.transport, key_b, (u32)slot_b, 19u, 0x4000u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_b, (u32)slot_b, 20u, 0u));
+    ASSERT_TRUE(client_view_queue_full(
+        &fixture, key_b,
+        core_app_net_transport_world_inbound_for_test(fixture.transport, key_b)));
     world_fixture_tick_level(&fixture, 10u, 7u);
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_b, &snapshot),
@@ -8963,7 +9387,7 @@ TEST(client_view_snapshot_invalidates_on_close_reconnect_and_rebaseline) {
     ASSERT_EQ(snapshot.session_id, connection.session_id);
     ASSERT_EQ(snapshot.level_generation, 10u);
     ASSERT_EQ(snapshot.level_generation, view.level_generation);
-    ASSERT_EQ(snapshot.yaw, 0x6000u);
+    ASSERT_EQ(snapshot.yaw, 0x4000u);
     ASSERT_EQ(snapshot.pitch, 0);
     ASSERT_TRUE(transport_fixture_destroy(&fixture));
     aspect_fixture_dispose(&fixture);
@@ -9021,7 +9445,7 @@ TEST(client_view_snapshot_rejects_invalid_arguments_and_disabled_view) {
         fixture.transport, key, (u32)slot, 19u, 4294904776u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key, (u32)slot, 20u, 3126u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key));
     memset(&snapshot, 0xa5, sizeof(snapshot));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot, &snapshot),
@@ -9461,7 +9885,7 @@ TEST(level_user_intents_carry_current_authoritative_view) {
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, (u32)(i32)-8192));
     ASSERT_TRUE(deliver_level_user_input_axes(&fixture, key_a, 1u, 1u, 3, -2, 0));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_a, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_TRUE(snapshot.valid);
@@ -9481,7 +9905,7 @@ TEST(level_user_intents_carry_current_authoritative_view) {
         fixture.transport, key_a, (u32)slot_a, 19u, 0x4000u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_a, (u32)slot_a, 20u, 14565u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_a));
     memset(&intent, 0xa5, sizeof(intent));
     ASSERT_EQ(fixture.hooks.level_user_intents(fixture.hooks.user, 4u, &intent, 1u), 1u);
     ASSERT_EQ(intent.view_flags,
@@ -9508,7 +9932,7 @@ TEST(level_user_intents_carry_current_authoritative_view) {
         fixture.transport, key_b, (u32)slot_b, 19u, 49152u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_b, (u32)slot_b, 20u, 0u));
-    world_fixture_tick(&fixture);
+    ASSERT_TRUE(client_view_apply_staged_full(&fixture, key_b));
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_b, &snapshot), BREAK_RUNTIME_OK);
     ASSERT_TRUE(snapshot.valid);
@@ -9532,6 +9956,9 @@ TEST(level_user_intents_carry_current_authoritative_view) {
         fixture.transport, key_b, (u32)slot_b, 19u, 0u));
     ASSERT_TRUE(core_app_net_transport_world_inbound_set_for_test(
         fixture.transport, key_b, (u32)slot_b, 20u, (u32)(i32)-8192));
+    ASSERT_TRUE(client_view_queue_full(
+        &fixture, key_b,
+        core_app_net_transport_world_inbound_for_test(fixture.transport, key_b)));
     world_fixture_tick_level(&fixture, 10u, 7u);
     ASSERT_EQ(core_app_net_transport_client_view_snapshot(
                   fixture.transport, (u32)slot_b, &snapshot), BREAK_RUNTIME_OK);
@@ -10293,6 +10720,118 @@ TEST(identity_directory_defers_reclaim_until_pending_close_finishes) {
     ASSERT_TRUE(stopped);
 }
 
+
+TEST(identity_reclaim_moves_aspect_level_watermarks_before_full_baseline) {
+#define ASPECT_MOVE_CHECK(condition) \
+    do { \
+        if (!(condition)) { \
+            printf("  aspect move check failed: %s\n", #condition); \
+            ok = false; \
+            goto done; \
+        } \
+    } while (0)
+    RingFixture f;
+    RingClient a;
+    RingClient blocker;
+    RingClient a2;
+    RingClient b;
+    CoreAppNetConnectionTestView moving;
+    CoreAppNetConnectionTestView released;
+    CoreAppNetAspectTestView view;
+    BreakConnectionKey moving_key = 0u;
+    BreakConnectionKey blocker_key = 0u;
+    u64 fragments_before = 0u;
+    bool ok = true;
+    bool stopped;
+    ring_fixture_paths(&f, "core_app_aspect_identity_level_move");
+    ring_client_init(&a);
+    ring_client_init(&blocker);
+    ring_client_init(&a2);
+    ring_client_init(&b);
+    f.config.aspect_replication = true;
+    ASPECT_MOVE_CHECK(ring_write(f.ring, true, true));
+    ASPECT_MOVE_CHECK(ring_fixture_start(&f));
+
+    ASPECT_MOVE_CHECK(ring_connect(&a, &f, k_ring_id_a, 0x10u) == 1);
+    ASPECT_MOVE_CHECK(ring_single_authenticated_slot(&f) == 0);
+    ring_client_close(&a);
+    for (u32 i = 0u; i < 400u && ring_open_slots(&f) != 0u; ++i) ring_tick(&f);
+    ASPECT_MOVE_CHECK(ring_open_slots(&f) == 0u);
+
+    /* The unauthenticated blocker holds A's preferred slot without replacing
+     * its directory entry, so A completes a real baseline in temporary slot 1. */
+    ASPECT_MOVE_CHECK(ring_client_open(&blocker, &f));
+    ASPECT_MOVE_CHECK(core_app_net_transport_connection_for_test(f.transport, 0u, &released));
+    blocker_key = released.key;
+    ASPECT_MOVE_CHECK(blocker_key != 0u);
+    ASPECT_MOVE_CHECK(ring_connect(&a2, &f, k_ring_id_a, 0x10u) == 1);
+    ASPECT_MOVE_CHECK(ring_single_authenticated_slot(&f) == 1);
+    ASPECT_MOVE_CHECK(core_app_net_transport_connection_for_test(f.transport, 1u, &moving));
+    moving_key = moving.key;
+    ring_aspect_tick(&f, 1u);
+    ASPECT_MOVE_CHECK(core_app_net_transport_aspect_for_test(f.transport, &view));
+    printf("  temporary baseline fragments=%llu level_baselines=%llu synced=%llu csnp=%llu\n",
+           (unsigned long long)view.sent_fragments,
+           (unsigned long long)view.level_baselines,
+           (unsigned long long)view.synced_levels[1],
+           (unsigned long long)view.csnp_levels[1]);
+    ASPECT_MOVE_CHECK(view.sent_fragments == 6u);
+    ASPECT_MOVE_CHECK(view.level_baselines == 0u);
+    ASPECT_MOVE_CHECK(view.synced_levels[1] == 1u);
+
+    /* Releasing the blocker immediately before the level tick lets reclaim
+     * perform the actual net_slot_move before that tick's outbound drain. */
+    fragments_before = view.sent_fragments;
+    core_app_net_transport_identity_close_for_test(f.transport, blocker_key, true);
+    ring_client_close(&blocker);
+    ring_aspect_tick(&f, 2u);
+    ASPECT_MOVE_CHECK(ring_single_authenticated_slot(&f) == 0);
+    ASPECT_MOVE_CHECK(core_app_net_transport_connection_for_test(f.transport, 0u, &moving));
+    ASPECT_MOVE_CHECK(core_app_net_transport_connection_for_test(f.transport, 1u, &released));
+    ASPECT_MOVE_CHECK(moving.key == moving_key);
+    ASPECT_MOVE_CHECK(released.key == 0u);
+    ASPECT_MOVE_CHECK(core_app_net_transport_aspect_for_test(f.transport, &view));
+    printf("  aspect slot move fragments=%llu level_baselines=%llu source_level=%llu\n",
+           (unsigned long long)(view.sent_fragments - fragments_before),
+           (unsigned long long)view.level_baselines,
+           (unsigned long long)view.synced_levels[1]);
+    ASPECT_MOVE_CHECK(view.sent_fragments == fragments_before + 2u);
+    ASPECT_MOVE_CHECK(view.level_baselines == 1u);
+    ASPECT_MOVE_CHECK(view.synced_levels[0] == 2u);
+    ASPECT_MOVE_CHECK(view.synced_levels[1] == 0u);
+    ASPECT_MOVE_CHECK(view.csnp_levels[0] == 2u);
+    ASPECT_MOVE_CHECK(view.csnp_levels[1] == 0u);
+
+    ring_aspect_tick(&f, 2u);
+    ASPECT_MOVE_CHECK(core_app_net_transport_aspect_for_test(f.transport, &view));
+    ASPECT_MOVE_CHECK(view.sent_fragments == fragments_before + 2u);
+    ASPECT_MOVE_CHECK(view.level_baselines == 1u);
+
+    /* A different authenticated connection reuses the source slot at the same
+     * level: it gets only its initial baseline, not a second level force. */
+    ASPECT_MOVE_CHECK(ring_connect(&b, &f, k_ring_id_b, 0x50u) == 1);
+    ASPECT_MOVE_CHECK(core_app_net_transport_connection_for_test(f.transport, 1u, &moving));
+    ASPECT_MOVE_CHECK(moving.authenticated);
+    fragments_before = view.sent_fragments;
+    ring_aspect_tick(&f, 2u);
+    ring_aspect_tick(&f, 2u);
+    ASPECT_MOVE_CHECK(core_app_net_transport_aspect_for_test(f.transport, &view));
+    ASPECT_MOVE_CHECK(view.sent_fragments == fragments_before + 2u);
+    ASPECT_MOVE_CHECK(view.level_baselines == 1u);
+    ASPECT_MOVE_CHECK(view.synced_levels[1] == 2u);
+    ASPECT_MOVE_CHECK(view.csnp_levels[1] == 2u);
+
+done:
+    ring_client_close(&a2);
+    ring_client_close(&b);
+    ring_client_close(&blocker);
+    ring_client_close(&a);
+    stopped = ring_fixture_stop(&f);
+    ring_fixture_dispose(&f);
+    ASSERT_TRUE(ok);
+    ASSERT_TRUE(stopped);
+#undef ASPECT_MOVE_CHECK
+}
 
 TEST(identity_directory_returns_a_reconnecting_device_to_its_slot) {
     RingFixture f;
@@ -13282,6 +13821,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(aspect_transport_initial_snapshot_overload_blocks_brfg_until_success);
     RUN_TEST(aspect_transport_initial_snapshot_encode_failure_blocks_brfg_until_success);
     RUN_TEST(aspect_transport_second_welcome_does_not_delay_established_peer);
+    RUN_TEST(aspect_transport_level_csnp_precedes_full_baseline_without_dirty);
+    RUN_TEST(aspect_transport_level_snapshot_encode_failure_delays_full_baseline);
+    RUN_TEST(aspect_transport_level_snapshot_overload_delays_full_baseline);
     RUN_TEST(aspect_transport_open_failure_rolls_back_session);
     RUN_TEST(aspect_transport_destroy_releases_enabled_state);
     RUN_TEST(world_transport_default_off_creates_no_state_or_trace);
@@ -13380,6 +13922,8 @@ TEST_MAIN_BEGIN()
     RUN_TEST(keyring_start_fails_on_a_bad_file);
     RUN_TEST(keyring_destroy_keeps_the_ring_while_auth_cannot_be_cleared);
     RUN_TEST(keyring_config_needs_exactly_one_key_source);
+    RUN_TEST(client_view_snapshot_requires_a_fresh_complete_applied_full);
+    RUN_TEST(client_view_anonymous_full_needs_no_identity_component);
     RUN_TEST(client_view_merges_only_the_connections_own_slot);
     RUN_TEST(client_view_pitch_merges_within_the_standing_limits);
     RUN_TEST(client_view_snapshot_reads_only_current_authoritative_merge);
@@ -13412,6 +13956,7 @@ TEST_MAIN_BEGIN()
     RUN_TEST(prediction_interest_same_group_refuses_the_legacy_publish);
     RUN_TEST(prediction_interest_same_group_shares_only_within_the_group);
     RUN_TEST(identity_directory_defers_reclaim_until_pending_close_finishes);
+    RUN_TEST(identity_reclaim_moves_aspect_level_watermarks_before_full_baseline);
     RUN_TEST(identity_directory_returns_a_reconnecting_device_to_its_slot);
     RUN_TEST(identity_directory_reclaim_moves_the_client_view_grant);
     RUN_TEST(identity_directory_survives_another_device_passing_through);

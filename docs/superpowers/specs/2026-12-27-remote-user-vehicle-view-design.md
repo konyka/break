@@ -145,6 +145,28 @@ generation tick slot session has_input ax ay buttons view_flags view_x_bits view
 
 更新 core_app integration、items_weapons、online_session_network、ecs replication、两份 cross-engine 文档和 Implementation_Status。运行 focused、ASan+UBSan+LSan、适用 TSan、默认全部目标和 30 个 fuzz targets、完整 **734 = 730 PASS + 4 既有 SKIP + 0 FAIL**、fuzz **37/37**、七项合同 **7/7**、逐任务/whole-branch 审查、archive/clean。普通推送后按实际 run/job/steps 记录远端；skipped 或未进入选择器的场景为 NOT RUN。
 
+## 权威视角生命周期修订（2026-12-29）
+
+载具消费者仍只读取当前 session/level 已合并的 `CoreAppNetClientViewSnapshot`，不直接读取客户端 inbound。transport 现在以 drain 前后的 `applied_packets` 实际增加作为 merge 前提；fresh `written!=0` 路径不变，完整 unchanged 合并只在 `entities==1、skipped==0、written==0、unchanged+kept==2` 时发布。因此初始 0/0 可在真实合并后成为合法 +Z，换代/重连的同值视角也能重新建立快照；无新包、malformed、rejected、close 或 rebaseline 不会借旧 diagnostic 复活视角。
+
+正式 remote 在每个成功呈现的服务端 World 包后最多发送一次 view full，不再要求值变化，也不再猜唯一 key-id 槽。它给所有实际具有 19/20 的固定候选槽 staging 当前值，由服务端每连接 grant 只合并当前连接获授权的槽。unchanged full 会增加编码、分片和网络流量，但不增加 BRPI/BRWD 关联 revision，也不把视角变成“客户端 interact 按键瞬间”的证据。
+
+record/replay 字段、同服务端应用 tick 语义、reach/dot/box、enter/exit 与本地用户路径均不变。初始 +Z 有效后，原生产 fixture 的第一个 enter 不再能依赖“尚未 merge”拒绝；scenario 在 tick 150 先转向背面，tick 170 转回目标，tick 230 再转向背面，保留 enter/exit 结果精确为 **0/1/1/0**，使两次拒绝都仍受真实视角门约束。尚未合并的 fail-closed 继续由 direct intent/生命周期测试覆盖。
+
+发送编码 self-test、真实 full transport 测试和正式 remote 回路分别验证各自层级；匿名发送编码或 direct full 不得冒充匿名正式 remote 生产回路。`remote_prediction_project` 与 prediction-world getter 对唯一 `remote_own_slot` 的依赖是独立保留限制。
+
+## 测试 supervisor 回收可靠性修订（2026-12-29）
+
+测试 supervisor 增加可选 `--stop-file`，供共享 PSK 双客户端场景在两个 launcher 都写完成文件后显式请求服务端回收。guardian 检测到文件后走既有有界 SIGCONT/SIGKILL/direct-kill 和 wait 路径，状态保留真实 returncode/reaped；只有 `requested` 且确认 reaped 才返回成功，未传 stop-file 的旧用法和自然退出返回码不变。
+
+Darwin 在进程组 SIGSTOP/SIGCONT 与退出竞争时可能返回 EPERM。旧实现只等待 10ms，退出清理稍慢便会进入 guardian-error，即使随后真实回收得到 rc0。现在有界宽限为 100ms；若超时且进程仍运行，重新抛出原 PermissionError，不无限等待，也不把未回收写成成功。受控 fake 分别检查宽限内退出与持续运行两个分支，真实 stop-file 检查 requested/reaped 和实际信号返回码。
+
+这些变化仅提高测试生命周期与回收可靠性，不改载具视角裁决、record/replay、BRPI/BRWD/BRCF、Snowflake 或任何产品协议语义，也不以 retry 或延长场景充当修复。
+
+受控 fake 已验证 100ms 内退出与持续 EPERM 两个分支；真实 stop-file 得到 supervisor rc0、`requested/reaped=true`，同时保留子进程 SIGKILL 的 returncode -9，无 stop-file 的自然 rc7 也保持。最终无并行 ASan 任务的普通 vehicle 单次 **1/1 PASS（5.00s）**；ASan/UBSan 在 `detect_leaks=0` 下 `--repeat until-fail:2` 为 **2/2 PASS（33.90s、29.39s，合计63.31s）**。最终普通九项 focused **9/9 PASS（21.99s）**。
+
+限制：与其它 ASan 重复任务并行施压时，曾保留一次 vehicle 输入/视角时序失败，两个 supervisor 均为正常 `exit/reaped=true`，并非 EPERM 或回收失败。本切片不宣称消除该独立的场景时序敏感性；上述数字对应最终无并行 ASan 任务的实际运行，不用 repeat-until-pass 掩盖它。
+
 ## 非目标
 
 - 不实现通用 Interactor、多候选优先级、世界 AABB、AABB fallback 或物理遮挡 LOS；

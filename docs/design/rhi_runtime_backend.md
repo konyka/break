@@ -147,3 +147,21 @@ D3D12 通用显式视口按当前绑定目标选择方向：交换链保持正�
 `test_rhi_vk_device_lost` 复用 `engine_rhi_vulkan_alloc_fault` 的测试专用后端，在真实 Vulkan 设备上注入 present 失败，并通过 Vulkan API 边界的包装统计实际 device-idle、fence-wait 和 command-reset 次数。修复前实测锁存断言失败、lost-device idle 返回成功，销毁的 idle/fence/reset 分别增加 2 次；修复后 `test_rhi_vk_device_lost`、`test_rhi_vk_alloc_fault`、`test_rhi_vk_present_recovery_logic`、`test_rhi_error_contract` **4/4 PASS**，正常 Vulkan/Win32 focused **6/6 PASS**。测试在模拟丢失后显式排空真实 GPU，避免把注入状态留给驱动。测试接口仅在 `BREAK_RHI_VK_TESTING` 下编译，发布后端不包含这些符号。
 
 上述回归验证的是错误传播和清理逻辑。GPU 首次报错对应的硬件/驱动原因仍以实际设备证据为准；事件 153 与 descriptor 容量单变量对照见 `docs/vulkan_support_matrix.md`，完整 Windows 验证记录见 `docs/testing/cross_platform_matrix.md`。
+
+## 补充（2026-12-29）：Vulkan 首次丢失锁存与等待重试
+
+Vulkan 的 acquire（含重试）、所有 command-buffer end、frame reset/begin、device/queue/fence wait 和 destroy 的逐 frame wait/reset 现在都在首次观察到 DEVICE_LOST 时锁存。锁存同步设置后端 `device_lost`、公共 `dev->status=LOST` 和 lifecycle result，因此 `rhi_device_get_status` 不再停留 READY；后续公共 begin/end/present 一致返回 DEVICE_LOST，且不会再次 acquire、queue submit/signal 或 present。queue wait 与 device/fence wait 一样在锁存后不再进入驱动，layout batch submit 丢失后也不再执行 queue idle。
+
+`vk_wait_frames` 现在把实际等待结果传给调用方。资源销毁只接受成功或明确 DEVICE_LOST：非 lost 错误保留资源 handle、GPU 对象及 mip pending，后续成功可重试且只释放一次；staging 操作在失败时中止。明确丢失的设备仍按终局路径无等待释放资源，不把普通同步错误伪装成设备丢失。
+
+独立复审续补了终局 destroy 与 one-shot 生命周期。destroy 必须先完成 device/frame/one-shot/mip prepare，普通错误返回 `SYNC_FAILED`、回滚 DESTROYING 并保留设备，不得进入 slot/shutdown；`rhi_device_destroy_ex` 通过内部通道取得该结果，旧 void 签名和所有成功路径不变。设备拥有的 one-shot pending 记录接管 texture create 两路、texture sync、buffer upload/download 的 staging 与失败目标；后续同类操作或 destroy 取得真实完成后只回收一次，download 不在等待失败时读取。A 的 mip 回收失败可重试，销毁后 B 不再遇到悬空全局 owner。
+
+第三轮把 cubemap 初始 layout、texture/cubemap transition、screenshot 和 BLAS/TLAS 私有 command pool 一并纳入 pending；cubemap/shadow/depth-FBO/AS 单资源 destroy 也只在 pending/frame/device 完成或明确 lost 后清理。retire realloc OOM 的非 lost wait 失败改为独立保留记录，后续 idle/frame/destroy 明确完成后回收。texture/cubemap readback 的前置 device-idle 失败同样直接失败，不再提交新工作。
+
+第四轮为 pending 增加只在真实完成后执行的 commit callback。texture transition 成功后同步 cur_layout/mip_layout，覆盖 native query、readback 和再次 transition；pending/lost 不提交。retire fallback 的动态与内联节点共享 FIFO，录制帧内 OOM 也保留到帧后回收，不再 leaking。layout submit+queue-wait 双故障使用 queue 型 pending 保存内部 command buffer，只回收一次。连续 host OOM 且无保底槽时保持 fail-stop，该极端分支仍未实测。
+
+第五轮在 offscreen/MRT 聚合 destroy 的任何 wrapper free 前回收 pending；非 lost 失败保留整个聚合与句柄供同句柄重试，lost 摘除回调但不 commit。新组合用例还检查 resource usage、commit 次数和 destroy 后 idle。只读扫描确认其它 texture 聚合释放点已有门禁或由 device prepare 覆盖。
+
+`test_rhi_vk_device_lost` 现有 28 个独立场景。前四轮 26 项均有 RED/GREEN；第五轮 offscreen/MRT 两项旧实现均 RED，RelWithDebInfo+ASan 实际捕获 commit 对已释放 wrapper 的写入，修复后普通与 ASan 全套均通过。`detect_leaks=0` 只关闭 LSan，不作为无泄漏证据。AS 两条路径完成接线，但本机 `accelerationStructure=0`，不宣称真实 AS submit 覆盖。
+
+本机 Apple M2 MoltenVK GREEN：**28/28 场景通过**；device_lost、alloc_fault、present_recovery_logic、error_contract、wsi_attach、frame_lifecycle_contract、capabilities、static_call_order、完整 test_vulkan 合计 **9/9 PASS**，真实图形 3/3，test_vulkan validation gate=0，golden MAE=0.33/0.64。该证据是真实设备上的 API 故障注入，不是真实 GPU/TDR 丢失；本轮未做全量构建，也未取得 Windows、QNX 或其它驱动运行证据。

@@ -6771,6 +6771,8 @@ endif()
             core_app_input core_app_remote_combat core_app_remote_aspect break_online
             core_app_character_prediction core_app_remote_voice)
         target_compile_definitions(core_app_remote_test PUBLIC CORE_APP_REMOTE_TESTING=1)
+        target_compile_definitions(core_app_remote_test PRIVATE
+            CORE_APP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
         add_executable(test_core_app_remote_driver tests/test_core_app_remote_driver.c)
         set_property(TARGET test_core_app_remote_driver PROPERTY C_STANDARD 11)
         target_include_directories(test_core_app_remote_driver PRIVATE
@@ -7103,6 +7105,7 @@ endif()
         add_test(NAME test_core_app_network_remote_client_view
             COMMAND ${CMAKE_COMMAND}
                 -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
                 -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
                 -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
                 -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_client_view.scenario
@@ -7113,6 +7116,24 @@ endif()
                 -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_client_view.cmake)
         set_tests_properties(test_core_app_network_remote_client_view PROPERTIES
+            LABELS "core_app;network;prediction;snowflake" TIMEOUT 180)
+        add_test(NAME test_core_app_network_remote_client_view_shared_psk
+            COMMAND ${CMAKE_COMMAND}
+                -DCORE_APP=$<TARGET_FILE:core_app>
+                -DREMOTE_CLIENT=$<TARGET_FILE:test_core_app_remote_driver>
+                -DASSET_DIR=${CMAKE_CURRENT_SOURCE_DIR}/assets/core_app
+                -DSERVER_SCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_network_loopback.scenario
+                -DSCENARIO=${CMAKE_CURRENT_SOURCE_DIR}/tests/data/core_app_remote_client_view.scenario
+                -DEXPECTED_YAW=4294904776
+                -DEXPECTED_PITCH=3126
+                -DDUAL=1
+                -DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/core_app_network_remote_client_view_shared_psk
+                -DPYTHON=${Python3_EXECUTABLE}
+                -DSUPERVISOR=${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_vehicle_view_supervisor.py
+                -DTLS_CERT=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_cert.pem
+                -DTLS_KEY=${SNOWFLAKE_SOURCE_DIR}/tests/common/fixtures/ssl/snow_test_key.pem
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_core_app_remote_client_view.cmake)
+        set_tests_properties(test_core_app_network_remote_client_view_shared_psk PROPERTIES
             LABELS "core_app;network;prediction;snowflake" TIMEOUT 180)
         add_test(NAME test_core_app_network_remote_vehicle_view
             COMMAND ${CMAKE_COMMAND}

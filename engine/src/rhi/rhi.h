@@ -449,6 +449,9 @@ RHIDevice *rhi_device_create_ex(RHIBackend backend, void *window_native,
 RHIDevice *rhi_device_create_compiled(void *window_native, void *surface_native,
                                       void *display_native, u32 w, u32 h);
 void       rhi_device_destroy(RHIDevice *dev);
+/* Vulkan transient drain/reclaim failure returns SYNC_FAILED and keeps the
+ * device and resources alive for a later retry. Successful destroy returns OK;
+ * the legacy void entrypoint has no channel for reporting this failure. */
 RHIResult  rhi_device_destroy_ex(RHIDevice *dev);
 /* 把平台层 WSI 状态对象挂到设备（非拥有指针，Platform 拥有存储）。
  * 挂上后 rhi_device_destroy_ex 在 WSI DESTROYING 状态返回 RHI_RESULT_BUSY
@@ -1055,4 +1058,43 @@ void rhi_vk_set_map_failure_for_test(bool enable);
 void rhi_vk_set_bind_image_failure_for_test(bool enable);
 void rhi_vk_set_queue_wait_failure_for_test(bool enable);
 void rhi_vk_set_fence_wait_failure_for_test(bool enable);
+void rhi_vk_set_present_result_for_test(i32 result);
+void rhi_vk_test_resource_counts(u64 *buffers, u64 *memories);
+
+/* The acquire/end/device-wait/fence-wait/queue-wait/queue-submit result hooks
+ * fail before the named call reaches the driver. The counter snapshot
+ * distinguishes attempted waits from real driver waits and observes
+ * present/submit/resource-release calls at the same API boundary. */
+typedef struct {
+    u64 device_idle;
+    u64 fence_wait;
+    u64 driver_fence_wait;
+    u64 command_reset;
+    u64 queue_present;
+    u64 queue_submit;
+    u64 queue_wait_idle;
+    u64 driver_queue_wait_idle;
+    u64 acquire;
+    u64 end_command_buffer;
+    u64 buffer_destroy;
+    u64 memory_free;
+    u64 image_view_destroy;
+    u64 command_free;
+    u64 one_shot_commit;
+} RHIVkTestCounts;
+void rhi_vk_test_counts(RHIVkTestCounts *out);
+void rhi_vk_set_acquire_result_for_test(i32 result);
+void rhi_vk_set_end_command_buffer_result_for_test(i32 result);
+void rhi_vk_set_device_wait_result_for_test(i32 result);
+void rhi_vk_set_fence_wait_result_for_test(i32 result);
+void rhi_vk_set_fence_wait_result_after_for_test(u32 successful_calls, i32 result);
+void rhi_vk_set_queue_wait_result_for_test(i32 result);
+void rhi_vk_set_queue_submit_result_for_test(i32 result);
+void rhi_vk_set_retire_alloc_failure_for_test(bool enable);
+void rhi_vk_set_device_wait_result_count_for_test(u32 count, i32 result);
+void rhi_vk_set_retire_node_alloc_failure_after_for_test(u32 successful);
+void rhi_vk_test_destroy_order_reset(void);
+u32 rhi_vk_test_destroy_order(u32 *types, u32 capacity);
+void rhi_vk_test_pending_counts(u64 *mip_uploads, u64 *one_shots,
+                                u64 *retire_fallback);
 #endif

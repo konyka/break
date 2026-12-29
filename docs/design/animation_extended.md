@@ -283,3 +283,12 @@ TDD取得缺字段编译RED和存储后 **90 PASS + 4 FAIL / 94** 行为RED，�
 Task 1新增七个四项回归及两层locomotion清理；Task 2十一类变异均实际RED并精确恢复，其中强制OOM只作用于第四项扩容提交路径。测试补强 `1d0c8528d3496746b4850bc300c4a48c0e9ce570` 以深快照观察第五项覆盖和OOM旧tail内容，不另起交付行。最终focused **4/4 PASS**、animation **103/103**、locomotion **10/10**，旧两项、三项和普通FIFO回归保持通过。
 
 本项只交付四项override活动。**五到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+## 补充（2026-12-29）：多圈事件、高关节IK与fade-out FIFO修正
+
+`fire_clip_events` 对有限、正duration的loop播放以double计算未折回终点和跨圈数，只在跨圈数有限且位于 `1..UINT32_MAX` 时转换为 `u32` 并展开中间完整圈。正向按旧首段尾部、中间整圈、末段头部派发，反向按旧首段头部、中间整圈、末段尾部派发；保留原有半开区间、duration闭端点和同圈事件登记顺序。因此第二/第三活动clip从0正向推进 **1.25** 会触发尾部事件，正向/反向推进 **2** 个周期均触发两轮；普通未跨圈区间和非loop路径仍走旧分支。非有限值或超出可转换范围时不做整数转换并回退旧分支；极大合法跨圈数仍是线性callback工作量，未做大数性能或穷举验收。
+
+`anim_ik_set_slot` 的root/mid/tip上限改用共享 `SKELETON_MAX_JOINTS`，AIM和LOOK均接受 **252/253/254**，任一索引为 **255** 都在写入前拒绝且完整 `IKSystem` 不变。255骨架测试分别经公开AIM和LOOK入口设置同一高关节链并实际求解、重算world后命中目标；`anim_ik_solve` 对调用方实际 `bone_count` 的检查保留，越界链仍不求解。
+
+`anim_layer_queue_clip` 只有在既无当前项又无任何待播项时才复用 `anim_layer_play`。非基层已有A/B/C、fade-out后weight为0但尚未evaluate时再排D，不再清掉内联B和动态tail C，而是把D追加到tail；第一次到零求值提升B，随后按B/C/D播放。按既有 `active || weight>0` 计数口径，尚未求值的零权重A不占count，因此排D后待播计数为 **3**，三次提升后含新当前项的计数依次为 **3/2/1**。显式play/stop仍清内联和动态tail。
+
+TDD基线为animation **96/96**、aim **5/5**；加入回归后实际RED为animation **95 PASS + 8 FAIL / 103**、aim **3 PASS + 2 FAIL / 5**。最小修复后普通直接可执行测试为animation **103/103**、aim **5/5**，两项focused CTest **2/2**。独立Debug构建使用 `ENGINE_USE_ASAN=ON`、`ENGINE_USE_UBSAN=ON`，以 `ASAN_OPTIONS=detect_leaks=0` 和 `UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1` 实际运行同为 **103/103**、**5/5**；macOS不支持本次 `detect_leaks=1`，故LSan **NOT RUN**。未覆盖非有限/极大跨圈输入的具体回调语义、跨平台与完整CryAnimation parity。

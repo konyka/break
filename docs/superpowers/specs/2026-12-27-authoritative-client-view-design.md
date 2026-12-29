@@ -58,11 +58,12 @@ BreakRuntimeError core_app_net_transport_client_view_snapshot(
 transport 为八个连接各保存一个快照，初始全部无效。
 
 1. World open 在建立新 grant 前先使旧快照无效，map 分配失败也不能留下旧值。
-2. 只有 `break_authority_merge_apply` 返回 OK 且 `report.written != 0` 后，才从 `world_authoritative` 的对应 prediction slot 读取组件 19/20。缺少任一组件则保持无效，不发布半快照。
-3. 用局部 staged 快照填完元数据、原始值和三个方向分量后，一次性提交到该 slot。读取 diagnostic inbound、拒绝批次或他人 slot 的写入不得推进快照。
-4. `yaw=0,pitch=0` 是合法看向 +Z 的视角，不能作为“未设置”哨兵。
-5. close 立即使快照无效；rebaseline 在重新授权前使所有快照无效。查询还核对当前 `world_open`、session id 和 level generation，旧连接或旧关卡即使残留组件值也不能重新变为有效。
-6. rejected merge 保留上一份仍属当前 session/level 的快照；close/rebaseline 后的旧快照不得保留为有效。
+2. 每连接 drain 前后比较 `BreakWorldSessionStats.applied_packets`，只有计数实际增加才调用 client-view 私有 merge。`drained_packets`、分片到达、队列长度和 diagnostic World 非空都不能替代这个条件。
+3. `break_authority_merge_apply` 返回 OK 后，既有 `report.written != 0` 路径保持不变；unchanged 路径必须同时满足 `entities==1`、`skipped==0`、`written==0`、`unchanged+kept==2`，才从 `world_authoritative` 的对应 prediction slot 读取组件 19/20。缺少任一组件则保持无效，不发布半快照。
+4. 用局部 staged 快照填完元数据、原始值和三个方向分量后，一次性提交到该 slot。未 apply 的 diagnostic 变化、拒绝批次或他人 slot 的写入不得推进快照。
+5. `yaw=0,pitch=0` 是合法看向 +Z 的视角，不能作为“未设置”哨兵；完整 unchanged merge 也能建立初始或新代快照。
+6. close 立即使快照无效；rebaseline 在重新授权前使所有快照无效。查询还核对当前 `world_open`、session id 和 level generation，旧连接或旧关卡即使残留组件值也不能重新变为有效。
+7. rejected merge 保留上一份仍属当前 session/level 的快照；close/rebaseline 后，rejected、malformed 或无新包的 drain 都不得复活旧快照。
 
 ```mermaid
 sequenceDiagram
@@ -71,18 +72,39 @@ sequenceDiagram
     participant M as Authority merge
     participant A as Authoritative World
     participant Q as 只读快照查询
-    R->>S: 自己 slot 的组件19/20 BRWD full
-    S->>M: owner drain + inbound id map
+    R->>S: 所有候选slot写当前19/20的 BRWD full
+    S->>S: owner drain且applied_packets增加
+    S->>M: inbound id map + 当前连接grant
     M->>M: 校验连接、slot、组件和pitch门
-    alt 接受且写入
-        M->>A: 原子提交19/20
+    alt 接受写入，或完整unchanged
+        M->>A: 写入或确认19/20
         A->>Q: 读取合并后的量化值
         Q->>Q: staged元数据+方向，单次提交
-    else 拒绝
+    else 拒绝或不完整
         M-->>Q: 不更新；当前代旧快照保持
     end
     Note over Q: close/rebaseline使旧代无效
 ```
+
+### 客户端发送与独立 prediction 限制（2026-12-29 修订）
+
+`remote_send_view` 不再调用 `remote_own_slot`。每次成功呈现一个新的服务端 World 包后，它深拷贝 presentation World，对固定 `{3+i,1}` 中实际同时具有组件 19/20 的槽写入当前量化 yaw/pitch，再沿用 full、`view_delta_id`、stream epoch 和既有发送路径。服务端 authority firewall 只接受当前连接拥有的 slot，因此共享 PSK、重复 key-id、匿名缺组件 10 和 slot 迁移都不需要客户端猜自己的槽；通用 `world_merge` 不变。
+
+调用点仍位于 `remote_drain_world` 的单包 applied/presentation 成功路径，每个这样的包最多发送一次 full，不再以本地量化值等于呈现值为由抑制发送。初始 0/0、换代和重连的同值视角因此都会重新发出。代价是 unchanged 时也承担 clone、snapshot/full 编码、分片、带宽和服务端 merge/trace；这是本设计明确的流量取舍。
+
+`view_sent` 只表示一个 full 的全部分片成功经过既有客户端发送入口，不是服务端 merge ACK。BRWC ACK 也不是 authority-merge 回执，本设计不虚构 merge ACK。
+
+`remote_prediction_project` 与 `core_app_remote_prediction_world` 仍有意依赖唯一 `remote_own_slot`，本次不改变。重复/缺失身份或匿名缺组件 10 时，本地 prediction projection 和 prediction-world getter 仍回退到权威 presentation；能够发送权威视角不表示该独立限制已经解除。
+
+### 共享 PSK 生产测试的协调回收（2026-12-29）
+
+旧 dual 脚本让带固定自然 quit 的服务端与两个客户端并行结束；ASan 时序下服务端可能先退出，使仍有未 ACK 输入的客户端得到真实 CLOSED，也可能让最后视角缺少 fresh World 发送机会。测试现在从 `SERVER_SCENARIO` 生成去掉精确 `1500 quit` 行的常驻 scenario，未发生替换立即失败。scenario 语法仍要求 quit，因此追加最大 tick `1048576` 的哨兵；它有 supervisor 的有界 timeout 兜底，且测试必须观测 requested，不能靠自然 quit 通过。dual 客户端沿用 single 的 `100/120/300` 输入节奏，最终视角后保留 180 tick 的 fresh World 窗口，无需放宽原 launcher 60 秒上限。
+
+服务端由复用的测试 supervisor 启动，两个 launcher 在客户端返回后先写实际返回码到自己的 done 文件，最后完成者写 stop-file；端口等待早失败会主动通知回收，避免并行 `execute_process` 等满服务端超时。CTest 等待 supervisor 和两个客户端全部结束，要求三者返回成功，并核对 `process.status` 为 `reason=requested、reaped=true`。
+
+requested 使用真实 SIGCONT/SIGKILL 回收，不伪造优雅 shutdown，因此不依赖只在 shutdown 写出的 `network_client_view_stats/network_client_view` 汇总。测试仍断言客户端 applied/view_sent、每槽初始 +Z 和最终方向，并要求 A/B 最终方向分别只出现在一个不同 slot；这些判断直接读取每次 fresh merge 实时写出的 `network_authoritative_view`。dual 不产生优雅 shutdown 汇总，不声称另有 `rejected=0` 断言；非法 pitch 和越权拒绝由 direct 的真实 BRWD full 覆盖。single-client 仍走原有自然退出路径并保留其 `rejected=0` 断言。stop-file 只协调测试进程生命周期，requested 成功仍必须真实回收；这不是产品协议、remote 发送条件、authority merge 或 CLOSED 语义的变化。
+
+本机实测普通 shared-PSK `ctest --repeat until-fail:10` 为 **10/10 PASS**，总计 **68.33s**；`/tmp/break-review32-asan` 在 `ASAN_OPTIONS=detect_leaks=0` 下同一命令为 **10/10 PASS**，总计 **192.84s**。最终普通九项 focused 为 **9/9 PASS**，总计 **21.99s**。这些是定向结果，不冒充全量 CTest 或远端 CI。
 
 ## 方向换算
 

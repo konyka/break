@@ -278,6 +278,9 @@ typedef struct CoreAppNetAspectTestView {
     u64 opened;
     u64 closed;
     u64 sent_fragments;
+    u64 level_baselines;
+    u64 synced_levels[CORE_APP_NET_MAX_CONNECTIONS];
+    u64 csnp_levels[CORE_APP_NET_MAX_CONNECTIONS];
 } CoreAppNetAspectTestView;
 
 bool core_app_net_transport_aspect_for_test(CoreAppNetTransport *transport,
@@ -308,7 +311,7 @@ typedef struct CoreAppNetWorldTestView {
     u64 publish_rejected;
     u64 notice_overloads;
     u64 level_rebaselines;
-    u64 client_view_merged;   /* inbound batches that wrote a client view */
+    u64 client_view_merged;   /* fresh complete client-view merges, including unchanged */
     u64 client_view_rejected; /* inbound batches the merge refused */
     u64 client_view_regranted; /* grants given back after a level rebaseline */
     bool reliable;
@@ -363,9 +366,9 @@ bool core_app_net_transport_world_control_for_test(CoreAppNetTransport *transpor
 World *core_app_net_transport_world_reopen_for_test(CoreAppNetTransport *transport, u64 key);
 /* The open connection's inbound (diagnostic) World, or NULL. */
 World *core_app_net_transport_world_inbound_for_test(CoreAppNetTransport *transport, u64 key);
-/* Writes a u32 component of prediction slot `slot` into `key`'s inbound
- * World, creating the slot's entity there the first time, as a peer's
- * applied delta would. */
+/* Stages a u32 component of prediction slot `slot` in `key`'s diagnostic
+ * World. This is not an applied packet or a merge; client-view tests must
+ * subsequently encode and queue a real full before draining. */
 bool core_app_net_transport_world_inbound_set_for_test(CoreAppNetTransport *transport, u64 key,
                                                        u32 slot, u32 component, u32 value);
 /* True when some connection currently holds the client-view grant of

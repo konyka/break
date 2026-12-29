@@ -13,7 +13,7 @@ typedef struct {
     f32 damage_drop_per_meter;
     f32 damage_drop_min_distance_squared;
     f32 max_distance;
-    f32 distance_traveled;
+    f64 distance_traveled;
 } ProjectileSlot;
 
 struct BreakKernelProjectileSystem {
@@ -262,20 +262,41 @@ BreakKernelError break_kernel_projectile_advance(
         f32 length_squared = delta.e[0] * delta.e[0] + delta.e[1] * delta.e[1] +
                              delta.e[2] * delta.e[2];
         f32 length = sqrtf(length_squared);
-        if (!isfinite(length)) {
-            projectile_tick_error(&result, BREAK_KERNEL_INVALID);
-            continue;
+        bool overflowed_length = !isfinite(length);
+        bool nonzero_delta = delta.e[0] != 0.0f || delta.e[1] != 0.0f ||
+                             delta.e[2] != 0.0f;
+        bool use_precise_length = overflowed_length || (length == 0.0f && nonzero_delta);
+        f64 exact_length = 0.0;
+        Vec3 direction;
+        if (use_precise_length) {
+            f64 x = delta.e[0];
+            f64 y = delta.e[1];
+            f64 z = delta.e[2];
+            exact_length = sqrt(x * x + y * y + z * z);
+            if (!(exact_length > 0.0) || !isfinite(exact_length)) {
+                projectile_tick_error(&result, BREAK_KERNEL_INVALID);
+                continue;
+            }
+            length = (f32)exact_length;
+            if (length == 0.0f) {
+                projectile_tick_error(&result, BREAK_KERNEL_INVALID);
+                continue;
+            }
+            direction = vec3((f32)(x / exact_length), (f32)(y / exact_length),
+                             (f32)(z / exact_length));
+        } else {
+            if (length == 0.0f) continue;
+            direction = vec3(delta.e[0] / length, delta.e[1] / length,
+                             delta.e[2] / length);
         }
-        if (length == 0.0f) continue;
-        Vec3 direction = vec3(delta.e[0] / length, delta.e[1] / length, delta.e[2] / length);
         bool reaches_range = false;
         if (slot->max_distance > 0.0f) {
-            f32 remaining = slot->max_distance - slot->distance_traveled;
+            f64 remaining = (f64)slot->max_distance - slot->distance_traveled;
             if (!isfinite(remaining)) {
                 projectile_tick_error(&result, BREAK_KERNEL_INVALID);
                 continue;
             }
-            if (remaining <= 0.0f) {
+            if (remaining <= 0.0) {
                 memset(slot, 0, sizeof(*slot));
                 result.expired++;
                 if (completion) {
@@ -284,15 +305,20 @@ BreakKernelError break_kernel_projectile_advance(
                 }
                 continue;
             }
-            if (length >= remaining) {
+            f64 measured_length = use_precise_length ? exact_length : (f64)length;
+            if (measured_length >= remaining) {
                 reaches_range = true;
-                length = remaining;
+                length = (f32)remaining;
                 delta = vec3(direction.e[0] * length, direction.e[1] * length,
                              direction.e[2] * length);
                 candidate = vec3(slot->view.position.e[0] + delta.e[0],
                                  slot->view.position.e[1] + delta.e[1],
                                  slot->view.position.e[2] + delta.e[2]);
             }
+        }
+        if (!isfinite(length) || (overflowed_length && !reaches_range)) {
+            projectile_tick_error(&result, BREAK_KERNEL_INVALID);
+            continue;
         }
         BreakKernelCombatHit hit;
         BreakKernelError raycast_result = provider->raycast(

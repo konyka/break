@@ -77,5 +77,8 @@ void rhi_device_set_lifecycle_result(RHIDevice *dev, RHIResult result);
  * cross-library ABI change. rhi.c pre-seeds ERROR before each call, so a
  * silent backend still fails closed as ERROR. */
 void rhi_backend_note_create_result(RHIResult result);
+/* A backend that keeps a device alive after a failed destroy reports the
+ * public reason here; successful backends leave the pre-seeded OK unchanged. */
+void rhi_backend_note_destroy_result(RHIResult result);
 
 #endif

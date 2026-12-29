@@ -460,10 +460,13 @@ static BreakRuntimeError remote_send_envelope(CoreAppRemoteClient *client, u16 i
     envelope.payload = payload;
     envelope.payload_size = payload_size;
 #ifdef CORE_APP_REMOTE_TESTING
-    if (remote_message_send_for_test &&
-        !remote_message_send_for_test(id, payload, payload_size,
-                                      remote_message_send_for_test_user)) {
-        return BREAK_RUNTIME_FAILED;
+    if (remote_message_send_for_test) {
+        if (!remote_message_send_for_test(id, payload, payload_size,
+                                          remote_message_send_for_test_user)) {
+            return BREAK_RUNTIME_FAILED;
+        }
+        /* A bare self-test client ends at the decoded-message boundary. */
+        if (!client->tls) return BREAK_RUNTIME_OK;
     }
 #endif
     if (break_net_envelope_encode(&envelope, wire, sizeof(wire), &wire_size) !=
@@ -2502,11 +2505,10 @@ static BreakRuntimeError remote_prediction_refresh(CoreAppRemoteClient *client) 
     return remote_prediction_project(client);
 }
 
-/* With --world-client-view, sends the presented World with this client's
- * view yaw in its own slot's component 19 and view pitch in component 20 as
- * a BRWD full, whenever either differs from the World's. The server merges
- * only those components of that slot (its authority merge), so the rest of
- * the full changes nothing. */
+/* With --world-client-view, each newly presented server World produces at
+ * most one BRWD full carrying the current quantized view. Every candidate
+ * slot with both view components is staged; the server's connection grant,
+ * not a client-side identity guess, selects the one slot that may merge. */
 static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
     BreakReplicationFragment *fragments = NULL;
     usize fragment_count = 0u;
@@ -2514,33 +2516,29 @@ static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
     u8 *wire = NULL;
     usize wire_size = 0u;
     World *outbound;
-    Entity own;
     u32 yaw = 0u;
     i32 pitch = 0;
     f64 pitch_radians = 0.0;
-    u32 *slot_yaw;
-    i32 *slot_pitch;
     u64 epoch;
     BreakRuntimeError result = BREAK_RUNTIME_OK;
     if (!client->config.world_client_view || !client->config.level_users || !client->input ||
-        !client->presentation_world || !remote_own_slot(client, &own) ||
+        !client->presentation_world ||
         core_app_remote_input_view_yaw(client->input, &yaw) != BREAK_RUNTIME_OK ||
         core_app_remote_input_view_pitch(client->input, &pitch_radians) != BREAK_RUNTIME_OK) {
         return BREAK_RUNTIME_OK;
     }
     /* Radians to 1/65536 turns; the stance clamp (at most +-80 degrees) keeps it in range. */
     pitch = (i32)lround(pitch_radians / (2.0 * 3.14159265358979323846) * 65536.0);
-    slot_yaw = (u32 *)world_get_component(client->presentation_world, own, 19u);
-    slot_pitch = (i32 *)world_get_component(client->presentation_world, own, 20u);
-    if (!slot_yaw || !slot_pitch || (*slot_yaw == yaw && *slot_pitch == pitch)) {
-        return BREAK_RUNTIME_OK;
-    }
     outbound = world_clone_deep(client->presentation_world);
     if (!outbound) return BREAK_RUNTIME_OOM;
-    slot_yaw = (u32 *)world_get_component(outbound, own, 19u);
-    *slot_yaw = yaw;
-    slot_pitch = (i32 *)world_get_component(outbound, own, 20u);
-    *slot_pitch = pitch;
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        const Entity entity = {3u + i, 1u};
+        u32 *slot_yaw = (u32 *)world_get_component(outbound, entity, 19u);
+        i32 *slot_pitch = (i32 *)world_get_component(outbound, entity, 20u);
+        if (!slot_yaw || !slot_pitch) continue;
+        *slot_yaw = yaw;
+        *slot_pitch = pitch;
+    }
     snapshot = break_world_snapshot_build(outbound, client->world_schemas,
                                           client->stats.snapshot_tick + 1u);
     epoch = break_world_session_stream_epoch(
@@ -2577,6 +2575,164 @@ static BreakRuntimeError remote_send_view(CoreAppRemoteClient *client) {
     world_destroy(outbound);
     return result;
 }
+
+#ifdef CORE_APP_REMOTE_TESTING
+typedef struct RemoteClientViewSelfTest {
+    BreakReplicationReassembler *reassembler;
+    u8 *payload;
+    usize payload_size;
+    u32 fragments;
+    bool complete;
+} RemoteClientViewSelfTest;
+
+static bool remote_client_view_self_check(bool condition, bool anonymous, const char *name) {
+    if (!condition) {
+        fprintf(stderr, "client view self-test (%s): %s failed\n",
+                anonymous ? "anonymous" : "shared-key", name);
+    }
+    return condition;
+}
+
+static bool remote_client_view_capture(u16 message_id, const void *payload, usize payload_size,
+                                       void *user) {
+    RemoteClientViewSelfTest *test = (RemoteClientViewSelfTest *)user;
+    BreakReplicationFragment fragment;
+    BreakReplicationReassemblyResult result;
+    u8 *completed = NULL;
+    usize completed_size = 0u;
+    if (!test || test->complete || message_id != BREAK_NET_MESSAGE_ID_WORLD_DELTA ||
+        break_replication_wire_decode(payload, payload_size, &fragment) !=
+            BREAK_REPLICATION_FRAGMENT_OK) {
+        return false;
+    }
+    test->fragments++;
+    result = break_replication_reassembler_push(test->reassembler, &fragment,
+                                                &completed, &completed_size);
+    if (result == BREAK_REPLICATION_REASSEMBLY_INCOMPLETE) return true;
+    if (result != BREAK_REPLICATION_REASSEMBLY_COMPLETE) return false;
+    test->payload = completed;
+    test->payload_size = completed_size;
+    test->complete = true;
+    return true;
+}
+
+static bool remote_client_view_self_case(bool anonymous) {
+    CoreAppRemoteClient *client = (CoreAppRemoteClient *)calloc(1u, sizeof(*client));
+    RemoteClientViewSelfTest test;
+    BreakWorldDeltaWire decoded;
+    u8 seen[CORE_APP_LEVEL_USERS_MAX] = {0};
+    u64 identity = 0u;
+    u64 epoch;
+    bool ok = false;
+    memset(&test, 0, sizeof(test));
+    memset(&decoded, 0, sizeof(decoded));
+    if (!client) return false;
+    client->config.level_users = true;
+    client->config.world_client_view = true;
+    memcpy(client->config.key_id, "coreapp1", 8u);
+    for (u32 i = 0u; i < 8u; ++i) identity |= (u64)client->config.key_id[i] << (8u * i);
+    client->input = core_app_remote_input_create(
+        CORE_APP_TEST_DATA_DIR "/core_app_remote_client_view.scenario", NULL);
+    if (!remote_client_view_self_check(client->input != NULL, anonymous, "input") ||
+        !remote_client_view_self_check(
+            remote_world_initialize(client, 1u) == BREAK_RUNTIME_OK, anonymous, "initialize")) {
+        goto cleanup;
+    }
+    for (u32 i = 0u; i < 2u + CORE_APP_LEVEL_USERS_MAX; ++i) {
+        const Entity created = world_create_entity(client->presentation_world);
+        if (!remote_client_view_self_check(created.index == i + 1u && created.generation == 1u,
+                                           anonymous, "create_entities")) {
+            goto cleanup;
+        }
+    }
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        const Entity entity = {3u + i, 1u};
+        u32 *flags;
+        u64 *slot_identity = NULL;
+        if (!world_add_component(client->presentation_world, entity, 9u) ||
+            !world_add_component(client->presentation_world, entity, 19u) ||
+            !world_add_component(client->presentation_world, entity, 20u) ||
+            (!anonymous && !world_add_component(client->presentation_world, entity, 10u))) {
+            goto cleanup;
+        }
+        flags = (u32 *)world_get_component(client->presentation_world, entity, 9u);
+        if (!anonymous) {
+            slot_identity = (u64 *)world_get_component(client->presentation_world, entity, 10u);
+        }
+        if (!flags || (!anonymous && !slot_identity)) goto cleanup;
+        *flags = 1u;
+        if (slot_identity) *slot_identity = identity;
+    }
+    Entity own = ENTITY_NULL;
+    if (!remote_client_view_self_check(!remote_own_slot(client, &own), anonymous,
+                                       "no_unique_identity_slot")) {
+        goto cleanup;
+    }
+    epoch = break_world_session_stream_epoch(1u, break_schema_hash(client->world_schemas), 1u);
+    test.reassembler = break_replication_reassembler_create(epoch);
+    if (!remote_client_view_self_check(test.reassembler != NULL, anonymous, "reassembler")) {
+        goto cleanup;
+    }
+    core_app_remote_set_message_send_for_test(remote_client_view_capture, &test);
+    const BreakRuntimeError result = remote_send_view(client);
+    core_app_remote_set_message_send_for_test(NULL, NULL);
+    if (!remote_client_view_self_check(result == BREAK_RUNTIME_OK && test.complete &&
+                                           test.fragments != 0u && client->stats.view_sent == 1u,
+                                       anonymous, "send_initial_unchanged_full") ||
+        !remote_client_view_self_check(
+            break_world_delta_wire_decode(test.payload, test.payload_size, &decoded) ==
+                BREAK_WORLD_DELTA_WIRE_OK,
+            anonymous, "decode_full") ||
+        !remote_client_view_self_check(decoded.kind == BREAK_WORLD_DELTA_WIRE_FULL &&
+                                           decoded.level_generation == 1u,
+                                       anonymous, "full_metadata")) {
+        goto cleanup;
+    }
+    for (u32 i = 0u; i < decoded.record_count; ++i) {
+        const BreakWorldDeltaRecord *record = &decoded.records[i];
+        u32 slot;
+        u32 value;
+        if (record->entity.generation != 1u || record->entity.index < 3u ||
+            record->entity.index >= 3u + CORE_APP_LEVEL_USERS_MAX ||
+            (record->component != 19u && record->component != 20u)) {
+            continue;
+        }
+        slot = record->entity.index - 3u;
+        if (!remote_client_view_self_check(record->size == sizeof(value), anonymous,
+                                           "component_size")) {
+            goto cleanup;
+        }
+        memcpy(&value, record->bytes, sizeof(value));
+        if (!remote_client_view_self_check(value == 0u, anonymous, "initial_zero_value")) {
+            goto cleanup;
+        }
+        seen[slot] |= record->component == 19u ? 1u : 2u;
+    }
+    for (u32 i = 0u; i < CORE_APP_LEVEL_USERS_MAX; ++i) {
+        const Entity entity = {3u + i, 1u};
+        const u32 *yaw = (const u32 *)world_get_component(client->presentation_world, entity, 19u);
+        const i32 *pitch = (const i32 *)world_get_component(client->presentation_world, entity, 20u);
+        if (!remote_client_view_self_check(seen[i] == 3u && yaw && pitch && *yaw == 0u &&
+                                               *pitch == 0,
+                                           anonymous, "all_candidate_slots_staged_atomically")) {
+            goto cleanup;
+        }
+    }
+    ok = true;
+
+cleanup:
+    core_app_remote_set_message_send_for_test(NULL, NULL);
+    break_world_delta_wire_clear(&decoded);
+    break_replication_reassembly_free(test.payload);
+    break_replication_reassembler_destroy(test.reassembler);
+    core_app_remote_destroy(client);
+    return ok;
+}
+
+bool core_app_remote_client_view_self_test(void) {
+    return remote_client_view_self_case(false) && remote_client_view_self_case(true);
+}
+#endif
 
 static BreakRuntimeError remote_drain_world(CoreAppRemoteClient *client) {
     BreakWorldSessionStats before;

@@ -455,6 +455,7 @@ struct CoreAppNetTransport {
     BreakAspectReplication *aspect_replication_state;
     u64 aspect_level_generation;
     u64 aspect_synced_level[CORE_APP_NET_MAX_CONNECTIONS];
+    u64 aspect_csnp_level[CORE_APP_NET_MAX_CONNECTIONS];
     BreakAspectSession *aspect_session;
     BreakOnlineHandle aspect_objects[CORE_APP_ASPECT_OBJECT_COUNT];
     bool aspect_open[CORE_APP_NET_MAX_CONNECTIONS];
@@ -1165,6 +1166,7 @@ static bool net_aspect_create(CoreAppNetTransport *t) {
 
 static void net_aspect_close(CoreAppNetTransport *t, u32 slot) {
     t->aspect_synced_level[slot] = 0u;
+    t->aspect_csnp_level[slot] = 0u;
     if (t->aspect_open[slot]) {
         (void)break_aspect_replication_disconnect(t->aspect_replication_state, t->keys[slot]);
         (void)break_aspect_session_close(t->aspect_session, t->keys[slot]);
@@ -1193,6 +1195,7 @@ static void net_aspect_destroy(CoreAppNetTransport *t) {
     t->aspect_authoritative = NULL;
     memset(t->aspect_objects, 0, sizeof(t->aspect_objects));
     memset(t->aspect_synced_level, 0, sizeof(t->aspect_synced_level));
+    memset(t->aspect_csnp_level, 0, sizeof(t->aspect_csnp_level));
 }
 
 static void net_aspect_tick_drain(CoreAppNetTransport *t, u64 now_ms) {
@@ -1512,7 +1515,7 @@ static void net_client_view_rebaseline(CoreAppNetTransport *t) {
     }
 }
 
-/* After a slot's inbound World took this tick's packets. */
+/* After the slot's drain actually applied at least one fresh packet. */
 static void net_client_view_apply(CoreAppNetTransport *t, u32 slot) {
     BreakWorldMergeReport report;
     BreakWorldMergeResult result;
@@ -1521,7 +1524,10 @@ static void net_client_view_apply(CoreAppNetTransport *t, u32 slot) {
     }
     result = break_authority_merge_apply(t->client_view_merge, slot, t->world_diagnostics[slot],
                                          t->client_view_inbound_ids[slot], 1u, &report);
-    if (result == BREAK_WORLD_MERGE_OK && report.written != 0u) {
+    if (result == BREAK_WORLD_MERGE_OK &&
+        (report.written != 0u ||
+         (report.entities == 1u && report.skipped == 0u && report.written == 0u &&
+          report.unchanged + report.kept == 2u))) {
         CoreAppNetClientViewSnapshot staged;
         CoreAppNetClientViewSnapshot snapshot;
         const u32 *yaw;
@@ -2206,6 +2212,7 @@ static void net_release_slot(CoreAppNetTransport *t, u32 slot, bool close_connec
     t->authenticated[slot] = false;
     t->welcomed[slot] = false;
     t->aspect_initial_csnp_sent[slot] = false;
+    t->aspect_csnp_level[slot] = 0u;
     t->closing[slot] = false;
     t->session_ids[slot] = 0u;
     t->identity_shared_pending[slot] = false;
@@ -2582,11 +2589,15 @@ static void net_world_tick_drain(CoreAppNetTransport *t, u64 now_ms) {
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         BreakRuntimeWorldCommand command;
         BreakRuntimeError result;
+        BreakWorldSessionStats before;
+        BreakWorldSessionStats after;
         (void)net_world_reconcile_slot(t, i);
         if (!t->world_open[i]) continue;
+        break_world_session_stats(t->world_session, &before);
         (void)break_world_session_drain(t->world_session, t->keys[i], t->world_diagnostics[i],
                                         CORE_APP_WORLD_DRAIN_BUDGET);
-        net_client_view_apply(t, i);
+        break_world_session_stats(t->world_session, &after);
+        if (after.applied_packets > before.applied_packets) net_client_view_apply(t, i);
         if (!t->world_adapter) continue;
         if (!t->world_control_pending[i]) {
             t->world_control_pending[i] = break_world_session_poll_control(
@@ -2670,6 +2681,8 @@ static int net_slot_add(CoreAppNetTransport *t, BreakConnectionKey key) {
             t->authenticated[i] = false;
             t->welcomed[i] = false;
             t->aspect_initial_csnp_sent[i] = false;
+            t->aspect_synced_level[i] = 0u;
+            t->aspect_csnp_level[i] = 0u;
             t->closing[i] = false;
             t->correction_pending[i] = false;
             physics_sync_baseline_release(&t->physics_baselines[i]);
@@ -2781,6 +2794,8 @@ static void net_slot_move(CoreAppNetTransport *t, u32 from, u32 to) {
     NET_SLOT_MOVE(voice_mute_count);
     NET_SLOT_MOVE(aspect_open);
     NET_SLOT_MOVE(aspect_initial_csnp_sent);
+    NET_SLOT_MOVE(aspect_synced_level);
+    NET_SLOT_MOVE(aspect_csnp_level);
     NET_SLOT_MOVE(aspect_scopes);
     NET_SLOT_MOVE(aspect_aoi);
     NET_SLOT_MOVE(combat_keys);
@@ -3632,7 +3647,20 @@ static BreakRuntimeError net_aspect_sync_slot(CoreAppNetTransport *t, u32 slot) 
 static void net_aspect_sync_sendable(CoreAppNetTransport *t) {
     if (!t->aspect_replication_state) return;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
-        if (t->aspect_open[i] && t->aspect_initial_csnp_sent[i] && net_slot_sendable(t, i)) {
+        if (t->aspect_open[i] && t->aspect_initial_csnp_sent[i] &&
+            t->aspect_csnp_level[i] == t->aspect_level_generation && net_slot_sendable(t, i)) {
+            (void)net_aspect_sync_slot(t, i);
+        }
+    }
+}
+
+static void net_aspect_sync_advanced(CoreAppNetTransport *t) {
+    if (!t->aspect_replication_state) return;
+    for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
+        if (t->aspect_open[i] && t->aspect_initial_csnp_sent[i] &&
+            t->aspect_synced_level[i] != 0u &&
+            t->aspect_synced_level[i] < t->aspect_level_generation &&
+            t->aspect_csnp_level[i] == t->aspect_level_generation && net_slot_sendable(t, i)) {
             (void)net_aspect_sync_slot(t, i);
         }
     }
@@ -3920,10 +3948,12 @@ static void net_send_pending(CoreAppNetTransport *t) {
             if (sent == BREAK_NET_SEND_OK) {
                 t->stats.snapshots_sent++;
                 t->aspect_initial_csnp_sent[i] = true;
+                t->aspect_csnp_level[i] = snapshot->level_generation;
             } else if (sent == BREAK_NET_SEND_OVERLOAD) t->stats.send_overloads++;
             else t->stats.send_closed++;
         }
     }
+    net_aspect_sync_advanced(t);
     if (!t->physics_report_pending) return;
     t->physics_report_pending = false;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
@@ -5075,9 +5105,12 @@ bool core_app_net_transport_aspect_for_test(CoreAppNetTransport *transport,
     out->opened = transport->aspect_stats.opened;
     out->closed = transport->aspect_stats.closed;
     out->sent_fragments = transport->aspect_stats.sent_fragments;
+    out->level_baselines = transport->aspect_stats.level_baselines;
     for (u32 i = 0u; i < CORE_APP_NET_MAX_CONNECTIONS; ++i) {
         if (transport->aspect_open[i]) out->open_count++;
         out->scope_count += transport->aspect_scopes[i].count;
+        out->synced_levels[i] = transport->aspect_synced_level[i];
+        out->csnp_levels[i] = transport->aspect_csnp_level[i];
     }
     return true;
 }

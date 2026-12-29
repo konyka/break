@@ -922,11 +922,11 @@ AOI 退休另区分 baseline attempted 与完整成功：任何基线分片进�
 
 ## 补充（2026-12-27）：core_app 权威客户端视角只读快照
 
-`8a7d6847` 在 transport 内为八个连接各保存一份 `CoreAppNetClientViewSnapshot`，并提供 `core_app_net_transport_client_view_snapshot` 只读查询。快照只从当前连接自己的 `world_authoritative` prediction slot 中、成功且 `report.written != 0` 的 authority merge 之后读取组件 19/20；它不从 diagnostic inbound 直接取值。写入前用局部 staged 填齐 slot、非零 session、level、原始量化 yaw/pitch 和方向，再单次提交；缺少 19 或 20 时不发布半快照，rejected merge、他人 slot 和非可写组件不推进当前快照。
+`8a7d6847` 在 transport 内为八个连接各保存一份 `CoreAppNetClientViewSnapshot`，并提供 `core_app_net_transport_client_view_snapshot` 只读查询。该切片当时只从当前连接自己的 `world_authoritative` prediction slot 中、成功且 `report.written != 0` 的 authority merge 之后读取组件 19/20；2026-12-29 起增加文末所述 fresh 完整 unchanged 路径。它从不从 diagnostic inbound 直接取值。写入前用局部 staged 填齐 slot、非零 session、level、原始量化 yaw/pitch 和方向，再单次提交；缺少 19 或 20 时不发布半快照，rejected merge、他人 slot 和非可写组件不推进当前快照。
 
 查询对非空 `out` 先整体清零。NULL transport/out 或越界 slot 返回 `BREAK_RUNTIME_INVALID`；功能未启用、尚未 open/merge、close 后、旧 session 或旧 level 均返回 `BREAK_RUNTIME_OK` 和全零无效快照。open 在 map 分配与授权前先清对应槽，close 在任何功能开关提前返回前清槽，rebaseline 在重新授权前清全部槽；查询另核对 `world_open`、当前非零 session 和 level generation。因此旧连接或旧关卡残留组件不会重新变有效，而当前代 rejected merge 保留上一份有效快照。
 
-`yaw=0,pitch=0` 是合法看向 +Z 的视角，`valid` 不由 0/0 决定。yaw 是 wrapping u32，但一圈相位只取低 16 位：`yaw_radians=(yaw & 0xffff)*2π/65536`；pitch 以有符号 i32 乘同一比例。方向为 `(sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`，double 中间计算后转 f32。直接测试还证明 diagnostic inbound 在没有 tick/merge 时的变化不影响查询，合法 0/0、越界 pitch、他人 slot/组件、close、同槽新 session 重连和 level rebaseline 都有明确断言。
+`yaw=0,pitch=0` 是合法看向 +Z 的视角，`valid` 不由 0/0 决定。yaw 是 wrapping u32，但一圈相位只取低 16 位：`yaw_radians=(yaw & 0xffff)*2π/65536`；pitch 以有符号 i32 乘同一比例。方向为 `(sin(yaw)*cos(pitch), sin(pitch), cos(yaw)*cos(pitch))`，double 中间计算后转 f32。直接测试还证明没有新 applied packet 时 diagnostic inbound 的变化不影响查询，合法 0/0、越界 pitch、他人 slot/组件、close、同槽新 session 重连和 level rebaseline 都有明确断言。
 
 查询不分配、不加锁、不执行网络或 World 写操作，只供 CoreAppThread 使用；这是 core_app 内部 POD API，不进入 wire 或公共 ABI。`d98516f4` 在成功提交后通过该查询追加 `network_authoritative_view` 诊断，既有 `network_client_view` 与 stats 保持原样。诊断行不是送达、交互或开火计数。
 
@@ -951,3 +951,21 @@ Cry 参考仅用于当前窄门：`CInteractor` 的 `"p"` 邻近查询与 `dotTo
 SAT 保留参考边界：面/边/角接触和内部起点相交，三轴同时精确 `min==max` 的点盒、反向 bounds 与 NaN/Inf 拒绝；平面退化盒仍按 SAT。fixture bits **3210656048 1050693244 1052966569** 对应中心 dot **0.710799**、盒内目标距离 **1.837998**，所以 tick60 是真实 box fallback。tick80 仍同时背向并离开 AABB，tick90 仍走原 dot winner；tick1、exit70、legacy 五事件、100 条数据及 101 quit 不变。
 
 本项不修改权威 World、组件 19/20、transport 快照生命周期、BRPI/BRWD/BRCF、wire/schema 或录像字段，也不把合并视角用于开火。local enter、exit、驾驶和 session leave 不变；完整 Interactor、多候选、物理 LOS、OBB/render bounds、共享 live World 与完整 CryENGINE parity 仍开放，原“交互与视线”开放行保留。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-29）：Aspect 换级 baseline 的 CSNP/AOI 门控
+
+core_app 在 AOI sync 之外保存每 slot `aspect_csnp_level`。只有 CSNP 编码成功且发送给该 slot 返回 OK 才记录其 level；落后水位使该 slot 不参与新 level 的换级 AOI sync，失败不会先清 Ghost baseline 或增加 `level_baselines`。当前 level CSNP 接受后，旧非零 `aspect_synced_level` 落后的 slot 在 outbox 后执行一次既有 `break_aspect_replication_force_baseline` 和 AOI sync，输出完整 active mask，而非依赖自然 DIRTY。
+
+已经处于当前 level 的普通 sync 保留原 outbox 前顺序；首次/迟到连接的初始 baseline 也不改为换级请求。新 level 等待按 slot 独立生效，不暂停其它已就绪连接。身份目录触发 `net_slot_move` 时，AOI scope/result、首包标志以及 synced/CSNP 水位一起迁移，源槽清零；关闭、释放、新增和销毁路径均清理。
+
+真实 outbound 回归解析 BRFG 中的 BRA kind/mask，区分 full 与 DIRTY，并验证 encode/send 故障后只恢复一次 full。另有真实身份 reclaim 用例覆盖临时 slot 已完成 baseline、同 tick 换级且值不变、迁移后恰好一次 full。最终直接 **199/199**、相关聚焦 CTest **4/4**；AOI 算法、复制 wire 与显式跨 Store 状态 handoff 均未改变。
+
+## 补充（2026-12-29）：fresh unchanged merge 与不猜槽的客户端 full
+
+`BreakWorldMerge`/`BreakAuthorityMerge` 的通用权限模型不变：每连接仍只拥有当前分配给自己的 prediction slot，组件仍只有 19/20，pitch 限幅不变。core_app 的变化只在调用时机和快照发布：每槽 `break_world_session_drain` 前后比较 `applied_packets`，只有实际增加才 merge；不能用 drained、分片到达或 diagnostic 残留代替。既有 `written!=0` 路径不变，unchanged 只有在 `report.entities==1、skipped==0、written==0、unchanged+kept==2` 时才视为完整视角。随后读取的仍是 authoritative World 中本连接 slot 的 19/20，并用 staged 一次发布。
+
+因此 fresh full 即使 0/0 与 authoritative 初值完全相同，也能建立有效 +Z 快照；同值 full 可在 close/reopen 的新 session 或 rebaseline 的新 level 重新建立快照。无 applied、malformed、rejected 和他人 slot 不推进当前快照；close/rebaseline 后更不能复活旧值。缺组件 19 或 20 的 unchanged merge 不满足完整条件，非法 pitch、越权写和 record/replay 的既有拒绝不变。
+
+正式 remote 不再依赖 `remote_own_slot` 或“值不同”门控。每个成功呈现的新 World 包后最多发送一次 full：在 presentation clone 上遍历 `{3+i,1}`，对实际同时具有 19/20 的所有候选槽写当前量化值，再沿用原 full 编码、delta id、epoch 和分片路径。authority firewall 只合并当前连接拥有的槽，所以共享 PSK 的重复 key-id、匿名缺组件 10 和 slot 迁移均不需要客户端猜槽。unchanged full 的 clone/编码/带宽/merge/trace 成本是明确接受的；`view_sent` 不是 merge ACK，也没有新增 merge ACK。
+
+现有 transport 测试已改为先编码并排入真实 BRWD full，再由 drain 增加 applied 后验收；直接修改 diagnostic 只用于证明无 fresh packet 不更新，不能冒充 merge。remote self-test 在实际发送边界重组/解码 full，分别覆盖重复身份和无组件 10；真实单/双正式 remote CTest 覆盖生产合并与共享 PSK 双向隔离。匿名发送编码/direct 合并不宣称匿名正式 remote 生产回路已验收。`remote_prediction_project` 与 `core_app_remote_prediction_world` 仍保留唯一 `remote_own_slot` 资格，未包含在本修复内。

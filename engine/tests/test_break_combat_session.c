@@ -3100,6 +3100,63 @@ TEST(server_weapon_range_limits_projectile_flight_before_lifetime) {
     fixture_destroy(&fixture);
 }
 
+TEST(zero_client_range_with_distinct_server_origin_rejects_hitscan_atomically) {
+    Fixture fixture;
+    if (!fixture_init_origin(&fixture, true)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(1.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u,
+                            vec3(0.0f, 0.0f, 4.0f), vec3(0.0f, 0.0f, 2.0f), 0.0f));
+    ASSERT_EQ(break_combat_session_pump(fixture.session, 8u), 0u);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(fixture.origin_calls, 1u);
+    ASSERT_EQ(fixture.ray_calls, 0u);
+    ASSERT_EQ(stats.accepted, 0u);
+    ASSERT_EQ(stats.rejected, 1u);
+    ASSERT_EQ(fixture.emitted.count, 0u);
+    ASSERT_EQ(fixture.replicas.count, 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), 32u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    fixture_destroy(&fixture);
+}
+
+TEST(zero_client_range_with_distinct_server_origin_rejects_projectile_atomically) {
+    Fixture fixture;
+    if (!fixture_init_projectile_origin(&fixture, true, 7u, 0.0f)) {
+        fixture_destroy(&fixture);
+        ASSERT_TRUE(false);
+    }
+    fixture.server_origin = vec3(1.0f, 0.0f, 0.0f);
+    ASSERT_TRUE(break_combat_session_open(fixture.session, CONNECTION, fixture.shooter));
+    ASSERT_TRUE(deliver_ray(&fixture, CONNECTION, 1u, LEVEL, 1u,
+                            vec3(0.0f, 0.0f, 4.0f), vec3(0.0f, 0.0f, 2.0f), 0.0f));
+    ASSERT_EQ(break_combat_session_pump_at(fixture.session, 8u, 1u, 16666667u), 0u);
+    ASSERT_EQ(break_combat_session_advance(fixture.session, 0.5f, 2u, 33333334u),
+              BREAK_KERNEL_OK);
+    BreakCombatSessionStats stats;
+    break_combat_session_stats(fixture.session, &stats);
+    ASSERT_EQ(fixture.origin_calls, 1u);
+    ASSERT_EQ(fixture.velocity_calls, 0u);
+    ASSERT_EQ(fixture.ray_calls, 0u);
+    ASSERT_EQ(stats.accepted, 0u);
+    ASSERT_EQ(stats.rejected, 1u);
+    ASSERT_EQ(stats.projectiles_launched, 0u);
+    ASSERT_EQ(fixture.emitted.count, 0u);
+    ASSERT_EQ(fixture.replicas.count, 0u);
+    ASSERT_EQ(fixture.trace_count, 0u);
+    ASSERT_EQ(shooter_ammo(&fixture), 32u);
+    ASSERT_EQ(target_health(&fixture), 100);
+    u32 active = 99u;
+    ASSERT_EQ(break_kernel_projectile_active_count(fixture.projectiles, &active),
+              BREAK_KERNEL_OK);
+    ASSERT_EQ(active, 0u);
+    fixture_destroy(&fixture);
+}
+
 TEST_MAIN_BEGIN()
     RUN_TEST(authenticated_open_connection_queues_fire_for_the_owner_pump);
     RUN_TEST(unopened_unauthenticated_and_old_level_requests_are_inert);
@@ -3161,4 +3218,6 @@ TEST_MAIN_BEGIN()
     RUN_TEST(server_weapon_range_caps_hitscan_with_and_without_origin);
     RUN_TEST(server_weapon_range_caps_projectile_aim_while_lifetime_stays_authoritative);
     RUN_TEST(server_weapon_range_limits_projectile_flight_before_lifetime);
+    RUN_TEST(zero_client_range_with_distinct_server_origin_rejects_hitscan_atomically);
+    RUN_TEST(zero_client_range_with_distinct_server_origin_rejects_projectile_atomically);
 TEST_MAIN_END()

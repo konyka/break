@@ -37,12 +37,33 @@ def parent_closed(control_fd, delay):
         return True
 
 
-def stop_reason(deadline):
+def stop_reason(deadline, stop_file=None):
     if received_signal:
         return "signal:%d" % received_signal
+    if stop_file is not None and os.path.exists(stop_file):
+        return "requested"
     if time.monotonic() >= deadline:
         return "timeout"
     return None
+
+
+def signal_process_group(child, sig):
+    try:
+        os.killpg(child.pid, sig)
+    except ProcessLookupError:
+        return False
+    except PermissionError as error:
+        if sys.platform != "darwin":
+            raise
+        # macOS may return EPERM when the child exits between poll and the
+        # process-group signal. A bounded wait distinguishes that exit race
+        # from a persistent permission failure on a still-running process.
+        try:
+            child.wait(timeout=0.1)
+        except subprocess.TimeoutExpired:
+            raise error
+        return False
+    return child.poll() is None
 
 
 def kill_and_reap(child):
@@ -50,17 +71,25 @@ def kill_and_reap(child):
         for sig in (signal.SIGCONT, signal.SIGKILL):
             try:
                 os.killpg(child.pid, sig)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
-    return child.wait()
+    if child.poll() is None:
+        try:
+            child.kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+    deadline = time.monotonic() + 1.0
+    while child.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.001)
+    return child.poll(), child.poll() is not None
 
 
-def write_status(prefix, child, reason, returncode):
+def write_status(prefix, child, reason, returncode, reaped):
     atomic_write(prefix + ".status", json.dumps({
         "pid": child.pid,
         "pgid": child.pid,
         "reason": reason,
-        "reaped": True,
+        "reaped": reaped,
         "returncode": returncode,
     }, sort_keys=True) + "\n")
 
@@ -74,7 +103,7 @@ def linux_parent_death_setup(libc, expected_parent):
     return setup
 
 
-def run_guardian(control_fd, prefix, timeout_ms, command):
+def run_guardian(control_fd, prefix, timeout_ms, command, stop_file=None):
     global received_signal
     received_signal = 0
     for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
@@ -96,27 +125,23 @@ def run_guardian(control_fd, prefix, timeout_ms, command):
         atomic_write(prefix + ".server.pid", "%d\n" % child.pid)
         reason = "exit"
         while child.poll() is None:
-            reason = stop_reason(deadline)
+            reason = stop_reason(deadline, stop_file)
             if reason:
                 break
             if parent_closed(control_fd, 0):
                 reason = "parent-death"
                 break
-            try:
-                os.killpg(child.pid, signal.SIGSTOP)
-            except ProcessLookupError:
+            if not signal_process_group(child, signal.SIGSTOP):
                 continue
             if parent_closed(control_fd, 0.001):
                 reason = "parent-death"
                 break
-            reason = stop_reason(deadline)
+            reason = stop_reason(deadline, stop_file)
             if reason:
                 break
             if child.poll() is not None:
                 break
-            try:
-                os.killpg(child.pid, signal.SIGCONT)
-            except ProcessLookupError:
+            if not signal_process_group(child, signal.SIGCONT):
                 continue
             if parent_closed(control_fd, 0.00005):
                 reason = "parent-death"
@@ -130,14 +155,18 @@ def run_guardian(control_fd, prefix, timeout_ms, command):
         reason = "exit"
     if reason == "exit":
         returncode = child.wait()
+        reaped = True
     else:
-        returncode = kill_and_reap(child)
-    write_status(prefix, child, reason, returncode)
+        returncode, reaped = kill_and_reap(child)
+    write_status(prefix, child, reason, returncode, reaped)
     if reason != "exit":
-        print("supervisor: %s; reaped server pid=%d rc=%d" %
-              (reason, child.pid, returncode), file=sys.stderr)
+        print("supervisor: %s; server pid=%d reaped=%s rc=%s" %
+              (reason, child.pid, "true" if reaped else "false",
+               returncode if returncode is not None else "unknown"), file=sys.stderr)
     if reason == "exit":
         return returncode
+    if reason == "requested":
+        return 0 if reaped else 1
     if reason == "timeout":
         return 124
     if reason.startswith("signal:"):
@@ -147,13 +176,16 @@ def run_guardian(control_fd, prefix, timeout_ms, command):
     return 1
 
 
-def run_supervisor(prefix, timeout_ms, command):
+def run_supervisor(prefix, timeout_ms, command, stop_file=None):
     atomic_write(prefix + ".supervisor.pid", "%d\n" % os.getpid())
     control_read, control_write = os.pipe()
     guardian_command = [
         sys.executable, os.path.abspath(__file__), "--guardian-fd", str(control_read),
-        "--pid-prefix", prefix, "--timeout-ms", str(timeout_ms), "--",
-    ] + command
+        "--pid-prefix", prefix, "--timeout-ms", str(timeout_ms),
+    ]
+    if stop_file is not None:
+        guardian_command += ["--stop-file", stop_file]
+    guardian_command += ["--"] + command
     try:
         guardian = subprocess.Popen(guardian_command, pass_fds=(control_read,),
                                     start_new_session=True)
@@ -181,18 +213,28 @@ def main():
             raise SystemExit("missing guardian fd")
         guardian_fd = int(arguments[1])
         arguments = arguments[2:]
-    if len(arguments) < 6 or arguments[0] != "--pid-prefix" or \
-            arguments[2] != "--timeout-ms" or arguments[4] != "--":
-        raise SystemExit("usage: supervisor.py --pid-prefix PATH --timeout-ms MS -- COMMAND...")
+    usage = "usage: supervisor.py --pid-prefix PATH --timeout-ms MS [--stop-file PATH] -- COMMAND..."
+    if len(arguments) < 5 or arguments[0] != "--pid-prefix" or \
+            arguments[2] != "--timeout-ms":
+        raise SystemExit(usage)
     prefix = arguments[1]
     timeout_ms = int(arguments[3])
-    command = arguments[5:]
+    arguments = arguments[4:]
+    stop_file = None
+    if arguments[:1] == ["--stop-file"]:
+        if len(arguments) < 3:
+            raise SystemExit("missing stop file")
+        stop_file = arguments[1]
+        arguments = arguments[2:]
+    if arguments[:1] != ["--"]:
+        raise SystemExit(usage)
+    command = arguments[1:]
     if timeout_ms <= 0 or not command:
         raise SystemExit("timeout must be positive and command must be nonempty")
     if guardian_fd is None:
-        result = run_supervisor(prefix, timeout_ms, command)
+        result = run_supervisor(prefix, timeout_ms, command, stop_file)
     else:
-        result = run_guardian(guardian_fd, prefix, timeout_ms, command)
+        result = run_guardian(guardian_fd, prefix, timeout_ms, command, stop_file)
     raise SystemExit(result)
 
 

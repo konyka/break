@@ -71,6 +71,9 @@ function(run_remote_group name with_view out_trace)
            NOT client_trace MATCHES " view_sent=[1-9][0-9]* ")
             message(FATAL_ERROR "view: no client view reached the server\n${server_trace}\n${client_trace}")
         endif()
+        # The initial 0/0 full is now a valid +Z view. The scenario turns
+        # away before the first enter, back to the target for the second,
+        # and away again for the last; the rejection expectations stay exact.
         set(expected_kinds enter enter exit enter)
         set(expected_results 0 1 1 0)
     else()

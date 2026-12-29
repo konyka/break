@@ -18762,6 +18762,20 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **Fuzz与合同**：独立fuzz树31个显式目标构建成功，fuzz **37/37 PASS（6.56秒）**；七项合同 **7/7 PASS（199.58秒）**，compat **49.34秒**、config **194.82秒**。台账 **90 delivered + 14 open + 32 kept + 9 documents，0 findings**，source encoding **5420 files PASS**。
 - **后续边界**：最终文档HEAD archive/clean、合并复验和远端结果由本文文末收据补录。三项override活动已交付；**四到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、真实GPU、QNX、`#326` 和完整parity**继续开放，长期goal不complete。
 
+## 仓库审查与 macOS 生命周期修复（2026-12-29）
+
+- **同步与审查范围**：本轮从 `9487a0da5f0af70b968310a9bbb5ab758858c903` fast-forward 181 个上游提交到 `4ece9119dbfb92a983b9856855457070c0039f69`，保留全部上游历史。随后对动画、Aspect/World 网络、战斗、Vulkan 资源生命周期和 macOS 测试进程管理分别取得 RED、修复、复验与 scoped 独立复审；本节是缺陷修复记录，不新增能力交付行。
+- **动画**：普通FIFO只在无当前且无待播项时进入会清队列的play；第二/第三活动clip按实际圈数展开正/反向事件，仅有限且位于1..`UINT32_MAX`的圈数完整展开，其它极端输入保留旧回退边界。IK slot接受0..254并无副作用拒绝255。旧实现实际animation **95 PASS + 8 FAIL / 103**、AIM **3 PASS + 2 FAIL / 5**；最终分别 **103/103、5/5**。
+- **Aspect**：每slot增加已接受CSNP level；同level普通/首次sync顺序不变，换级full只在新level CSNP成功后执行，身份迁移同步水位并清源。新增顺序、失败恢复和真实reclaim回归由旧实现 **195 PASS + 4 FAIL / 199** 到修复后 **199/199**；与权威视角两项新直接测试合并后的transport实际为 **201/201**。
+- **战斗**：projectile距离用double累计，普通有限非零段仍走原f32路径，f32平方溢出/非零下溢时恢复长度与方向；服务端origin注册的客户端零射程在射线和副作用前拒绝。最终projectile **39/39**、combat session **62/62**。不宣称f64在任意极大数下严格单调，也不消除最终f32边界的舍入限制。
+- **权威视角**：发送不再猜唯一key-id slot或以equality抑制初始0/0；每个实际新呈现World包最多clone并发送一个full，由服务端现有authority firewall选择当前连接拥有的slot。服务端仅在实际 `applied_packets` 增加后merge；unchanged必须满足完整两组件条件。双正式客户端共享PSK实际验证初始+Z、不同最终方向和slot隔离。匿名正式remote生产回路、同值重连的专门正式remote回路仍未单独验收，self-test/direct证据不冒充这些边界。
+- **测试进程协调**：supervisor支持显式stop-file和有界真实回收，requested仅在reaped后成功；Darwin EPERM退出宽限为100ms，持续拒绝仍抛出原异常。dual server常驻到两个client均写实际完成码，再强制回收，不把未drained的CLOSED改成成功。普通shared-PSK连续 **10/10**、ASan/UBSan连续 **10/10**，普通vehicle **1/1**、ASan/UBSan **2/2**；主代理最终ASan/UBSan聚焦组合 **11/11**。强制回收的dual不再声称有结束统计 `rejected=0`，非法pitch和越权拒绝由真实BRWD direct覆盖。
+- **Vulkan**：设备丢失在公共/后端状态锁存；destroy、one-shot、mip、download、cubemap/transition、screenshot、AS接线、单资源和聚合FBO均区分成功、明确lost与可重试非lost失败。完成回调只在真实成功后执行并提交布局；retire动态/inline记录统一FIFO，录制OOM和内部layout command buffer不再遗失。offscreen/MRT pending-transition后聚合销毁的旧实现均由ASan实际报告heap-use-after-free，修复后完整专项 **28/28**，主代理在RelWithDebInfo+ASan、`detect_leaks=0`下复核 **28/28**。普通focused **9/9**、Apple M2 MoltenVK真实图形 **3/3**，validation gate为0，golden MAE **0.33/0.64**；独立终审无剩余finding。
+- **未覆盖边界**：故障是实际驱动调用前的API返回注入，不是真实GPU/TDR；本机 `accelerationStructure=0`，AS只有接线/编译审查，连续多层host OOM fail-stop未实测。Apple本轮 `detect_leaks=0`，没有LSan证据。并行ASan施压曾保留一次vehicle位置/输入窗口失败，不能宣称该独立时序敏感性已消除。Windows/QNX和其它实机不由本机结果替代。
+- **Snowflake与换代读取**：固定 Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，源树未修改。workflow精确选择器实际注册85项，首次执行 **84 PASS + 1 FAIL**，`combat_level_rebound`在CSNP新代已到达、Aspect完整血量baseline尚未读取时误判；测试改为等待新level和有效完整血量，仍要求零协议错误，未改产品wire或换代语义。该回路随后连续 **5/5 PASS**，完整精确选择器复验 **85/85 PASS（531.00秒）**，真实TLS/socket、共享PSK和vehicle均实际执行。
+- **最终完整 macOS**：在第五轮Vulkan和换代读取修正后，按顺序重新构建并运行两个既有树。Metal `engine/build-macos-current` 为 **562 registered = 557 PASS + 5条件SKIP + 0 FAIL（471.77秒）**；auto/Vulkan `engine/build-macos` 为 **569 registered = 563 PASS + 6条件SKIP + 0 FAIL（279.85秒）**。Metal SKIP为D3D12依赖门、三个NM能力合同和crash-context；auto另含 `test_mypal_screen_vulkan_sim` 条件SKIP。两树的core_app compat/config均实际执行通过，不把SKIP算作PASS。
+- **静态合同**：树半保持 **90 delivered + 14 open + 32 kept，9 documents，0 findings**；Git半 **90 rows，0 findings**，静态调用顺序 **1126 files，0 findings**，`git diff --check`通过。完整普通/网络最终复验和实际推送/远端收据见下文，未执行项目不预写通过。
+
 ## 三项活动Transition推送与远端收据（2026-12-29）
 
 - **提交、合并与普通推送**：生产 `80f903124745ba5b162281a0889f5ff8ef288987`，独立第二项缺失采样修复 `beb483832c725e4755b847d311832ea1bed9fb3a`，第三项缺失seeded-pose修复 `c402ba1fee948c47ed6b452bc18c8ce8203ffbe3`，最终功能交付 `cecbf1169cc498e4c2a9eef8a22e6733f66bcb4a`。主工作树fast-forward `0988e69f..cecbf116`，合并后focused加七项合同 **11/11 PASS（180.65秒）**；`c5982664..cecbf116` 普通推送成功，当时本地、tracking和 `ls-remote` 一致，未强推。

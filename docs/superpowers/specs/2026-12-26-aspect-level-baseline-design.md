@@ -119,3 +119,16 @@ focused、ASan+UBSan+LSan、纯库 TSan、默认全部目标、30 个显式 fuzz
 - 共享 live World、多写入者权威 simulation 合并、动态 persistent id 分配；
 - 新 wire、ACK/可靠传输协议、AOI 算法或 Snowflake 修改；
 - QNX、QNX present 日志 Minor、`#326` 和完整 CryENGINE parity。
+
+## 当前修正（2026-12-29）：CSNP 水位与换级发送顺序
+
+前述“下一次正常 AOI sync 消费换级请求”还需要一条传输前置条件：该 slot 必须已经成功把**当前 level 的 CSNP**交给 reactor 出站队列。`CoreAppNetTransport` 因此增加每 slot `aspect_csnp_level`，只在 CSNP 编码成功且该 slot `BREAK_NET_SEND_OK` 后记录 `snapshot.level_generation`；编码失败或 OVERLOAD/CLOSED 不推进它。最后成功水位可以仍是旧 level，不能误写为 0 或新 level。
+
+发送分两段，避免把普通行为一并反转：
+
+1. 已接受当前 level 的 slot 仍在 CSNP outbox 前执行普通 AOI sync；首次 baseline 的既有等待、同 level dirty 与 CSNP 的相对顺序不变。
+2. 只有旧 `aspect_synced_level` 非零且落后、并已接受当前 level CSNP 的 slot，才在 outbox 后执行换级 sync。新 level CSNP 因而先于完整 active BRA；失败 slot 等待下一次成功，其它已就绪 slot 不被阻塞。`level_baselines` 仍只计成功 force 请求，恢复时恰好增加一次，后续同值 tick 不制造 DIRTY。
+
+`net_slot_move` 同时迁移 `aspect_synced_level`、`aspect_csnp_level` 和既有首包/AOI 状态，并清源 slot；close、release、add 和 destroy 都清理新水位，禁止跨连接或代次复用。真实回归先让身份 A 在临时 slot 完成初始 baseline，再释放占用首选 slot 的未认证 blocker，并在同一 tick 换级且保持值不变，实际 reclaim 后恰好重发一次完整 baseline，源 slot 不残留水位。
+
+新增真实 `net_send_pending` 回归在旧实现上为 **195 PASS + 4 FAIL / 199**，分别捕获换级 BRA 抢跑、CSNP encode/send 失败抢跑和 slot move 漏 full。最终直接套件 **199/199 PASS**；transport 重复 CTest 3 次通过，包含普通 Aspect loopback、remote Aspect 直接测试与 `test_core_app_network_remote_aspect_level` 的聚焦组合 **4/4 PASS**。这些是本次局部验证，不改写前述历史门禁或状态总账。
