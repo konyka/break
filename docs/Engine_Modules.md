@@ -1022,11 +1022,13 @@ typedef struct {
 
 `6a201d32` 复用既有尾项元数据，以tail 1交付四项override活动，active_count最大4且第五项原子拒绝。第四项容量复用/强制OOM、四项raw/shaping/归一化、14.75和12.4、独立time/event/TRS、逐帧单项出队和第四项左移元数据均有回归；zero-weight/no-pose继续且不复活，缺失第二至第四项clip保持独立采样或seeded pose。`1d0c8528` 以深快照补强第五项及OOM原子性观测，不是另一能力行。
 
+`00f440e5` 以tail 2交付五项override活动，active_count最大5且第六项原子拒绝；`86d0ee8d` 修正完成帧第五项time推进。第五项容量复用/强制OOM深尾快照、五项raw/shaping/归一化、67196/3553和16.4、独立time/event/TRS、逐帧单项出队及第四/第五项左移元数据均有回归；zero-weight/no-pose继续且不复活，第二至第四项clip缺失仍采样第五项，第五项缺失以seeded pose和weight参与。旧两项、三项、四项和普通FIFO保持通过。
+
 **IK 系统：** 内置 Two-Bone IK 解析求解器（余弦定理），支持 `weight` 渐变与 `pole_vector` 方向控制。
 
 **单元测试：** `tests/test_animation.c`（2026-12-10 为 45 个测试用例，覆盖 AnimBlendState 层级混合、bone_mask 兼容、全关节逐层启用、交叉淡入淡出、Two-Bone IK 求解与既有金标准）
 
-**当前单元测试：** `tests/test_animation.c` **110/110**、locomotion **10/10**、aim **5/5**；包含animation、locomotion、`test_anim_aim`、公共C++20 API和core_app生命周期的五项focused CTest **5/5 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异、九类两项活动transition变异、十类三项活动transition变异和十一类四项活动transition变异均RED并精确恢复。四项override活动已交付；**五到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**仍开放。
+**当前单元测试：** `tests/test_animation.c` **117/117**、locomotion **10/10**、aim **5/5**；包含animation、locomotion、`test_anim_aim`、公共C++20 API和core_app生命周期的五项focused CTest **5/5 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异、九类两项活动transition变异、十类三项活动transition变异、十一类四项活动transition变异和十二类五项活动transition变异均RED并精确恢复。五项override活动已交付；**六到八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**仍开放；动态参考差分与真实GPU未验收。
 
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）

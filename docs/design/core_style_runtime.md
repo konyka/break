@@ -329,3 +329,11 @@ play/stop/locomotion清逻辑队列并复用容量，fade/crossfade保留完整F
 zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三项clip仍采样第四项，缺失第四项使用seeded pose，旧两项、三项及普通FIFO不变。最终focused **4/4 PASS**、animation **103/103**、locomotion **10/10**；十一类变异均RED后精确恢复，`1d0c8528` 的深快照只补强原子性观测。
 
 **五到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：阶段C的五项活动override transition
+
+`00f440e5fd30f47377603a171075bafdc5d07a76` 在既有动态尾项的tail 2保存第五项独立元数据，active_count最大5，第六项原子拒绝；`86d0ee8d4ac3cb6ca9daf8bacc4b86ba85565861` 修正完成帧第五项time推进。第五项正常复用容量，强制扩容OOM保持完整state和两项深尾heap快照；五项raw按1-p4缩放先前项后分别shaping并归一化，手算 **67196/3553** 和 **16.4**。五项独立time/event/TRS，逐帧只出一个队首，第四/第五项左移并保留全部元数据。
+
+zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三/第四项clip仍采样第五项，缺失第五项使用seeded pose，覆盖 **16346/3553**、**6378/3553** 和nlerp，旧两项、三项、四项及普通FIFO不变。最终focused **5/5 PASS**、animation **117/117**、locomotion **10/10**、AIM **5/5**；十二类变异均RED后精确恢复，第六项覆盖使用三项深尾heap快照，OOM变异只进入第五项扩容提交路径。
+
+**六到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

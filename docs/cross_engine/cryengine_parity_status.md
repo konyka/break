@@ -99,6 +99,7 @@
 | Cry兼容两项活动override transition | `ea621756` | `engine/src/animation/animation.h` | `anim_layer_queue_transition` | `test_animation` |
 | Cry兼容三项活动override transition | `80f90312` | `engine/src/animation/animation.h` | `bool transition_active;` | `test_animation` |
 | Cry兼容四项活动override transition | `6a201d32` | `engine/src/animation/animation.c` | `u32 fourth = (L->queued_tail_count > 1u &&` | `test_animation` |
+| Cry兼容五项活动override transition | `00f440e5` | `engine/src/animation/animation.c` | `u32 fifth = (L->queued_tail_count > 2u &&` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -219,6 +220,10 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 四项活动独立Windows与Proton收据（2026-12-29）：Windows run `52553296157`、job `162601000224` 为 **completed/success**，headless/合同、WARP runtime、push-constant、Agility及artifact上传实际成功，Real GPU只是placeholder。Proton run `52556359405`、job `162611736021` 为 **completed/success**，安装、Proton/vkd3d合同和收据实际成功，不冒充真实GPU。
 
 四项活动持续开放边界：**五到八项、additive、复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取凭据，长期goal不complete。本纯收据提交自身的CI不循环追加。
+
+五项活动transition证据补充（2026-12-30）：生产 `00f440e5fd30f47377603a171075bafdc5d07a76` 以既有 `AnimQueuedClip` 的tail 2保存第五项，active_count最大5，第六项原子拒绝；完成帧time推进修复为 `86d0ee8d4ac3cb6ca9daf8bacc4b86ba85565861`。正常第五项复用tail pointer/capacity；强制容量耗尽并注入OOM时，完整state及两项深尾heap快照不变，重试成功。五项raw `(1-p1)(1-p2)(1-p3)(1-p4),p1(1-p2)(1-p3)(1-p4),p2(1-p3)(1-p4),p3(1-p4),p4` 分别shaping并归一化；p1=p2=p3=p4=.5时weights为25/3553、25/3553、113/3553、565/3553、2825/3553，输出 **67196/3553**，完成帧场景输出 **16.4**。五项独立time/event/TRS，逐帧最多移除一个队首，第四/第五项依次左移并保留元数据。第二/第三/第四项clip缺失仍采样第五项；第五项缺失使用seeded pose和weight，覆盖 **16346/3553**、**6378/3553** 与nlerp。zero-weight/no-pose及旧两项、三项、四项和普通FIFO回归保持通过。
+
+五项活动Task 2与合同补充（2026-12-30）：十二类定向变异均实际RED并精确恢复；提前返回处使用临时非中止探针观察原目标output/TRS/event/scale/nlerp断言，第六项覆盖由完整state及三项深尾heap快照判红，OOM变异只进入第五项扩容提交路径并由完整state及两项深尾heap快照判红。恢复后focused **5/5 PASS**、animation **117/117**、locomotion **10/10**、AIM **5/5**，CTest注册 **704**；生产与Task 1正式测试临时diff为0。合同-only RED唯一finding为缺 `00f440e5` 行；`git log --reverse -S'u32 fifth = (L->queued_tail_count > 2u &&' -- engine/src/animation/animation.c` 仅返回该生产提交。GREEN后树半 **92 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **92 rows + 0 findings**。本项只有source-derived与unit/CTest证据；**六到八项、additive、复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**保持开放，动态参考差分与真实GPU未验收，QNX暂停且不读取凭据，长期goal不complete。
 
 ## 仍开放
 

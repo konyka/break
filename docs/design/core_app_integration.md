@@ -3770,3 +3770,9 @@ Task 2九类变异均RED并精确恢复，恢复后focused **4/4 PASS**、animat
 服务端每连接 World drain 前后比较 `stats.applied_packets`，仅实际增加时执行 client-view merge/publish；`drained` 数量不作为 applied 证据。原 `written!=0` 成功路径不变，完整 unchanged 路径另要求 `entities==1、skipped==0、written==0、unchanged+kept==2`。无新包、malformed、rejected 或旧 diagnostic 不推进快照；close、session 重连和 rebaseline 仍先失效，必须由新代 fresh merge 恢复。缺 19/20、非法 pitch、越权写和 record/replay 拒绝保持原样。
 
 unchanged 也会发送意味着每个呈现的 World 包都承担 clone/full 编码、分片、带宽及服务端 merge/trace 成本，这是有意的合同而非 merge 节流。`view_sent` 只记全部分片成功经过发送入口的 full 数，既不是服务端已合并计数，也不是 merge ACK；BRWC ACK 仍只确认 World Session 包。测试分为发送边界 self-test、真实 BRWD full 的 transport direct，以及真实 core_app server/正式 remote 生产回路；双正式 remote 共享 PSK 的双向值由 `test_core_app_network_remote_client_view_shared_psk` 覆盖，匿名缺组件 10 的发送编码与 direct 合并覆盖不冒充匿名正式 remote 生产验收。
+
+## 补充（2026-12-30）：五项活动transition的core_app重编译边界
+
+`00f440e5fd30f47377603a171075bafdc5d07a76` 复用既有 `AnimQueuedClip` 和公开布局，以tail 2交付最多五项override活动；动态FIFO所有权不变，`86d0ee8d4ac3cb6ca9daf8bacc4b86ba85565861` 修正完成帧第五项time推进。第五项容量复用/强制OOM深尾快照、raw/shaping/归一化、67196/3553和16.4、独立TRS/event、逐帧单项出队、第四/第五项左移元数据、所有缺失clip seed及zero-weight/no-pose均由库内直接测试覆盖。core_app、公开C++20 API和core_app locomotion已整体重编译并通过，最终focused **5/5 PASS**、animation **117/117**、locomotion **10/10**、AIM **5/5**。
+
+本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线。完整八项窗口中的**六到八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

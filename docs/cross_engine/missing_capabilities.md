@@ -2220,3 +2220,11 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 第二/第三项clip缺失仍采样第四项，第四项缺失以seeded pose和weight参与，覆盖61/16、57/32和nlerp。最终focused **4/4 PASS**、animation **103/103**、locomotion **10/10**，十一类变异均RED后精确恢复；`1d0c8528d3496746b4850bc300c4a48c0e9ce570` 只补强深快照观测。旧两项、三项和普通FIFO保持通过。
 
 仍开放：**五到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：只关闭五项活动override transition子集
+
+`00f440e5fd30f47377603a171075bafdc5d07a76` 将活动能力扩为五项override：第五项存tail 2，第六项原子拒绝，容量复用和强制OOM保持旧tail及完整state；`86d0ee8d4ac3cb6ca9daf8bacc4b86ba85565861` 修正完成帧第五项time推进。五项raw按1-p4缩放先前项后shaping/归一化，手算 **67196/3553** 和 **16.4**；五项独立time/event/TRS，每次求值只移除一个队首，第四/第五项左移并保留全部元数据。zero-weight、预淡出no-pose和locomotion均覆盖。
+
+第二/第三/第四项clip缺失仍采样第五项，第五项缺失以seeded pose和weight参与，覆盖 **16346/3553**、**6378/3553** 和nlerp。最终focused **5/5 PASS**、animation **117/117**、locomotion **10/10**、AIM **5/5**，十二类变异均RED后精确恢复；第六项覆盖与OOM分别使用三项和两项深尾heap快照，OOM只进入第五项扩容提交路径。旧两项、三项、四项和普通FIFO保持通过。
+
+仍开放：**六到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

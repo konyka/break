@@ -18836,3 +18836,27 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **独立Windows**：run `52553296157`、job `162601000224` 均为 **completed/success**；headless/合同、WARP runtime、push-constant、Agility及artifact上传实际成功，Real GPU仅为placeholder。
 - **独立Proton**：run `52556359405`、job `162611736021` 均为 **completed/success**；安装、Proton/vkd3d合同和收据实际成功，不冒充真实GPU。
 - **持续开放**：五到八项、additive、复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；QNX暂停且不读取凭据，长期goal不complete。本纯收据提交自身的CI不循环追加。
+
+## Cry兼容五项活动override transition（2026-12-30）
+
+- **范围与提交**：BASE/生产HEAD为 `86d0ee8d4ac3cb6ca9daf8bacc4b86ba85565861`，Task 1生产提交为 `00f440e5fd30f47377603a171075bafdc5d07a76`，完成帧修复为 `86d0ee8d`。只交付五项override活动，六到八项仍开放。
+- **第五项存储与原子性**：第五项复用 `AnimQueuedClip` 既有字段并存tail 2，active_count最大5，第六项及非法tail状态原子拒绝。正常第五项复用既有pointer/capacity；强制容量耗尽并注入OOM时，在扩容提交前保持pointer/capacity/count、完整state和两项深尾heap快照，随后重试成功。公开结构布局与动态FIFO所有权不变。
+- **五项权重**：p1/p2/p3/p4独立按fabs(dt)及各自trans time推进，raw为 `(1-p1)(1-p2)(1-p3)(1-p4),p1(1-p2)(1-p3)(1-p4),p2(1-p3)(1-p4),p3(1-p4),p4`，分别shaping并归一化。p1=p2=p3=p4=.5时weights为25/3553、25/3553、113/3553、565/3553、2825/3553，常量4/8/12/16/20输出 **67196/3553**；前四项完成且p4=.25的完成帧场景输出 **16.4**。
+- **独立求值**：五项独立duration/time/speed/loop/event及TRS，旋转按累计weight执行nlerp。第五项mid、正/反loop-wrap和非零time TRS均覆盖；缺失第二/第三/第四项clip仍采样第五项，缺失第五项以当前输出seed并参与weight，位置 **16346/3553**、scale **6378/3553**、nlerp z/w **0.59113665/0.80657142**。
+- **逐帧单项出队**：本帧事件/采样后每次求值最多promote一次。第二项成为当前项，第三项移入内联，第四项左移到tail 0、第五项左移到tail 1，保留time/priority/weight/trans_time/speed/loop及tail容量；旧两项、三项、四项和普通FIFO分支保持通过。
+- **Zero/no-pose与清理**：weight=0仍推进五项；预淡出no-pose冻结旧当前time而后续项继续，只在当前weight==0时提升且不复活。play/stop/locomotion清逻辑活动并保留容量。
+- **Task 1与恢复证据**：Task 1新增七个五项回归及locomotion清理，controller复验focused **5/5**、animation **117/117**、locomotion **10/10**、AIM **5/5**、注册 **704**。Task 2十二类变异全部恢复后复验结果相同，生产与Task 1正式测试临时diff为0；本Task只执行focused和直接测试，未运行完整704。
+- **变异1——先前项不乘1-p4**：将第四项raw `p3*(1-p4)` 改为 `p3`，正常 **112 PASS + 5 FAIL / 117**；定向探针使 **67196/3553** 和 **16.4** output断言均实际RED，diff分别为1.13232和0.0363636。
+- **变异2——五项不归一化**：将五项 `sum` 改为1，正常 **113 PASS + 4 FAIL / 117**；五项weight断言及 **67196/3553** output均RED，output diff为7.01937。
+- **变异3——第五项time不推进**：正常 **113 PASS + 4 FAIL / 117**；独立time断言diff为0.5，定向探针进一步使位置 **61546/3553**、scale **6378/3553** 和nlerp z/w断言实际RED。
+- **变异4——漏第五项事件**：正常 **115 PASS + 2 FAIL / 117**，缺失先前项场景及 `fifth_mid` 的事件计数RED；非中止探针继续执行 `fifth_mid`、`fifth_complete_mid`、正/反loop的 `fifth_loop_end` 字符串断言及三个缺失先前项场景，全部实际RED。
+- **变异5——一帧连续移除两项**：将第五项提升后的tail count从2改为1，正常 **113 PASS + 4 FAIL / 117**；全部priority到1后的 `active_count=4` 在 `test_animation.c:3216`、`:3903` 实际RED。
+- **变异6——提升丢第五项priority/time**：提升时错误复制第四项，正常 **114 PASS + 3 FAIL / 117**；定向探针使tail 1 time **0.0625**、priority **0.25** 及后续time **0.0625/0.09375** 断言实际RED。
+- **变异7——第六项覆盖tail**：仅在第六项分支模拟覆盖tail 2并放行，正常 **115 PASS + 2 FAIL / 117**；非中止探针越过首个返回值断言后，完整state `memcmp` 和三项深尾heap快照 `memcmp` 均实际RED。
+- **变异8——第五项OOM预提交**：只在第五项扩容失败提交点模拟预提交pointer/capacity/count，正常 **116 PASS + 1 FAIL / 117**，完整state `memcmp` 在 `test_animation.c:3063` RED；NULL安全的深快照探针使两项深尾heap断言实际RED，普通FIFO及旧活动路径未改且其余116项保持PASS。
+- **变异9——no-pose第五项停止**：只在no-pose第五项time推进处停止，正常 **116 PASS + 1 FAIL / 117**，预淡出后续帧第五项time **0.5** 在 `test_animation.c:4061` RED；非中止探针继续观察后续time、event、priority、active和blend断言。
+- **变异10——active_count漏tail 2**：animation **111 PASS + 6 FAIL / 117**、locomotion **9 PASS + 1 FAIL / 10**，多处第五项 `active_count=5` 断言RED，AIM保持 **5/5**。
+- **变异11——缺失第五项clip时跳过seed/weight**：正常 **116 PASS + 1 FAIL / 117**；定向探针使 **16346/3553** position、**6378/3553** scale及nlerp z/w四项断言均实际RED。
+- **变异12——以第二/第三/第四项clip全部有效作为第五项前置**：正常 **116 PASS + 1 FAIL / 117**；非中止探针在missing=1/2/3三个场景分别执行output、第五项time、事件计数和 `fifth_missing_mid` 字符串断言，三轮均实际RED。
+- **合同与anchor**：合同-only RED唯一finding为缺 `00f440e5` 行，输出 **91 delivered + 14 open + 32 kept + 9 documents + 1 finding**。`git log --reverse -S'u32 fifth = (L->queued_tail_count > 2u &&' -- engine/src/animation/animation.c` 仅返回 `00f440e5fd30f47377603a171075bafdc5d07a76`；GREEN后树半 **92 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **92 rows + 0 findings**。
+- **Task 2验证边界与开放项**：完整普通CTest、sanitizer、TSan、fuzz、archive/clean和远端验收不属于本Task执行范围，不预写。**六到八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，长期goal不complete。
