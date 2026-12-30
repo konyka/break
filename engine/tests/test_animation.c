@@ -30,7 +30,7 @@ u32 rhi_frame_index(RHIDevice *dev) { (void)dev; return 0u; }
 /* ---- Helpers to build simple AnimClips ---- */
 
 /* AnimClip is ~328KB, must be static to avoid stack overflow */
-static AnimClip g_clips[7];
+static AnimClip g_clips[8];
 
 static void init_translation_clip(AnimClip *clip, u32 joint, f32 dur,
                                  f32 x0, f32 y0, f32 z0,
@@ -2640,7 +2640,8 @@ TEST(animation_active_transition_api_and_atomic_reject)
     ASSERT_EQ(anim_layer_queue_count(&st, 1u), 4u);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
     AnimBlendState before;
-    AnimQueuedClip before_tail[5];
+    AnimQueuedClip before_tail[6];
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
     ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
     ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
     ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
@@ -3115,7 +3116,7 @@ TEST(animation_six_active_oom_and_fifo_reject)
     anim_blend_state_destroy(&st);
 }
 
-TEST(animation_seven_active_oom_and_eighth_reject)
+TEST(animation_seven_active_oom_and_fifo_reject)
 {
     AnimBlendState st;
     anim_blend_state_init(&st, 4u);
@@ -3142,10 +3143,6 @@ TEST(animation_seven_active_oom_and_eighth_reject)
     memcpy(&before, &st, sizeof(st));
     AnimQueuedClip before_tail[5];
     memcpy(before_tail, st.layers[1].queued_tail, sizeof(before_tail));
-    ASSERT_FALSE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
-    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
-    ASSERT_TRUE(memcmp(before_tail, st.layers[1].queued_tail,
-                       sizeof(before_tail)) == 0);
     ASSERT_FALSE(anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false));
     ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
     ASSERT_TRUE(memcmp(before_tail, st.layers[1].queued_tail,
@@ -3179,6 +3176,93 @@ TEST(animation_seven_active_oom_and_eighth_reject)
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
     ASSERT_EQ(st.layers[1].queued_tail_count, 5u);
     ASSERT_FALSE(st.layers[1].queued_tail[4].transition_active);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_eight_active_oom_and_ninth_reject)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 7u; ++i) {
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, false, 1.0f));
+    }
+    AnimQueuedClip *old_tail = st.layers[1].queued_tail;
+    u32 old_capacity = st.layers[1].queued_tail_capacity;
+    ASSERT_EQ(old_capacity, 8u);
+    anim_queue_test_reset();
+    anim_queue_test_fail_next_realloc();
+    bool eighth_queued = anim_layer_queue_transition(&st, 1u, 7u, 0.0078125f,
+                                                     true, 2.0f);
+    anim_queue_test_reset();
+    ASSERT_TRUE(eighth_queued);
+    ASSERT_TRUE(st.layers[1].queued_tail == old_tail);
+    ASSERT_EQ(st.layers[1].queued_tail_capacity, old_capacity);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 6u);
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 8u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    ASSERT_TRUE(st.layers[1].queued_tail[5].transition_active);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].time, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_priority, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_weight, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_time, 2.0f, 0.0f);
+    AnimBlendState before;
+    memcpy(&before, &st, sizeof(st));
+    AnimQueuedClip before_tail[6];
+    memcpy(before_tail, st.layers[1].queued_tail, sizeof(before_tail));
+    ASSERT_FALSE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(before_tail, st.layers[1].queued_tail,
+                       sizeof(before_tail)) == 0);
+    ASSERT_FALSE(anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false));
+    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(before_tail, st.layers[1].queued_tail,
+                       sizeof(before_tail)) == 0);
+    anim_blend_state_destroy(&st);
+
+    for (u32 invalid = 0; invalid < 5u; ++invalid) {
+        anim_blend_state_init(&st, 4u);
+        for (u32 i = 0; i < 7u; ++i) {
+            ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, false, 1.0f));
+        }
+        st.layers[1].queued_tail[invalid].transition_active = false;
+        memcpy(&before, &st, sizeof(st));
+        AnimQueuedClip before_invalid_tail[5];
+        memcpy(before_invalid_tail, st.layers[1].queued_tail,
+               sizeof(before_invalid_tail));
+        ASSERT_FALSE(anim_layer_queue_transition(&st, 1u, 7u, 1.0f, false, 1.0f));
+        ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+        ASSERT_TRUE(memcmp(before_invalid_tail, st.layers[1].queued_tail,
+                           sizeof(before_invalid_tail)) == 0);
+        anim_blend_state_destroy(&st);
+    }
+
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 7u; ++i) {
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, false, 1.0f));
+    }
+    st.layers[1].queued_tail_capacity = st.layers[1].queued_tail_count;
+    anim_queue_test_reset();
+    memcpy(&before, &st, sizeof(st));
+    AnimQueuedClip before_oom_tail[5];
+    memcpy(before_oom_tail, st.layers[1].queued_tail, sizeof(before_oom_tail));
+    anim_queue_test_fail_next_realloc();
+    ASSERT_FALSE(anim_layer_queue_transition(&st, 1u, 7u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(memcmp(&before, &st, sizeof(st)) == 0);
+    ASSERT_TRUE(memcmp(before_oom_tail, st.layers[1].queued_tail,
+                       sizeof(before_oom_tail)) == 0);
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 7u, 1.0f, false, 1.0f));
+    ASSERT_EQ(st.layers[1].queued_tail_count, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail_capacity, 10u);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        ASSERT_TRUE(anim_layer_queue_clip(&st, 1u, i, 1.0f, false));
+    }
+    ASSERT_EQ(anim_layer_queue_count(&st, 1u), 8u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 6u);
+    ASSERT_FALSE(st.layers[1].queued_tail[5].transition_active);
     anim_blend_state_destroy(&st);
 }
 
@@ -3539,6 +3623,131 @@ TEST(animation_seven_active_weights_times_and_six_step_removal)
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
     anim_blend_evaluate(&st, 0.5f, g_clips, 7u);
     ASSERT_FLOAT_EQ(st.layers[1].time, 0.0234375f, 1e-6f);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_eight_active_weights_times_and_seven_step_removal)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 4.0f, x, 0, 0, x, 0, 0);
+    }
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 0u, 1.0f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 1u, 0.5f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 2u, 0.25f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 3u, 0.125f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 4u, 0.0625f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 5u, 0.03125f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 6u, 0.015625f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 7u, 0.0078125f, true, 1.0f));
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].time, 0.125f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].time, 0.0625f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].time, 0.03125f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].time, 0.015625f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].time, 0.0078125f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].time, 0.00390625f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].transition_weight,
+                    107890705.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight,
+                    107890705.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_weight,
+                    438356945.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_weight,
+                    1809019825.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].transition_weight,
+                    7700341025.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].transition_weight,
+                    34805541433.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_weight,
+                    174027707165.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_weight,
+                    870138535825.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0],
+                    8435512012728.0f/272283820907.0f, 4e-5f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 32.0f, 1e-6f);
+    ASSERT_EQ(st.layers[1].clip_index, 1u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].speed, 0.5f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 2u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 3u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].time, 0.125f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].speed, 0.125f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 4u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].time, 0.0625f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].speed, 0.0625f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[2].clip_index, 5u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].time, 0.03125f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].speed, 0.03125f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[3].clip_index, 6u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].time, 0.015625f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].speed, 0.015625f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[4].clip_index, 7u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].time, 0.0078125f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].speed, 0.0078125f, 0.0f);
+    ASSERT_TRUE(st.layers[1].queued_tail[4].looping);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_priority, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_weight, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_time, 1.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 7u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 5u);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 2u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 3u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 4u);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_tail[2].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[3].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 6u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 4u);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 3u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 4u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[2].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 5u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 3u);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 4u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 2u);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 3u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 1u);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 7u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.0078125f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 0u);
+
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 7u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.0078125f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.01171875f, 1e-6f);
     anim_blend_state_destroy(&st);
 }
 
@@ -4759,6 +4968,301 @@ TEST(animation_six_active_zero_weight_and_prefadeout)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_eight_active_first_seven_complete_before_eighth)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 1.0f, x, 0, 0, x, 0, 0);
+    }
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 transition_time = i == 7u ? 4.0f : 1.0f;
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, false,
+                                                transition_time));
+    }
+    anim_blend_evaluate(&st, 1.0f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 28.4f, 1e-5f);
+    ASSERT_FLOAT_EQ(st.layers[1].transition_weight, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_weight, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_weight, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].transition_weight, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].transition_weight, 0.9f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_weight, 0.1f, 1e-6f);
+    ASSERT_EQ(st.layers[1].clip_index, 1u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 2u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 3u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 4u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[2].clip_index, 5u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[3].clip_index, 6u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[4].clip_index, 7u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_priority, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_time, 4.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 7u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 5u);
+
+    anim_blend_evaluate(&st, 0.25f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 2u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 3u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 4u);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_tail[2].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[3].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 6u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 3u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 4u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[2].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 5u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 4u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[1].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 5u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_tail[0].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 3u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 6u);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 7u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_eight_active_time_varying_trs_and_events)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 7u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 1.0f, x, 0, 0, x, 0, 0);
+    }
+    init_translation_clip(&g_clips[7], 0u, 1.0f, 28, 0, 0, 32, 0, 0);
+    f32 times[2] = {0.0f, 1.0f};
+    f32 rotations[2][4] = {{0, 0, 0, 1}, {0, 0, 1, 0}};
+    f32 scales[2][4] = {{1, 1, 1, 0}, {3, 3, 3, 0}};
+    anim_clip_add_channel(&g_clips[7], 0u, ANIM_PATH_ROTATION, 2u,
+                          times, (const f32 *)rotations);
+    anim_clip_add_channel(&g_clips[7], 0u, ANIM_PATH_SCALE, 2u,
+                          times, (const f32 *)scales);
+    anim_clip_add_event(&g_clips[7], 0.25f, "eighth_mid");
+    anim_clip_add_event(&g_clips[7], 0.75f, "eighth_complete_mid");
+    g_two_active_event_count = 0u;
+    anim_set_event_callback(&st, two_active_event_cb, NULL);
+    for (u32 i = 0; i < 8u; ++i)
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, i, 1.0f, false, 1.0f));
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.layers[0].queued_tail[5].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0],
+                    2285840784233.0f/77795377402.0f, 4e-5f);
+    ASSERT_FLOAT_EQ(st.local_scales[0].e[0],
+                    1959273819453.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.59354285f, 2e-4f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.80480239f, 2e-4f);
+    ASSERT_EQ(g_two_active_event_count, 1u);
+    ASSERT_STR_EQ(g_two_active_events[0], "eighth_mid");
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 8u);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_EQ(g_two_active_event_count, 2u);
+    ASSERT_STR_EQ(g_two_active_events[1], "eighth_complete_mid");
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 32.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 3.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_scales[0].e[1], 3.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_scales[0].e[2], 3.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 1.0f, 2e-4f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.0f, 2e-4f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 7u);
+    ASSERT_EQ(st.layers[0].queued_tail_count, 5u);
+    ASSERT_FLOAT_EQ(st.layers[0].queued_tail[4].time, 1.0f, 1e-6f);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 1.0f, x, 0, 0, x, 0, 0);
+    }
+    anim_clip_add_event(&g_clips[7], 1.0f, "eighth_loop_end");
+    g_two_active_event_count = 0u;
+    anim_set_event_callback(&st, two_active_event_cb, NULL);
+    for (u32 i = 0; i < 8u; ++i)
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, i, 1.0f, true, 4.0f));
+    anim_blend_evaluate(&st, 1.0f, g_clips, 8u);
+    ASSERT_EQ(g_two_active_event_count, 1u);
+    ASSERT_STR_EQ(g_two_active_events[0], "eighth_loop_end");
+    ASSERT_FLOAT_EQ(st.layers[0].queued_tail[5].time, 0.0f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 8u);
+    anim_blend_evaluate(&st, -0.25f, g_clips, 8u);
+    ASSERT_EQ(g_two_active_event_count, 2u);
+    ASSERT_STR_EQ(g_two_active_events[1], "eighth_loop_end");
+    ASSERT_FLOAT_EQ(st.layers[0].queued_tail[5].time, 0.75f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 8u);
+    anim_blend_evaluate(&st, -1.0f, g_clips, 8u);
+    ASSERT_EQ(g_two_active_event_count, 3u);
+    ASSERT_STR_EQ(g_two_active_events[2], "eighth_loop_end");
+    ASSERT_FLOAT_EQ(st.layers[0].queued_tail[5].time, 0.75f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 8u);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_eight_active_zero_weight_and_prefadeout)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 4.0f, x, 0, 0, x, 0, 0);
+    }
+    anim_clip_add_event(&g_clips[7], 0.005f, "eighth_zero_mid");
+    g_two_active_event_count = 0u;
+    anim_set_event_callback(&st, two_active_event_cb, NULL);
+    for (u32 i = 0; i < 7u; ++i)
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, true, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 7u, 0.0078125f, true, 1.0f));
+    anim_layer_set_weight(&st, 1u, 0.0f);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].time, 0.00390625f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[2].transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[3].transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_priority, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].weight, 0.0f, 0.0f);
+    ASSERT_EQ(g_two_active_event_count, 0u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 1u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].time, 0.0078125f, 1e-6f);
+    ASSERT_EQ(g_two_active_event_count, 1u);
+    ASSERT_STR_EQ(g_two_active_events[0], "eighth_zero_mid");
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 7u);
+    ASSERT_EQ(st.layers[1].queued_tail_count, 5u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 2u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 6u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 3u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 5u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 4u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 5u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 3u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 6u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 7u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.0078125f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 4.0f, x, 0, 0, x, 0, 0);
+    }
+    anim_clip_add_event(&g_clips[7], 0.4f, "eighth_fade_mid");
+    g_two_active_event_count = 0u;
+    anim_set_event_callback(&st, two_active_event_cb, NULL);
+    anim_layer_play(&st, 1u, 0u, 1.0f, true);
+    ASSERT_TRUE(anim_layer_fade_out(&st, 1u, 0.25f));
+    for (u32 i = 1u; i < 8u; ++i)
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, true, 1.0f));
+    anim_blend_evaluate(&st, 0.25f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_priority, 0.25f, 1e-6f);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    anim_blend_evaluate(&st, 0.25f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].time, 0.5f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_priority, 0.5f, 1e-6f);
+    ASSERT_EQ(g_two_active_event_count, 1u);
+    ASSERT_STR_EQ(g_two_active_events[0], "eighth_fade_mid");
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    anim_blend_evaluate(&st, 0.25f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 0.25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.75f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].time, 0.75f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_priority, 0.75f, 1e-6f);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    anim_blend_evaluate(&st, 0.25f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 1u);
+    ASSERT_FLOAT_EQ(st.layers[1].time, 1.0f, 1e-6f);
+    ASSERT_EQ(st.layers[1].queued_clip_index, 2u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[1].queued_tail[4].clip_index, 7u);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].time, 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_priority, 1.0f, 0.0f);
+    ASSERT_EQ(g_two_active_event_count, 1u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 7u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 2u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 6u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 3u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 5u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 4u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 5u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 3u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 6u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 8u);
+    ASSERT_EQ(st.layers[1].clip_index, 7u);
+    ASSERT_FALSE(st.layers[1].active);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
+    anim_blend_state_destroy(&st);
+}
+
 TEST(animation_seven_active_first_six_complete_before_seventh)
 {
     AnimBlendState st;
@@ -5033,6 +5537,80 @@ TEST(animation_seven_active_zero_weight_and_prefadeout)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_eight_active_missing_earlier_still_samples_eighth)
+{
+    const f32 expected[6] = {
+        8435296231318.0f/272283820907.0f,
+        8434196941893.0f/272283820907.0f,
+        8428275933428.0f/272283820907.0f,
+        8397010307603.0f/272283820907.0f,
+        8226678764130.0f/272283820907.0f,
+        7217318062573.0f/272283820907.0f,
+    };
+    for (u32 missing = 1u; missing <= 6u; ++missing) {
+        AnimBlendState st;
+        anim_blend_state_init(&st, 4u);
+        for (u32 i = 0; i < 8u; ++i) {
+            f32 x = 4.0f * (f32)(i + 1u);
+            init_translation_clip(&g_clips[i], 0u, 4.0f, x, 0, 0, x, 0, 0);
+        }
+        anim_clip_add_event(&g_clips[7], 0.25f, "eighth_missing_mid");
+        g_two_active_event_count = 0u;
+        anim_set_event_callback(&st, two_active_event_cb, NULL);
+        for (u32 i = 0; i < 8u; ++i) {
+            u32 clip = i == missing ? 99u : i;
+            ASSERT_TRUE(anim_layer_queue_transition(&st, 0u, clip, 1.0f, false, 1.0f));
+        }
+        anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+        ASSERT_FLOAT_EQ(st.local_positions[0].e[0], expected[missing - 1u], 4e-5f);
+        ASSERT_FLOAT_EQ(st.layers[0].queued_tail[5].time, 0.5f, 1e-6f);
+        ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 8u);
+        ASSERT_EQ(g_two_active_event_count, 1u);
+        ASSERT_STR_EQ(g_two_active_events[0], "eighth_missing_mid");
+        anim_blend_state_destroy(&st);
+    }
+}
+
+TEST(animation_eight_active_missing_eighth_uses_seeded_pose)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 4.0f, 2, 0, 0, 2, 0, 0);
+    f32 times[2] = {0.0f, 4.0f};
+    f32 base_rot[2][4] = {
+        {0, 0, 0.70710678f, 0.70710678f},
+        {0, 0, 0.70710678f, 0.70710678f},
+    };
+    f32 identity_rot[2][4] = {{0, 0, 0, 1}, {0, 0, 0, 1}};
+    f32 base_scale[2][4] = {{2, 2, 2, 0}, {2, 2, 2, 0}};
+    f32 unit_scale[2][4] = {{1, 1, 1, 0}, {1, 1, 1, 0}};
+    anim_clip_add_channel(&g_clips[0], 0u, ANIM_PATH_ROTATION, 2u,
+                          times, (const f32 *)base_rot);
+    anim_clip_add_channel(&g_clips[0], 0u, ANIM_PATH_SCALE, 2u,
+                          times, (const f32 *)base_scale);
+    for (u32 i = 1u; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)i;
+        init_translation_clip(&g_clips[i], 0u, 4.0f, x, 0, 0, x, 0, 0);
+        anim_clip_add_channel(&g_clips[i], 0u, ANIM_PATH_ROTATION, 2u,
+                              times, (const f32 *)identity_rot);
+        anim_clip_add_channel(&g_clips[i], 0u, ANIM_PATH_SCALE, 2u,
+                              times, (const f32 *)unit_scale);
+    }
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    for (u32 i = 1u; i < 8u; ++i)
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 2u, i, 1.0f, false, 1.0f));
+    ASSERT_TRUE(anim_layer_queue_transition(&st, 2u, 99u, 1.0f, false, 1.0f));
+    anim_blend_evaluate(&st, 0.5f, g_clips, 8u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0],
+                    545563712583.0f/77795377402.0f, 4e-5f);
+    ASSERT_FLOAT_EQ(st.local_scales[0].e[0],
+                    1959273819453.0f/1089135283628.0f, 3e-6f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.59354285f, 2e-4f);
+    ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.80480239f, 2e-4f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 2u), 8u);
+    anim_blend_state_destroy(&st);
+}
+
 TEST(animation_seven_active_missing_earlier_still_samples_seventh)
 {
     const f32 expected[5] = {
@@ -5105,13 +5683,20 @@ TEST(animation_seven_active_missing_seventh_uses_seeded_pose)
 }
 
 TEST_MAIN_BEGIN()
+    RUN_TEST(animation_eight_active_missing_eighth_uses_seeded_pose);
+    RUN_TEST(animation_eight_active_missing_earlier_still_samples_eighth);
+    RUN_TEST(animation_eight_active_weights_times_and_seven_step_removal);
+    RUN_TEST(animation_eight_active_first_seven_complete_before_eighth);
+    RUN_TEST(animation_eight_active_time_varying_trs_and_events);
+    RUN_TEST(animation_eight_active_zero_weight_and_prefadeout);
+    RUN_TEST(animation_eight_active_oom_and_ninth_reject);
     RUN_TEST(animation_seven_active_missing_seventh_uses_seeded_pose);
     RUN_TEST(animation_seven_active_missing_earlier_still_samples_seventh);
     RUN_TEST(animation_seven_active_weights_times_and_six_step_removal);
     RUN_TEST(animation_seven_active_first_six_complete_before_seventh);
     RUN_TEST(animation_seven_active_time_varying_trs_and_events);
     RUN_TEST(animation_seven_active_zero_weight_and_prefadeout);
-    RUN_TEST(animation_seven_active_oom_and_eighth_reject);
+    RUN_TEST(animation_seven_active_oom_and_fifo_reject);
     RUN_TEST(animation_six_active_missing_sixth_uses_seeded_pose);
     RUN_TEST(animation_six_active_missing_earlier_still_samples_sixth);
     RUN_TEST(animation_six_active_weights_times_and_five_step_removal);
