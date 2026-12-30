@@ -82,7 +82,7 @@ effective_weight = clamp(layer weight) * additive_weight * layer_blend（再经�
 
 - 混合 delta 位置4、scale2、45°Z；层有效 weight 为 `.25` 时，输出位置 **7**、scale **2.5**，rotation z/w 约 **0.09801714/0.99518473**（11.25°Z）。
 - 第二项 time 为 `.25`，事件 `additive_mid@0.25` 触发一次，active_count=2。
-- 再 `dt=.5` 后 p1=1，当前提升为新 clip 并保留 time `.25`；输出位置 **7.5**、scale **3**，active_count=1。
+- 再 `dt=.5` 后 p1=1，当前提升为新 clip 并保留 time `.25`；输出位置 **7.5**、scale **3**，rotation z/w 约 **0.19509032/0.98078528**（22.5°Z），active_count=1。提升沿用既有 queued_time 保留规则，不需要额外 clip 时长或生产特判。
 - 若第二项 clip 99缺失，半权重时 delta 为位置1/scale1，输出位置 **6.25**、scale **2**，证明 neutral seed 参与 weight。
 - 若旧当前 clip 99缺失而新 clip 有效，半权重时 delta 为位置3/scale1.5，输出位置 **6.75**、scale **2.25**。
 

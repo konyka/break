@@ -138,7 +138,7 @@ ASSERT_STR_EQ(g_two_active_events[0], "additive_mid");
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
 ```
 
-第二次 `dt=.5` 后 p1=1且只提升一次：当前 clip2/time `.25`/speed `.5`，active_count=1，输出位置 **7.5**、scale **3**，rotation z/w **0.38268343/0.92387953**（45°Z）。后续 `dt=0` 输出保持不变。不得修改手算值以迎合 override seed。
+第二次 `dt=.5` 后 p1=1且只提升一次：当前 clip2/time `.25`/speed `.5`，active_count=1，输出位置 **7.5**、scale **3**，rotation z/w **0.19509032/0.98078528**（22.5°Z）。后续 `dt=0` 输出保持不变。queued_time由既有promote保留，不需要额外clip时长或生产特判。不得修改手算值以迎合 override seed。
 
 - [ ] **Step 5: Additive-neutral seed 与 delta 求值**
 
