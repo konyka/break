@@ -1,7 +1,7 @@
 # Animation 七项活动 Override Transition 设计
 
 日期：2026-12-30
-状态：已实施，独立审查通过，本地门禁完成。
+状态：已实施，独立审查并普通推送。
 基线：`ba3022c0746b700c303eb96a4ca17079d3fdb817`。
 
 ## 1. 目标与参考证据
@@ -179,3 +179,15 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 - 默认全部目标构建成功；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（731.94秒）**，独立fuzz **37/37 PASS（6.50秒）**，七项合同 **7/7 PASS（196.68秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS；既有外部Lua `tmpnam`链接警告保留。
 - 台账保持 **94 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **94 rows + 0 findings**。独立whole-branch审查结论 **Ready to merge Yes**，Critical/Important/Minor均无；审查未重跑测试，上述本地门禁是独立实施者实际run。
 - 本validation状态不预写精确最终HEAD archive/clean、master合并、推送或远端结果。**第八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，QNX暂停且不读取连接凭据，长期goal不complete。
+
+## 11. 最终集成、普通推送与远端收据（2026-12-30）
+
+- 提交链为生产 `294b59f2d273fcef0fcf030e343a373813147d9c`、Task 2 `7801b741207e61f52fd5a74b18f23c0523bdf098`、validation/功能HEAD `7ae857963dd0aa372e13643b132d2566a94c3266`。独立whole-branch终审为 **Ready to merge Yes**，Critical/Important/Minor均无，无finding。
+- 本地focused **5/5 PASS**，直接animation **131/131**、locomotion **10/10**、AIM **5/5**；ASan+UBSan+显式LSan **5/5 PASS（0.11秒）**、TSan **3/3 PASS（0.04秒）**，均0诊断且未关闭LSan；完整 **704 = 700 PASS + 4 SKIP + 0 FAIL（731.94秒）**、独立fuzz **37/37 PASS（6.50秒）**、七项合同 **7/7 PASS（196.68秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS；既有Lua `tmpnam`链接警告保留。
+- 首次即GREEN历史限制不改写，无效探针排除，十四类共16个有效变异轮的原始脚本及有效/无效日志保留在 `build-animation-seven-active/task2-mutations/`。台账保持 **94 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **94 rows + 0 findings**。
+- Validation文档后七项合同 **7/7 PASS（198.85秒）**。精确 `7ae85796` archive的 `core_app` 构建成功，identity `7ae857963dd0`，compat/config注册 **0，不记PASS**；同HEAD clean nested-`r` compat/config **2/2 PASS（199.86秒）**，identity相同，临时目录已删除。
+- 主工作树fast-forward后focused+合同 **12/12 PASS（201.05秒）**，直接animation **131/131**、locomotion **10/10**、AIM **5/5**。`ba3022c0..7ae85796` 普通推送成功，当时 `ls-remote` 与本地完整SHA均为 `7ae857963dd0aa372e13643b132d2566a94c3266`，未强推。台账 **94 delivered + 14 open + 32 kept + 9 documents，0 findings**。
+- 主CI run `52640908168` 为 **completed/failure**，28 jobs为 **24 success + 1 cancelled + 3 skipped + 0 failed job**，不称全绿。唯一零步骤取消为iOS native Metal `162902183389`，相关验收 **NOT RUN**；Steam Deck `162902185159`、Windows D3D12 GPU runtime `162902185538`、Proton reference `162902185563` 均为零步骤skipped，不计PASS。
+- Snowflake job `162902183285` 虽为 **completed/success**，但Snowflake checkout、dependencies、configure、build、socket、identity和fuzz步骤全部skipped，仅记录unavailable dependency boundary；Snowflake **NOT RUN**，不因job success写通过。`7ae85796` 未触发QUIC，**NOT RUN**。
+- Windows run `52640908288`、job `162902182802` 均为 **completed/success**，headless/合同、WARP、push-constant、Agility和artifact上传实际成功，Real GPU仅为placeholder。Proton run `52643429513`、job `162910616926` 均为 **completed/success**，安装、Proton/vkd3d合同和收据实际成功，不冒充真实GPU或多平台实体机。
+- 第9节全部开放边界继续有效：**第八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，长期goal不complete。本收据提交自身的CI不循环追加。
