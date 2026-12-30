@@ -1,0 +1,134 @@
+# Animation 两项活动 Additive Transition 设计
+
+日期：2026-12-30
+状态：设计已收敛，按既定增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+基线：`8b630caf27d48c0027c1260862fd61f3e9d87828`。
+
+## 1. 目标与参考证据
+
+本切片只交付同一 additive 层最多两项同时活动的 override-transition API 用法：`anim_layer_queue_transition` 在 `ANIM_BLEND_ADDITIVE` 下接受第二项，第三项继续原子拒绝。既有 override 的二至八项活动、普通 FIFO、additive_weight、multilayer 和 layer_blend 行为保持。三至八项 additive 活动不在本切片内。
+
+参考仍为 CryENGINE v3.1.2 Build 1742：
+
+- `SkeletonAnim_BlendMan.cpp:1319-1344` 每项独立 priority 及 trans time。
+- 同文件 `:1347-1379` 按队列顺序用 `1-current_weight` 缩放先前项，再分别 shaping 和归一化。
+- `CommandBuffer_Create.cpp:82-96,114-116,176-192` additive weight 与层输出组合。
+- `SkeletonAnim_BlendMan.cpp:443-446` weight==0 标记移除，`SkeletonAnim.cpp:320-343` 每次同步只移除当前队首。
+- 现有 `animation.c` 的 R305：additive 未寻址骨骼必须使用 additive-neutral pose，而非 running output。
+
+## 2. 方案比较
+
+1. **采用：只放开第二项 additive，主/第二项使用 additive-neutral seed。** 复用现有内联 queued 元数据、两项 priority/shaping、时间事件和单次提升；override 分支不改，范围最小。
+2. 直接泛化到八项 additive。会同时改变所有 tail 路径和缺失 clip 语义，回归面过大，不采用。
+3. 新建 additive 专用队列/API。会重复现有生命周期并改变公开接口，不采用。
+
+## 3. 激活、模式与原子拒绝
+
+已有当前 additive 层且 `active || weight>0`，或层1–15处于既有预淡出状态时，允许第二项写入既有内联字段：
+
+```text
+has_queued_clip=true
+queued_time=0
+queued_transition_priority=0
+queued_transition_weight=0
+queued_transition_time=原始有限参数
+queued_transition_active=true
+当前 transition_weight=1
+```
+
+当前 mode 必须为 OVERRIDE 或 ADDITIVE；有限 transition_time 和同层无 crossfade 的要求不变。空层第一次调用仍沿用即时 play 语义，之后才能建立第二项。
+
+- `queued_transition_active==false` 时接受第二项 additive，不分配 tail、不得改变 pointer/capacity。
+- 已有第二项时，若 mode 为 ADDITIVE，直接 `return false`，第三项及以后不得写入 tail；若 mode 为 OVERRIDE，沿用既有三至八项 guard，行为不变。
+- 普通 FIFO 已存在内联或 tail 时仍拒绝建立活动 transition。
+- 第三项 additive、非法 mode、其他冲突调用均完整 state 不变；测试同时确认 override 第三项仍可成功。
+
+`anim_layer_set_mode` 在已有活动 transition 时只允许保持原 mode，禁止在 additive/override 间切换；设置相同 mode 无副作用。无活动 transition 时保持原接口行为。
+
+play/stop/locomotion 继续清活动状态；同层 fade_in/fade_out/crossfade 冲突拒绝规则不变，其他层不受影响。
+
+## 4. Priority、Shaping 与独立时间
+
+第二项 priority 为 p1，按自己的 trans time 和 `fabs(dt)` 推进并 clamp [0,1]；负 time 默认1秒，0使用0.0001下限。两项 raw 为 `1-p1` 和 `p1`，分别 shaping 后归一化，继续调用现有两项 f32 路径，不引入 double 或改变 override 运算顺序。
+
+p1=.5 时旧/新 weight 各为 .5。独立 time 必须分别按 speed 推进，事件按自己的 clip/time/direction/loop 触发。完成帧先推进 time/event并采样，再仅在当前 weight 为0或旧 active 非 loop 到尾时提升一次；保留第二项 time/speed/loop/priority/weight/trans_time 和旧 inactive/layer_blend/layer_blend_time。
+
+## 5. Additive-neutral seed、delta 混合与缺失 clip
+
+主项和第二项数组都必须从 additive-neutral pose 开始：位置0、identity旋转、scale1。不得从 `state->local_*` seed，否则未寻址骨骼会把下层 transform 再次加入。
+
+主项按旧/新 weight 形成 delta：
+
+```text
+delta_pos   = old_pos*w0 + queued_pos*w1
+delta_rot   = nlerp(old_rot, queued_rot, w1/(w0+w1))
+delta_scale = old_scale*w0 + queued_scale*w1
+```
+
+随后才进入既有层输出组合：
+
+```text
+out_pos   = lower_pos + delta_pos * effective_weight
+out_rot   = nlerp(identity, delta_rot, effective_weight) * lower_rot
+out_scale = lower_scale * (1 + (delta_scale - 1) * effective_weight)
+effective_weight = clamp(layer weight) * additive_weight * layer_blend（再经既有multilayer gate）
+```
+
+`two_active && (queued_clip || three_active)` 的 override 快速路径不能直接用于 additive：当第二项 clip 缺失且不存在第三项时，也必须进入混合，使用 neutral seed 和 weight。override 的缺失 clip 处理保持原条件与顺序。
+
+主项 clip 缺失同样使用 neutral pose；第二项 clip 缺失同样使用 neutral pose 并参与 weight。这样缺失表示 neutral delta，而不是把下层 override pose 当作 additive delta。
+
+手算场景：基层位置6、scale2、identity；旧 additive delta 位置2、scale1、identity，新 delta 位置6、scale3、90°Z，第二项 speed .5，dt=.5、p1=.5，`additive_weight=.25`、`layer_blend=1`，因此层有效 weight 为 `.25`：
+
+- 混合 delta 位置4、scale2、45°Z；层有效 weight 为 `.25` 时，输出位置 **7**、scale **2.5**，rotation z/w 约 **0.09801714/0.99518473**（11.25°Z）。
+- 第二项 time 为 `.25`，事件 `additive_mid@0.25` 触发一次，active_count=2。
+- 再 `dt=.5` 后 p1=1，当前提升为新 clip 并保留 time `.25`；输出位置 **7.5**、scale **3**，active_count=1。
+- 若第二项 clip 99缺失，半权重时 delta 为位置1/scale1，输出位置 **6.25**、scale **2**，证明 neutral seed 参与 weight。
+- 若旧当前 clip 99缺失而新 clip 有效，半权重时 delta 为位置3/scale1.5，输出位置 **6.75**、scale **2.25**。
+
+## 6. 层权重、zero-weight、no-pose 与清理
+
+`additive_weight` 和 `layer_blend` 必须在 delta 已混合后相乘，不能在两个 clip 各自 seed 前混入 running output。例：additive_weight=.5、layer_blend=.25，总有效 weight 为 .125，上述半权重场景输出位置 **6.5**、scale **2.25**。层0 `disable_multilayer` 继续屏蔽 additive 层输出，基层不变。
+
+- layer weight=0时只跳过可见采样，两个 time/priority/event 和完成判断继续。
+- 预淡出 no-pose 时旧 time 冻结，第二项 time/priority/event 继续；只在当前 weight==0时提升且不复活 inactive/layer_blend0。
+- 普通顺序 FIFO、no-pose、locomotion 清理和旧 additive/crossfade 未寻址骨骼回归保持。
+
+## 7. TDD 设计
+
+先修改现有 `test_animation`，在 additive 第二项仍被拒绝时取得 RED，再实现最小路径。新增 CTest 注册为0；隔离树已实测基线 focused **5/5（0.04秒）**、animation **138/138**、locomotion **10/10**、AIM **5/5**，CTest 注册 **704**。
+
+新增七个现有测试可执行体内的用例：
+
+1. **激活、模式与第三项拒绝**：第二项 additive 成功且不分配 tail，第三项原子拒绝，override第三项仍成功；活动中模式切换被拒绝，其他入口保持。
+2. **7/2.5手算、独立time、TRS/event与提升**：验证两个 weight/time、位置7/scale2.5/11.25°Z、mid事件和提升后7.5/scale3/active_count=1。
+3. **主项或第二项缺失使用 neutral seed**：分别锁定6.25/scale2与6.75/scale2.25，并验证第二项 time/event 不被缺失 clip 阻断。
+4. **zero-weight和预淡出**：不可见时两项继续，no-pose不提前提升、不复活，提升保留淡出状态。
+5. **loop/reverse-wrap和完整周期**：第二项事件正反向绕回、完整周期和active_count保持2。
+6. **additive_weight/layer_blend与multilayer**：总 weight .125时输出6.5/scale2.25，层0禁用multilayer后 additive 输出消失且基层不变。
+7. **零/负transition time与反向dt**：负duration默认1秒，dt=-.5得到半权重；零duration下限在 dt=-.5 时完成，所有 weight/time 有限且提升一次。
+
+原 additive 激活拒绝断言迁移为第三项拒绝，保留旧 override 激活与所有既有回归。至少实际执行并恢复以下十二类变异：
+
+1. 保留第二项 additive 激活拒绝。
+2. 第二项错误从 `state->local_*` seed，导致未寻址骨骼重复叠加。
+3. 两项不归一化或漏乘 `1-p1`。
+4. 第二项 time 不推进。
+5. 漏第二项事件。
+6. 一帧连续提升两项或在 p1<1 时提前提升。
+7. 提升丢第二项 time/speed/loop/priority/trans_time。
+8. 第二项 clip 缺失时跳过 neutral seed/weight。
+9. no-pose 第二项停止或复活。
+10. 接受第三项 additive。
+11. additive_weight/layer_blend顺序或 multilayer gate 错用。
+12. 零duration产生 NaN/Inf 或反向dt未使用 `fabs(dt)`。
+
+所有临时变异或探针必须精确恢复，并再次确认生产及正式测试无临时 diff；逐轮日志保留到独立审查完成，无效探针结果不得计入证据。
+
+## 8. 验证、文档与开放边界
+
+完整门禁包括 focused、默认全部目标、未过滤普通 CTest、独立 fuzz、ASan+UBSan+显式LSan、库级 TSan、七项合同、最终 HEAD archive/clean、独立逐任务和 whole-branch 审查、普通推送及实际远端收据。普通基线704、fuzz37，新增注册0；实际结果不预写。若新增七个用例且无其他变化，animation预期145项，但最终只记录真实输出。
+
+同步八份当前文档及 `test_status_ledger.py`，新增第96个 delivered“Cry兼容两项活动additive transition”，使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `if (L->mode == ANIM_BLEND_ADDITIVE) return false;` 源锚点；`cryengine_parity.md` 新增 `CRY-ANIM-TWO-ACTIVE-ADDITIVE-001`，只写 source-derived + unit/CTest。14 open、32 kept 和9个合同文档不变。合同-only RED必须只有缺失该交付行，不能使用历史 anchor 或修改验证器。
+
+仍开放：三至八项 additive 活动、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
