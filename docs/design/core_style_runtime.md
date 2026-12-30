@@ -370,3 +370,12 @@ zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三/第四
 additive两项均以neutral seed求值，override的state-local seed不变；当前或第二项clip缺失仍进入求值。手算覆盖 **7/2.5/7.5**、缺失第二项 **6.25**、缺失当前项 **6.75**、层权重组合 **6.5** 及scale **2.25**，并覆盖独立nlerp分量、mid/loop-wrap、zero-weight/no-pose和零duration/反向dt。layer weight、additive weight、layer blend之后仍由层0 multilayer门控，基层保持 **6/2**。旧override和FIFO回归保持通过。
 
 Task 2十二类有效变异均实际目标RED并精确恢复，目标短路时以临时探针补充output/TRS/event/scale/nlerp与完整state证据，日志在 `build-animation-two-active-additive/task2-mutations/`。恢复后focused **5/5 PASS**、animation **145/145**、locomotion **10/10**、AIM **5/5**，生产与Task 1正式测试diff为0。**三至八项additive、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-30）：阶段C的三项活动additive transition
+
+`72fa4f869df48b1df9f4805d00f2e6b532448eb5` 以空tail的ADDITIVE例外和OVERRIDE-only守卫交付最多三项活动，第四项ADDITIVE原子拒绝；公开布局与动态FIFO所有权不变。三项独立time/speed/loop/event/TRS，第三项使用additive-neutral seed而OVERRIDE保留state-local seed；三项raw经shaping/归一化得到 **1/7、1/7、5/7**，输出 **477/56、25/7**，逐帧 **3→2→1** 后为 **73/8、4**。
+
+第三项缺失、第二项缺失和当前项缺失分别为 **44/7、15/7**，**465/56、24/7**，**473/56、25/7**；第三项time/event/TRS、mid/loop-wrap、首次扩容OOM深尾快照、zero-weight/no-pose、零duration/反向dt均有直接回归。每次求值只提升一个队首并保留第三项metadata。layer/additive/blend/multilayer顺序输出 **813/112、39/14**，基层保持 **6/2** 和identity，旋转使用独立nlerp分量；旧两项ADDITIVE、OVERRIDE及FIFO不变。
+
+Task 2十三类有效变异均取得对应目标RED并精确恢复，日志在 `build-animation-three-active-additive/task2-mutations/`。恢复后focused **5/5 PASS**、animation **152/152**、locomotion **10/10**、AIM **5/5**，生产与Task 1正式测试diff为0。**四至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
