@@ -772,14 +772,14 @@ static void update_active_weights(AnimationLayer *L, f32 dt) {
         double s4 = transition_shape_f64(r4), s5 = transition_shape_f64(r5);
         double s6 = transition_shape_f64(r6), s7 = transition_shape_f64(r7);
         double sum = s0+s1+s2+s3+s4+s5+s6+s7;
-        L->transition_weight = s0/sum;
-        L->queued_transition_weight = s1/sum;
-        third->transition_weight = s2/sum;
-        fourth->transition_weight = s3/sum;
-        fifth->transition_weight = s4/sum;
-        sixth->transition_weight = s5/sum;
-        seventh->transition_weight = s6/sum;
-        eighth->transition_weight = s7/sum;
+        L->transition_weight = (f32)(s0/sum);
+        L->queued_transition_weight = (f32)(s1/sum);
+        third->transition_weight = (f32)(s2/sum);
+        fourth->transition_weight = (f32)(s3/sum);
+        fifth->transition_weight = (f32)(s4/sum);
+        sixth->transition_weight = (f32)(s5/sum);
+        seventh->transition_weight = (f32)(s6/sum);
+        eighth->transition_weight = (f32)(s7/sum);
         return;
     }
     if (L->queued_tail_count > 4u &&
