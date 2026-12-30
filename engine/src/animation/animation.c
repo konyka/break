@@ -270,7 +270,7 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
         return false;
     AnimationLayer *L = &state->layers[layer];
     if (L->queued_transition_active) {
-        if (L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count > 2u) return false;
+        if (L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count > 3u) return false;
         if (L->queued_tail_count > 5u ||
             (L->queued_tail_count >= 1u &&
              !L->queued_tail[0].transition_active) ||
@@ -283,7 +283,7 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
             (L->queued_tail_count == 5u &&
              !L->queued_tail[4].transition_active)) return false;
         if (L->mode != ANIM_BLEND_OVERRIDE &&
-            !(L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count <= 2u))
+            !(L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count <= 3u))
             return false;
         if (state->crossfade.active && state->crossfade.layer_index == layer)
             return false;
@@ -1420,9 +1420,13 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                 Vec3 sixth_pos[ANIM_BLEND_MAX_BONES];
                 Quat sixth_rot[ANIM_BLEND_MAX_BONES];
                 Vec3 sixth_scl[ANIM_BLEND_MAX_BONES];
-                memcpy(sixth_pos, state->local_positions, bc * sizeof(Vec3));
-                memcpy(sixth_rot, state->local_rotations, bc * sizeof(Quat));
-                memcpy(sixth_scl, state->local_scales, bc * sizeof(Vec3));
+                if (L->mode == ANIM_BLEND_ADDITIVE) {
+                    fill_bind_pose(sixth_pos, sixth_rot, sixth_scl, bc);
+                } else {
+                    memcpy(sixth_pos, state->local_positions, bc * sizeof(Vec3));
+                    memcpy(sixth_rot, state->local_rotations, bc * sizeof(Quat));
+                    memcpy(sixth_scl, state->local_scales, bc * sizeof(Vec3));
+                }
                 if (sixth_clip) {
                     clip_sample(sixth_clip, sixth->time, sixth_pos, sixth_rot,
                                 sixth_scl, state->bone_count);
