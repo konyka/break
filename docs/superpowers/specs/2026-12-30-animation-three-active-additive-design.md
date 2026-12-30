@@ -69,7 +69,7 @@ delta_scale = old_scale*w0 + queued_scale*w1 + third_scale*w2
 手算场景：基层位置6、scale2、identity；旧 delta 位置2/scale1/identity，第二项6/scale3/90°Z，第三项 clip duration=.0625、非 loop，在 time=.0625 采样位置12.5/scale5/180°Z，`additive_weight=.25`、`layer_blend=1`，p1=p2=.5：
 
 - weights 为1/7、1/7、5/7；输出位置 **477/56 = 8.517857142857**，scale **25/7 = 3.571428571429**。
-- 旋转 raw z/w 为 **0.8236238378/0.2639655807**，归一化后为 **0.9522878055/0.3052014670**，使用实际 nlerp 而非角度线性 slerp。
+- 三项 delta 的旋转 raw z/w 为 **0.8236238378/0.2639655807**，归一化 delta 为 **0.9522878055/0.3052014670**；再经 `additive_weight=.25` 的 identity-to-delta nlerp 门控后，公开输出 z/w 为 **0.2768558238/0.9609114698**。全部使用实际 nlerp 而非角度线性 slerp。
 - 第二项 time 为 `.25`，第三项 time 为 `.0625`（speed=.125），第三项 `additive_third_mid@0.05` 触发一次，active_count=3。
 - 下一次 `dt=.5` 后 p1=p2=1，先提升为 active_count=2，再独立求值两次降至1；第三项 time `.0625` 保留。最终输出位置 **73/8 = 9.125**、scale **4**，rotation z/w 为 **0.31622777/0.94868330**。
 

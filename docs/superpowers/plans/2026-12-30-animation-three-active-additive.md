@@ -156,8 +156,8 @@ ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 1.0f / 7.0f, 2e-6f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_weight, 5.0f / 7.0f, 2e-6f);
 ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 477.0f / 56.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 25.0f / 7.0f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.9522878055f, 2e-4f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.3052014670f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.2768558238f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.9609114698f, 2e-4f);
 ASSERT_FLOAT_EQ(st.local_positions[1].e[0], 6.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[1].e[0], 2.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_rotations[1].e[2], 0.0f, 2e-5f);
@@ -167,7 +167,7 @@ ASSERT_STR_EQ(g_two_active_events[0], "additive_third_mid");
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 3u);
 ```
 
-raw rotation z/w 独立为 **0.8236238378/0.2639655807**，归一化得到上述期望值。先运行并记录第三项被拒绝或 state-local seed 造成的实际 RED，不得修改手算值。
+raw delta rotation z/w 独立为 **0.8236238378/0.2639655807**，归一化 delta 为 **0.9522878055/0.3052014670**；公开输出再以 `quat_nlerp(QUAT_IDENTITY, delta, .25)` 得到上述 **0.2768558238/0.9609114698**。先运行并记录第三项被拒绝或 state-local seed 造成的实际 RED，不得修改手算值或把门控前 delta 当作公开输出。
 
 第二次 `dt=.5` 后只允许 3→2：当前成为clip2，time=.5、speed=.5、loop=true；内联 queued 成为clip3，time=.0625、speed=.125、loop=false，priority/weight/trans_time=1/1/1，tail_count=0，active_count=2。随后 `dt=0` 只允许 2→1：当前成为clip3并保留time=.0625、speed=.125、loop=false；再 `dt=0` 不复活旧项，active_count=1，输出断言：
 
