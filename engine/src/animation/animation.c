@@ -270,6 +270,7 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
         return false;
     AnimationLayer *L = &state->layers[layer];
     if (L->queued_transition_active) {
+        if (L->mode == ANIM_BLEND_ADDITIVE) return false;
         if (L->queued_tail_count > 5u ||
             (L->queued_tail_count >= 1u &&
              !L->queued_tail[0].transition_active) ||
@@ -302,7 +303,8 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
     }
     if ((layer == 0u && !L->active) ||
         (layer > 0u && !L->active && L->layer_blend <= 0.0f)) return false;
-    if (L->mode != ANIM_BLEND_OVERRIDE) return false;
+    if (L->mode != ANIM_BLEND_OVERRIDE && L->mode != ANIM_BLEND_ADDITIVE)
+        return false;
     if (state->crossfade.active && state->crossfade.layer_index == layer)
         return false;
     L->queued_clip_index = clip_index;
@@ -507,7 +509,7 @@ bool anim_layer_joint_enabled(const AnimBlendState *state,
 void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
     if (state->layers[layer].queued_transition_active &&
-        mode != ANIM_BLEND_OVERRIDE) return;
+        state->layers[layer].mode != mode) return;
     state->layers[layer].mode = mode;
 }
 
@@ -1285,13 +1287,18 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         if (clip) clip_sample(clip, L->time, sample_pos, sample_rot,
                               sample_scl, state->bone_count);
 
-        if (two_active && (queued_clip || three_active)) {
+        if (two_active &&
+            (L->mode == ANIM_BLEND_ADDITIVE || queued_clip || three_active)) {
             Vec3 queued_pos[ANIM_BLEND_MAX_BONES];
             Quat queued_rot[ANIM_BLEND_MAX_BONES];
             Vec3 queued_scl[ANIM_BLEND_MAX_BONES];
-            memcpy(queued_pos, state->local_positions, bc * sizeof(Vec3));
-            memcpy(queued_rot, state->local_rotations, bc * sizeof(Quat));
-            memcpy(queued_scl, state->local_scales, bc * sizeof(Vec3));
+            if (L->mode == ANIM_BLEND_ADDITIVE) {
+                fill_bind_pose(queued_pos, queued_rot, queued_scl, bc);
+            } else {
+                memcpy(queued_pos, state->local_positions, bc * sizeof(Vec3));
+                memcpy(queued_rot, state->local_rotations, bc * sizeof(Quat));
+                memcpy(queued_scl, state->local_scales, bc * sizeof(Vec3));
+            }
             if (queued_clip) {
                 clip_sample(queued_clip, L->queued_time, queued_pos, queued_rot,
                             queued_scl, state->bone_count);
