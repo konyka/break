@@ -92,7 +92,7 @@ bone1使用位置6、scale2、90°Z基层姿态，而五个 additive clip 均只
 - layer weight=0时只跳过可见采样，五项time/priority/event和完成判断继续。
 - 预淡出 no-pose 时旧time冻结，第二至第五项time/priority/event继续；inactive/layer_blend0保持，5→4→3→2→1不复活。
 - 第五项loop/reverse-wrap、完整周期事件和active_count=5独立验证。
-- 零/负transition time与反向dt下，所有priority/weight/time均有限，每次求值最多提升一次。
+- 零/负transition time与反向dt下，当前项time/transition_weight及queued/tail的time/transition_priority/transition_weight/transition_time均有限，每次求值最多提升一次。`AnimationLayer`不新增当前项priority或trans_time字段。
 - 普通顺序FIFO、no-pose、locomotion清理和旧additive/crossfade未寻址骨骼回归保持。
 
 ## 7. TDD 设计

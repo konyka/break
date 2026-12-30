@@ -212,7 +212,7 @@ ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 5u);
 新增 `animation_five_active_additive_zero_duration_and_reverse_dt`：
 
 - 第二至第五项trans time均-1，speed分别-.5/-.125/-.0625/-.03125，当前speed-1，`dt=-.5` 得到p1=p2=p3=p4=.5、time=.25/.0625/.03125/.015625、位置43968/3553、scale20352/3553，active_count=5。
-- 四个trans time均0，`dt=-.5` 后使用0.0001下限且只5→4；所有current/queued/tail priority/weight/time及层权重均 `isfinite`。三次独立 `dt=0` 降至1，最终103/8与scale6，无NaN/Inf。
+- 四个trans time均0，`dt=-.5` 后使用0.0001下限且只5→4；当前项time/transition_weight、内联queued和各tail的time/transition_priority/transition_weight/transition_time及层权重均 `isfinite`。`AnimationLayer`不新增当前项priority或trans_time字段。三次独立 `dt=0` 降至1，最终103/8与scale6，无NaN/Inf。
 
 先运行取得实际RED；首次即GREEN的场景记录历史限制，由Task 2定向变异补证。
 
