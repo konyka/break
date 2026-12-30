@@ -1,7 +1,7 @@
 # Animation 六项活动 Additive Transition 设计
 
 日期：2026-12-31
-状态：已实施；Phase A 与独立 whole-branch 审查已完成，archive/clean、集成、推送及远端收据按 Task 3 实测追加。
+状态：已实施、独立审查并普通推送；本地 archive/clean 与集成复验完成，远端 run/job/step 收据按实际状态追加。
 基线：`077732fc88781e40f55c495e6f4088c8f2b35b0e`。
 
 ## 1. 目标与参考证据
@@ -148,3 +148,15 @@ bone1使用位置6、scale2、90°Z基层姿态，而六个 additive clip 均只
 最终生产提交为 `e2516b3fc3c17d77f0d599a3de5cef66dd9b4357`，Phase A及独立审查HEAD为 `58c0636dfcec67ed15a47adacd8a61bfa934403a`。Clang **23.1.6** 下ASan+UBSan+显式LSan **5/5 PASS（0.11秒）**、TSan **3/3 PASS（0.06秒）**，无诊断且未关闭LSan；直接animation **173/173**、locomotion **10/10**、AIM **5/5**。默认all构建成功；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（729.37秒）**，独立fuzz **37/37 PASS（6.64秒）**，七项合同 **7/7 PASS（202.17秒）**。独立whole-branch verdict为 **Ready to merge Yes**、无Critical/Important。
 
 终审三项non-blocking建议已经落实：证据验证器要求精确CTest状态8、manifest对应的174项animation摘要、locomotion/AIM PASS行、精确两文件hash集合和PASS控制完整build/restoration/hash关系，最终 **18项自检（16项负向）**及原始证据均 **13 classes + 22 rounds + 13 exclusions + 0 findings**。类1排除轮未构建/未运行，后续3/3 PASS来自陈旧binaries；SEGFAULT排除轮的 `valid=true` 属于 **false-positive validity**，不是false-negative。既有Lua `tmpnam` linker警告库存为默认all **17行**、fuzz **1行**，不作为新增compiler或sanitizer诊断。原始命令、修正文字、日志路径和后续Steps 4–6实际收据保存在 `.superpowers/sdd/2026-12-31-animation-six-active-additive/task-3-report.md`。
+
+
+## 10. validation、archive/clean 与普通推送
+
+最终生产SHA保持 `e2516b3fc3c17d77f0d599a3de5cef66dd9b4357`；validation及首次集成推送HEAD为 `ce5bd07594f516809f8f8713d280474a4ff41e15`，其subject精确为 `docs: record six active additive validation`。提交后七项合同 **7/7 PASS（202.38秒）**。同HEAD archive compat/config注册 **0，不记PASS**；clean clone完整SHA一致，nested-`r` compat/config **2/2 PASS（200.63秒）**，identity均为 `ce5bd07594f5`。main从 `077732fc88781e40f55c495e6f4088c8f2b35b0e` fast-forward到该HEAD，focused+七项合同 **12/12 PASS（204.40秒）**，直接 **173/173、10/10、5/5**；普通推送 `077732fc..ce5bd075` 成功并经 `ls-remote` 核对。无rebase或强推，原始日志在 `build-a6additive-task3-logs/steps-4-6/`。
+
+
+## 11. 实际远端收据
+
+主CI run `52830870650` 为 **completed/failure**：28 jobs中 **21 success + 1 failure + 3 cancelled + 3 skipped + 0 pending**。Windows MSVC `163539985897` 的Build失败，后续测试skipped；Snowflake `163539986043` cancelled且0 steps，未运行。独立Windows run `52830870505` 与Proton run `52834352184` 均 **completed/success**，分别由job `163539984451` 的15个成功步骤和 `163551802220` 的9个成功步骤证明。早期Windows pending及900秒watch timeout保留为中间状态，最终状态以终态快照为准。
+
+QUIC在production SHA上 **NOT TRIGGERED / NOT RUN**（查询 `[]`）。Windows D3D12 runtime、Steam Deck、Proton reference均skipped且0 steps；UNAVAILABLE receipt不是PASS，WARP、Proton、lavapipe及单项Metal成功均不扩展为完整physical real-GPU验收。详细命令、run/job/step状态与原始日志见 `task-3-report.md` 和 `build-a6additive-task3-logs/steps-4-6/`；本纯收据提交自身CI不循环追加，开放边界不变。

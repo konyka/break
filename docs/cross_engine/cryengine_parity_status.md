@@ -347,6 +347,10 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 
 六项活动additive验证器与历史精度修正（2026-12-31）：强化后的证据验证器要求CTest状态精确为8、逐轮manifest对应的174项animation摘要、locomotion/AIM PASS行、精确两文件hash集合，以及PASS控制build/restoration/baseline/restored/current hash一致；最终 **18项自检（16项负向）**及原始证据复验均为 **13 classes + 22 rounds + 13 exclusions + 0 findings**。类1排除轮未构建/未运行，后续CTest 3/3 PASS来自陈旧binaries；SEGFAULT排除轮的 `valid=true` 是缺失崩溃/摘要验证造成的 **false-positive validity**，不是false-negative，两个有效替换轮保持。既有Lua `tmpnam` linker警告为默认all **17行**、fuzz **1行**，与新增compiler/sanitizer诊断区分。日志在 `build-a6additive-task3-logs/steps-4-6/`；archive/clean、集成、推送和远端状态仅按后续实际执行追加，**七至八项ADDITIVE、复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放。
 
+六项活动additive validation、archive/clean与集成推送（2026-12-31）：validation/功能HEAD `ce5bd07594f516809f8f8713d280474a4ff41e15` 的subject为 `docs: record six active additive validation`，提交后七项合同 **7/7 PASS（202.38秒）**。同HEAD archive identity `ce5bd07594f5`、compat/config注册 **0，不记PASS**；clean clone完整SHA一致，nested-`r` compat/config **2/2 PASS（200.63秒）**，日志保存后仅删除三个固定临时目录。main从 `077732fc88781e40f55c495e6f4088c8f2b35b0e` fast-forward到该HEAD，focused+七项合同 **12/12 PASS（204.40秒）**，直接 **173/173、10/10、5/5**；普通推送 `077732fc..ce5bd075` 成功，`ls-remote`一致，未rebase或强推。原始日志在 `build-a6additive-task3-logs/steps-4-6/`。
+
+六项活动additive远端实际状态（2026-12-31）：主CI run `52830870650` 在 `ce5bd07594f516809f8f8713d280474a4ff41e15` 为 **completed/failure**，28 jobs为 **21 success + 1 failure + 3 cancelled + 3 skipped + 0 pending**。Windows MSVC `163539985897` 的Build失败且后续测试skipped；Snowflake `163539986043` cancelled、0 steps，**NOT RUN**。独立Windows run `52830870505`、job `163539984451` 最终 **completed/success**，15 steps全success；Proton run `52834352184`、job `163551802220` **completed/success**，9 steps全success。早期pending/timeout快照保留并由最终快照取代，不计产品PASS或FAIL。QUIC查询为 `[]`，**NOT TRIGGERED / NOT RUN**。Windows D3D12 runtime、Steam Deck、Proton reference均skipped、0 steps；unavailable-receipt只记UNAVAILABLE，WARP/Proton/lavapipe不冒充physical real-GPU，Metal success也不扩展完整真实GPU验收。开放边界和长期goal状态不变。原始收据在 `build-a6additive-task3-logs/steps-4-6/`，本纯收据提交自身CI不循环追加。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |
