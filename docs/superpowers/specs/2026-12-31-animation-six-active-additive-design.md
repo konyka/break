@@ -1,7 +1,7 @@
 # Animation 六项活动 Additive Transition 设计
 
 日期：2026-12-31
-状态：设计已收敛，按既定增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+状态：已实施；Phase A 与独立 whole-branch 审查已完成，archive/clean、集成、推送及远端收据按 Task 3 实测追加。
 基线：`077732fc88781e40f55c495e6f4088c8f2b35b0e`。
 
 ## 1. 目标与参考证据
@@ -141,3 +141,10 @@ bone1使用位置6、scale2、90°Z基层姿态，而六个 additive clip 均只
 新交付行使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `fill_bind_pose(sixth_pos, sixth_rot, sixth_scl, bc);` 作为当前源锚点，避免下一切片修改激活上限时失效。既有两至五项 additive 行继续使用当前稳定anchor，不再修改激活上限相关历史字面量。合同-only RED必须只有缺失第100行，不得修改验证器或借用历史提交。
 
 仍开放：七至八项 additive 活动、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+
+## 9. Phase A、独立审查与验证精度实测
+
+最终生产提交为 `e2516b3fc3c17d77f0d599a3de5cef66dd9b4357`，Phase A及独立审查HEAD为 `58c0636dfcec67ed15a47adacd8a61bfa934403a`。Clang **23.1.6** 下ASan+UBSan+显式LSan **5/5 PASS（0.11秒）**、TSan **3/3 PASS（0.06秒）**，无诊断且未关闭LSan；直接animation **173/173**、locomotion **10/10**、AIM **5/5**。默认all构建成功；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（729.37秒）**，独立fuzz **37/37 PASS（6.64秒）**，七项合同 **7/7 PASS（202.17秒）**。独立whole-branch verdict为 **Ready to merge Yes**、无Critical/Important。
+
+终审三项non-blocking建议已经落实：证据验证器要求精确CTest状态8、manifest对应的174项animation摘要、locomotion/AIM PASS行、精确两文件hash集合和PASS控制完整build/restoration/hash关系，最终 **18项自检（16项负向）**及原始证据均 **13 classes + 22 rounds + 13 exclusions + 0 findings**。类1排除轮未构建/未运行，后续3/3 PASS来自陈旧binaries；SEGFAULT排除轮的 `valid=true` 属于 **false-positive validity**，不是false-negative。既有Lua `tmpnam` linker警告库存为默认all **17行**、fuzz **1行**，不作为新增compiler或sanitizer诊断。原始命令、修正文字、日志路径和后续Steps 4–6实际收据保存在 `.superpowers/sdd/2026-12-31-animation-six-active-additive/task-3-report.md`。
