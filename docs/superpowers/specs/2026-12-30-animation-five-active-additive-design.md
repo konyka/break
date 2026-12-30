@@ -1,7 +1,7 @@
 # Animation 五项活动 Additive Transition 设计
 
 日期：2026-12-30
-状态：已实施，独立 whole-branch 审查 Ready to merge Yes，Phase A 本地门禁完成；archive/clean、集成、普通推送与远端收据由后续实测更新。
+状态：已实施、独立 whole-branch 审查 Ready to merge Yes，并已普通推送；最终本地、集成与远端收据见实测记录。
 基线：`f4b365859b52e6c4c2a3900c62a47cb1a673b464`。
 
 ## 1. 目标与参考证据
@@ -144,3 +144,11 @@ bone1使用位置6、scale2、90°Z基层姿态，而五个 additive clip 均只
 默认all构建 **82.538457秒**。完整套件只以 `build-a5additive-task3-logs/phase-a/11b-default-full-ctest-final.log` 为验收日志：**704 registered = 700 PASS + 4 SKIP + 0 FAIL（CTest 720.96秒，wrapper 720.971592秒）**。首次300.013秒尝试被harness中断，明确为interrupted/non-final且不计验收。独立fuzz配置/31个显式目标构建 **4.950815/27.918376秒**，fuzz **37/37 PASS（CTest 6.82秒，wrapper 6.829508秒）**；七项合同首轮 **7/7 PASS（CTest 205.60秒，wrapper 205.610221秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计PASS。既有Lua `tmpnam`警告在默认/fuzz构建分别出现18/1次，普通CTest registration与可选能力配置noise按原输出保留。
 
 独立whole-branch审查同一HEAD返回 **Ready to merge Yes**，无Critical/Important；validator hardcoding及既有build/registration noise为non-blocking，本切片未扩范围修改。精确validation HEAD的archive/clean、主工作树集成、普通推送与远端run/job/step结果在后续实测后补录，不预写。第8节开放边界继续保持。
+
+## 10. 最终交付、集成与远端收据（2026-12-31）
+
+最终生产SHA为 `dc8c3f056e3bf2fabf75b98a61b3ec334b27d86c`，validation/功能HEAD为 `bb45499eeab875c234feba5b8d0f8f7e26934bb7`。validation后七项合同 **7/7 PASS（204.63秒）**。archive configure/build成功、identity `bb45499eeab8`，compat/config注册0不记PASS；同HEAD clean nested-`r` configure/build成功，compat/config **2/2 PASS（201.89秒）**，日志保存后仅删除三个固定临时目录。
+
+main从 `f4b365859b52e6c4c2a3900c62a47cb1a673b464` fast-forward到validation HEAD，focused+七项合同 **12/12 PASS（201.51秒）**，直接animation **166/166**、locomotion **10/10**、AIM **5/5**。普通推送成功，`ls-remote`与本地完整SHA一致，未rebase或强推。
+
+主CI run `52794539403` 截至 **2026-12-30T17:03:26Z** 为 **in_progress/pending**，28 jobs精确 **19 success + 3 cancelled + 3 skipped + 3 in_progress**，不计PASS；Snowflake `163416144413` 零步骤cancelled，NOT RUN。Windows run `52794539273` / job `163416142090` 为completed/success，15步全success；Proton run `52796947724` / job `163424376018` 为completed/success，9步全success。Windows Real GPU仅placeholder，WARP/Proton/lavapipe不冒充physical real-GPU。该SHA的QUIC查询为空，NOT TRIGGERED / NOT RUN；主CI Windows D3D12 runtime、Steam Deck和Proton reference均零步骤skipped，不计PASS。原始run/job/step证据位于 `build-a5additive-task3-logs/steps-4-6/`，18分钟有界轮询后未无限等待。第8节全部开放边界继续保持，本纯收据提交自身CI不循环追加。
