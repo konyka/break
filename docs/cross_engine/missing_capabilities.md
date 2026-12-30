@@ -2282,3 +2282,14 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 逐帧只提升一个队首并保留第四项time/speed/loop/priority/weight/trans_time，OVERRIDE清零语义不变。zero-weight/no-pose不停止后续项也不复活，mid/loop/reverse-wrap及零duration/反向dt均有直接回归。layer/additive/blend后由层0 multilayer门控，组合 **4213/512、107/32**，基层保持 **6/2**、identity和bone1旋转。旧两项/三项ADDITIVE、二至八项OVERRIDE及FIFO保持通过。
 
 最终focused **5/5 PASS**、animation **159/159**、locomotion **10/10**、AIM **5/5**，注册 **704**；十三类27个有效变异轮均目标RED并精确恢复，两轮弱变异PASS和两轮排除探针单列，PASS不变量不写成失败，生产与Task 1正式测试diff为0，逐轮日志保留在 `build-animation-four-active-additive/task2-mutations/`。仍开放：**五至八项ADDITIVE活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据；四项ADDITIVE活动不写成完整parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-30）：只关闭五项活动additive transition子集
+
+`dc8c3f056e3bf2fabf75b98a61b3ec334b27d86c` 将ADDITIVE活动能力由四项扩为五项实现：tail 2接受第五项，active_count为5，第六项ADDITIVE在分配前原子拒绝且完整state与三项深尾字节不变；OVERRIDE-only守卫、公开布局与动态FIFO所有权不变。正常第五项复用capacity 4且realloc为0；强制第五项扩容OOM保持完整state、pointer/capacity/count和两项深尾字节，重试成功，OVERRIDE第六项仍活动。
+
+五项独立time/speed/loop/event/TRS，第五项使用additive-neutral seed。五项raw经shaping/归一化得到 **25/3553、25/3553、113/3553、565/3553、2825/3553**，输出 **43968/3553、20352/3553**，逐帧 **5→4→3→2→1** 后输出 **103/8、6**。第五项缺失为 **196369/28424、9052/3553**，第四项缺失为 **41143/3553、18657/3553**，第三项缺失为 **348919/28424、20126/3553**，第二项缺失为 **87861/7106、20327/3553**，当前项缺失为 **87911/7106、20352/3553**，第五项time均为 `.015625`。bone1保持 **6/2/90°Z**；公开nlerp首帧z/w **0.2420905894/0.9702536506**、最终 **0.2634702856/0.9646675120**。
+
+逐帧只提升一个队首并保留第五项time/speed/loop/priority/weight/trans_time，OVERRIDE清零语义不变。zero-weight/no-pose不停止后续项也不复活，mid/loop/reverse-wrap及零duration/反向dt均有直接回归。layer/additive/blend后由层0 multilayer门控，组合 **32643/3553、13729/3553**，基层保持 **6/2**、identity和bone1旋转。旧两项至四项ADDITIVE、二至八项OVERRIDE及FIFO保持通过。
+
+最终focused **5/5 PASS**、animation **166/166**、locomotion **10/10**、AIM **5/5**，注册 **704**；十三类19个有效变异轮均目标RED并精确恢复，PASS不变量不写成失败。普通第六项acceptor的旧三项深尾PASS，独立提交覆盖旧tail子变异取得深尾RED；缺失第五项弱drop与有效transition-drop分组举证；一个崩溃的count-precommit版本保留并排除，替换轮覆盖count/retry且正常结束。生产与Task 1正式测试diff为0，逐轮日志保留在 `build-animation-five-active-additive/task2-mutations/`，验证器实测 **13 classes + 19 rounds + 0 findings**。仍开放：**六至八项ADDITIVE活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据；五项ADDITIVE活动不写成完整parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

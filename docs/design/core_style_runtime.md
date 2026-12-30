@@ -391,3 +391,14 @@ Task 2十三类所需RED目标均逐项取得，天然不敏感项与未触及�
 逐帧只提升一个队首并保留第四项time/speed/loop/priority/weight/trans_time，OVERRIDE清零语义不变。zero-weight/no-pose继续且不复活，mid、loop/reverse-wrap和完整周期事件、零duration/反向dt均有回归。layer/additive/blend/multilayer顺序输出 **4213/512、107/32**，基层保持 **6/2**、identity和bone1旋转；旧两项/三项ADDITIVE、OVERRIDE及FIFO不变。
 
 Task 2十三类27个有效变异轮均目标RED并精确恢复，两轮弱变异PASS与两轮排除探针单列；天然不敏感和未触及字段只记PASS不变量。恢复后focused **5/5 PASS**、animation **159/159**、locomotion **10/10**、AIM **5/5**，注册 **704**，生产与Task 1正式测试diff为0，日志在 `build-animation-four-active-additive/task2-mutations/`。**五至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-30）：阶段C的五项活动additive transition
+
+`dc8c3f056e3bf2fabf75b98a61b3ec334b27d86c` 以tail 2交付最多五项ADDITIVE活动，第六项ADDITIVE在分配前原子拒绝且完整state与三项深尾字节不变；OVERRIDE-only守卫、公开布局和动态FIFO所有权不变。正常第五项复用capacity 4、pointer不变且realloc为0，强制capacity==count的第五项OOM保持完整state、pointer/capacity/count与两项深尾字节，重试成功；OVERRIDE第六项仍活动。
+
+五项独立time/speed/loop/event/TRS，第五项使用additive-neutral seed而OVERRIDE保留state-local seed。五项raw经shaping/归一化得到 **25/3553、25/3553、113/3553、565/3553、2825/3553**，输出 **43968/3553、20352/3553**，逐帧 **5→4→3→2→1** 后为 **103/8、6**。第五/第四/第三/第二/当前项缺失分别为 **196369/28424、9052/3553**，**41143/3553、18657/3553**，**348919/28424、20126/3553**，**87861/7106、20327/3553**，**87911/7106、20352/3553**；第五项time均为 `.015625`。bone1保持 **6/2/90°Z**，公开nlerp首帧z/w **0.2420905894/0.9702536506**、最终 **0.2634702856/0.9646675120**。
+
+逐帧只提升一个队首并保留第五项time/speed/loop/priority/weight/trans_time，OVERRIDE清零语义不变。zero-weight/no-pose继续且不复活，mid、loop/reverse-wrap和完整周期事件、零duration/反向dt均有回归。layer/additive/blend/multilayer顺序输出 **32643/3553、13729/3553**，基层保持 **6/2**、identity和bone1旋转；旧两项至四项ADDITIVE、OVERRIDE及FIFO不变。
+
+Task 2十三类19个有效变异轮均目标RED并精确恢复，PASS不变量独立记录；普通第六项acceptor的旧三项深尾PASS，独立提交覆盖旧tail子变异取得深尾RED，缺失第五项弱drop与有效transition-drop分组举证。一个崩溃的count-precommit版本保留并排除，替换轮覆盖count/retry且正常结束。恢复后focused **5/5 PASS**、animation **166/166**、locomotion **10/10**、AIM **5/5**，注册 **704**，生产与Task 1正式测试diff为0，日志在 `build-animation-five-active-additive/task2-mutations/`，验证器实测 **13 classes + 19 rounds + 0 findings**。**六至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -154,6 +154,7 @@ DELIVERED = (
     ('94079efc', 'Cry兼容两项活动additive transition'),
     ('72fa4f86', 'Cry兼容三项活动additive transition'),
     ('e4980f11', 'Cry兼容四项活动additive transition'),
+    ('dc8c3f05', 'Cry兼容五项活动additive transition'),
 )
 OPEN = (
     'editor 的 aspect 接线',
