@@ -341,3 +341,13 @@ Task 1新增七个七项回归及locomotion清理；Task 2十四类共16个有�
 Task 1新增七个八项回归及两层locomotion清理；Task 2十七类共19个有效变异轮均实际目标RED并精确恢复，no-pose停止和复活分别单点变异，visible/no-pose raw0出队也分别验证。提前返回处使用临时定向探针确认目标output/TRS/event/scale/nlerp断言实际执行；第九项覆盖和第八项OOM分别使用六项、五项真实深尾heap快照，OOM变异只进入第八项扩容失败提交路径且旧FIFO保持GREEN。第12类六个先前clip缺失位置的output/time/event均分别RED；第13类取得完成帧32/scale 3/180°Z、`eighth_complete_mid` 和zero-weight第八项time `.0078125` RED；第14类取得普通FIFO八项active_count=1 RED。逐轮脚本与有效/无效原始日志保留在 `build-animation-eight-active/task2/`，无效探针排除。全部探针和生产变异恢复后diff为0，最终focused **5/5 PASS**、animation **138/138**、locomotion **10/10**、AIM **5/5**。
 
 本项只交付八项override活动窗口，不声称完整CryAnimation/CryENGINE parity。**additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：Cry兼容两项活动additive transition
+
+最终生产 `94079efc97348dfcb3f60cf24cbf227f2c329391` 让既有 `anim_layer_queue_transition` 接受当前有pose的additive层第二项，active_count为2；第三项additive原子拒绝且完整state不变，活动期间mode保持additive。第二项沿用独立priority、`fabs(dt)`、负/零trans_time规则和两项shaping/归一化，旧override路径与顺序FIFO不变。
+
+两项分别推进time/speed/loop、mid与正/反loop-wrap事件并独立采样TRS。additive当前项和第二项的scratch都以position 0、identity rotation、scale 1的neutral seed开始，override仍从 `state->local_*` seed；当前clip或第二项clip缺失也都进入求值并以neutral贡献参与weight。手算回归覆盖第一帧position **7**、scale **2.5**、nlerp z/w **0.09706628/0.99527794**，提升后position **7.5**、scale **3**、nlerp z/w **0.18736555/0.98229026**；缺失第二项为 **6.25/2**，缺失当前项为 **6.75/2.25**。每次求值最多提升一个队首并保留第二项time/speed/loop等元数据；zero-weight继续推进，预淡出no-pose冻结旧time而第二项继续且不复活，零duration和反向dt保持有限状态。
+
+最终有效权重依次使用clamp后的layer weight、`additive_weight`、`layer_blend`，再由层0 multilayer门控屏蔽。组合手算为position **6.5**、scale **2.25**，门控启用后基层保持 **6/2** 和identity rotation。Task 2十二类有效变异均取得目标RED并精确恢复，早期断言短路处以临时定向探针观察output/TRS/event/scale/nlerp或完整state；独立分量计算nlerp期望，未改为slerp。逐轮脚本和有效/无效原始日志保留在 `build-animation-two-active-additive/task2-mutations/`，无效探针不计证据。全部探针恢复后生产与Task 1正式测试diff为0，focused **5/5 PASS**、animation **145/145**、locomotion **10/10**、AIM **5/5**。
+
+本项只交付两项additive活动。**三至八项additive、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

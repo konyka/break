@@ -103,6 +103,7 @@
 | Cry兼容六项活动override transition | `66825c69` | `engine/src/animation/animation.c` | `u32 sixth = (L->queued_tail_count > 3u &&` | `test_animation` |
 | Cry兼容七项活动override transition | `294b59f2` | `engine/src/animation/animation.c` | `u32 seventh = (L->queued_tail_count > 4u &&` | `test_animation` |
 | Cry兼容八项活动override transition | `5e7ce59f` | `engine/src/animation/animation.c` | `u32 eighth = (L->queued_tail_count > 5u &&` | `test_animation` |
+| Cry兼容两项活动additive transition | `94079efc` | `engine/src/animation/animation.c` | `if (L->mode == ANIM_BLEND_ADDITIVE) return false;` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -283,6 +284,10 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 八项活动主CI与MSVC实际终态（2026-12-30）：主CI run `52676531157` 为 **completed/failure**，28 jobs精确 **22 success + 3 cancelled + 3 skipped + 0 failed job**，不称全绿。零步骤取消为macOS Snowflake `163020072594`、iOS native Metal `163020072611`、macOS Redis `163020072923`，相关验收 **NOT RUN**；零步骤skipped为Windows D3D12 GPU runtime `163020074461`、Steam Deck `163020074713`、Proton reference `163020074730`，均不计PASS。Windows MSVC job `163020072174` 为 **completed/success**，Build、Build fuzz targets、Test (headless suite) 和Emit evidence receipt均实际成功；此前 `cdfa22fb` 的 `/WX` C4244由 `a0b74ef4` 的八处显式f32写回修复，保留该历史。原始收据保留在 `build-a8active-task3-logs/remote-main-final.json`。
 
 八项活动独立Windows、Proton与开放边界（2026-12-30）：Windows run `52676531209`、job `163020071843` 均为 **completed/success**；headless/合同、WARP、push-constant、Agility和artifact上传实际成功，Real GPU仅为placeholder。Proton run `52679316455`、job `163029306014` 均为 **completed/success**；安装、Proton/vkd3d合同和收据实际成功，不冒充真实GPU或多平台实体机。原始收据分别保留在 `build-a8active-task3-logs/remote-windows-final.json` 和 `remote-proton-final.json`。macOS Snowflake零步骤cancelled，Snowflake **NOT RUN**；`a0b74ef4` 未触发QUIC，QUIC **NOT RUN**。**additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，长期goal不complete。本收据提交自身的CI不循环追加。
+
+两项活动additive transition证据补充（2026-12-30）：生产 `94079efc97348dfcb3f60cf24cbf227f2c329391` 复用 `anim_layer_queue_transition`，允许当前有pose的additive层激活第二项，active_count最大2；第三项additive原子拒绝且完整state不变，活动期mode保持additive。两项独立推进time/speed/loop/event并采样TRS，沿用两项priority/shaping/归一化；additive当前和第二项均使用position 0、identity rotation、scale 1的neutral seed，override的state-local seed不变，当前或第二项clip缺失仍进入求值。手算覆盖 **7/2.5/7.5**、缺失场景 **6.25/6.75**、层权重 **6.5/2.25** 和独立nlerp分量。逐帧最多提升一个队首并保留第二项time/speed/loop等metadata，zero-weight继续，预淡出no-pose不停止第二项也不复活旧项，零duration与反向dt保持有限状态；layer/additive/blend后由层0 multilayer门控，基层保持 **6/2**。旧override与普通FIFO回归保持通过。
+
+两项活动additive Task 2与合同补充（2026-12-30）：十二类有效变异均实际目标RED并精确恢复，前置断言短路处使用临时定向探针观察output/TRS/event/scale/nlerp或完整state，nlerp期望由独立分量计算。恢复后focused **5/5 PASS**、animation **145/145**、locomotion **10/10**、AIM **5/5**，生产与Task 1正式测试diff为0；逐轮脚本和有效/无效原始日志保留在 `build-animation-two-active-additive/task2-mutations/`，无效探针排除。合同-only RED唯一finding为缺 `94079efc` 行；`git log --reverse -S'if (L->mode == ANIM_BLEND_ADDITIVE) return false;' -- engine/src/animation/animation.c` 仅返回该生产提交。GREEN后树半 **96 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **96 rows + 0 findings**。本项只有source-derived与unit/CTest证据；**三至八项additive、复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**保持开放，动态参考差分与真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，长期goal不complete。
 
 ## 仍开放
 

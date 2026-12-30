@@ -2253,3 +2253,11 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 第二至第七项任一clip缺失仍采样第八项，第八项缺失以seeded pose和weight参与，覆盖 **545563712583/77795377402**、**1959273819453/1089135283628** 和nlerp；完成帧覆盖32、scale 3和180°Z。zero-weight、预淡出no-pose和locomotion均覆盖，普通FIFO八项active_count=1，旧两项至七项及普通FIFO保持通过。最终focused **5/5 PASS**、animation **138/138**、locomotion **10/10**、AIM **5/5**，十七类共19个有效变异轮均RED后精确恢复；第九项覆盖与OOM分别使用六项和五项真实深尾heap快照，OOM只进入第八项扩容失败提交路径。
 
 仍开放：**additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据；八项活动窗口不写成完整parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：只关闭两项活动additive transition子集
+
+`94079efc97348dfcb3f60cf24cbf227f2c329391` 将此前完全开放的additive活动混合收窄为两项实现：当前有pose的additive层可激活第二项，active_count为2，第三项additive原子拒绝且完整state不变。两项独立推进time/speed/loop/event并采样TRS，沿用两项priority/shaping/归一化；逐帧只提升一个队首并保留第二项元数据。
+
+当前项和第二项都使用position 0、identity rotation、scale 1的additive-neutral seed，override的state-local seed不变；缺失当前或第二项clip仍进入求值。手算 **7/2.5/7.5**、缺失场景 **6.25/6.75**、层权重 **6.5/2.25**、独立nlerp分量、mid/loop-wrap、zero-weight/no-pose和零duration/反向dt均有直接回归。旧override及FIFO保持通过。
+
+最终focused **5/5 PASS**、animation **145/145**、locomotion **10/10**、AIM **5/5**；十二类有效变异均目标RED并精确恢复，生产与Task 1正式测试diff为0，逐轮日志保留在 `build-animation-two-active-additive/task2-mutations/`。仍开放：**三至八项additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据；两项additive活动不写成完整parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

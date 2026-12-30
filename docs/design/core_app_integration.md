@@ -3795,3 +3795,9 @@ unchanged 也会发送意味着每个呈现的 World 包都承担 clone/full 编
 `5e7ce59f177340171ff2d77706413ada9929f66b` 复用既有 `AnimQueuedClip` 和公开布局，以tail 5交付最多八项override活动；动态FIFO所有权不变。`bbea92c28b075986d1f7fb2b52230940061534f6` 仅将八项raw/shaping中间精度改为double，二至七项不变。第八项capacity 8直接复用及故障注入、强制capacity 5 OOM五项真实深尾heap快照、八项raw/shaping/归一化、8435512012728/272283820907和28.4、独立TRS/event、逐帧单项出队、第四至第八项左移元数据、所有缺失clip seed及zero-weight/no-pose均由库内直接测试覆盖。`.25^7` shaped>0且raw0精确为0仍出队；完成帧覆盖32、scale 3和180°Z，普通FIFO八项active_count=1。core_app、公开C++20 API和core_app locomotion已整体重编译并通过，最终focused **5/5 PASS**、animation **138/138**、locomotion **10/10**、AIM **5/5**。
 
 本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线。**additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`。八项活动窗口不等于完整CryAnimation/CryENGINE parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 补充（2026-12-30）：两项活动additive transition的core_app兼容边界
+
+`94079efc97348dfcb3f60cf24cbf227f2c329391` 复用既有公开结构和 `anim_layer_queue_transition`，交付库内最多两项additive活动，第三项原子拒绝。两项独立time/event/TRS并使用additive-neutral seed，缺失当前或第二项clip仍求值；手算覆盖 **7/2.5/7.5/6.25/6.75/6.5**、scale **2.25**、nlerp、逐帧单项提升、zero-weight/no-pose和零duration/反向dt。旧override、动态FIFO所有权和公开API兼容语义不变。
+
+core_app、公开C++20 API和core_app locomotion focused均通过，最终focused **5/5 PASS**、animation **145/145**、locomotion **10/10**、AIM **5/5**。Task 2十二类有效变异均目标RED并恢复，生产与Task 1正式测试diff为0。本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线；**三至八项additive、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
