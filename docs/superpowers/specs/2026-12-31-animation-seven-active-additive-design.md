@@ -30,7 +30,7 @@
 
 - 激活 guard 改为仅当 additive 且 `queued_tail_count>4u` 时拒绝；既有 OVERRIDE-only 守卫额外接受 `mode==ADDITIVE && queued_tail_count<=4u`。override 原三至八项逻辑不变。
 - 第七项复用 `grow_queued_tail` 后写 tail 4，包含 `clip_index/speed/looping/time/transition_priority/transition_weight/transition_time/transition_active`；初始 time/priority/weight 为0，active=true。
-- 正常 capacity4 时第七项不触发 realloc，pointer/capacity不变。强制 `capacity=count` 的扩容 OOM 必须保持完整 state、旧 pointer/capacity/count、内联字段和四份旧 tail 深字节，恢复后可成功并增长容量。
+- 正常 `capacity=count=4` 时第七项触发一次 realloc，容量增长到8，pointer允许变化，四份旧 tail 深字节必须保留。强制 `capacity=count` 的扩容 OOM 必须保持完整 state、旧 pointer/capacity/count、内联字段和四份旧 tail 深字节，恢复后可成功并增长容量。
 - 第八项 additive 在分配前原子拒绝，即使 capacity 已满也不得调用 realloc；使用五份旧 tail 的深快照、完整 state 和 realloc 调用数验证。普通 FIFO 冲突规则不变，override 第八项仍成功。
 - `anim_layer_set_mode` 在已有活动 transition 时只允许保持原 mode；公开 API、结构布局和动态 tail 所有权不变。
 
@@ -107,7 +107,7 @@ bone1使用位置6、scale2、90°Z基层姿态，而七个 additive clip 均只
 
 七类正式用例：
 
-1. **激活、正常复用capacity、强制扩容OOM与第八项拒绝**：第七项成功且active_count=7，OOM完整原子，第八项在满capacity和普通FIFO冲突时均原子拒绝，override第八项仍成功。
+1. **激活、正常扩容、强制扩容OOM与第八项拒绝**：第七项成功且active_count=7，正常4→8扩容保留旧tail，OOM完整原子，第八项在满capacity和普通FIFO冲突时均原子拒绝，override第八项仍成功。
 2. **87233384943/5402890808、5230046531/675361351手算、独立time/TRS/event与提升**：验证weights、位置/scale/nlerp、第七项time/event和7→6→5→4→3→2→1元数据。
 3. **当前/第二/第三/第四/第五/第六/第七项缺失使用neutral seed**：分别锁定87232297883/5402890808、87230123763/5402890808、43602673409/2701445404、87042427943/5402890808、21511646797/1350722702、79681035593/5402890808、20689917659/2701445404及对应scale，验证第七项time/event不被NULL clip阻断。
 4. **zero-weight和预淡出**：不可见时七项继续，no-pose不提前提升、不复活，提升保留淡出状态。

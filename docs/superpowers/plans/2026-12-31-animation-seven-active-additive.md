@@ -56,7 +56,7 @@ done
 
 既有实际基线为 focused **5/5（0.04秒）**、animation **173/173**、locomotion **10/10**、AIM **5/5**、CTest注册704。使用原始日志，不重新配置或重跑；文件缺失或内容不符时先报告差异。
 
-- [ ] **Step 2: 第七项激活、capacity复用、OOM、第八项及 FIFO 拒绝 RED**
+- [ ] **Step 2: 第七项激活、正常扩容、OOM、第八项及 FIFO 拒绝 RED**
 
 新增 `animation_seven_active_additive_activation_oom_and_eighth_reject`。将旧 `animation_six_active_additive_activation_oom_and_seventh_reject` 改名为 `animation_six_active_additive_oom_and_mode_guard`，删除已被本切片取代的第七项 additive 拒绝断言，保留第六项激活、capacity/OOM、FIFO冲突和override第七项成功断言，并同步修改 `RUN_TEST` 名称；新测试独立承担第七项激活和第八项拒绝，内部用例总数不因改名改变。
 
@@ -64,15 +64,17 @@ done
 
 ```c
 anim_queue_test_reset();
-AnimQueuedClip *old_tail = st.layers[1].queued_tail;
-u32 old_capacity = st.layers[1].queued_tail_capacity;
+AnimQueuedClip previous_tail[4];
+memcpy(previous_tail, st.layers[1].queued_tail, sizeof(previous_tail));
 ASSERT_EQ(anim_queue_test_realloc_calls(), 0u);
 ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, 6u, 0.0078125f, false, 1.0f));
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 7u);
 ASSERT_EQ(st.layers[1].queued_tail_count, 5u);
-ASSERT_TRUE(st.layers[1].queued_tail == old_tail);
-ASSERT_EQ(st.layers[1].queued_tail_capacity, old_capacity);
-ASSERT_EQ(anim_queue_test_realloc_calls(), 0u);
+ASSERT_TRUE(st.layers[1].queued_tail != NULL);
+ASSERT_EQ(st.layers[1].queued_tail_capacity, 8u);
+ASSERT_EQ(anim_queue_test_realloc_calls(), 1u);
+ASSERT_TRUE(memcmp(previous_tail, st.layers[1].queued_tail,
+                   sizeof(previous_tail)) == 0);
 ASSERT_TRUE(st.layers[1].queued_tail[4].transition_active);
 ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].time, 0.0f, 0.0f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_priority, 0.0f, 0.0f);
@@ -80,7 +82,7 @@ ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_weight, 0.0f, 0.0f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_tail[4].transition_time, 1.0f, 0.0f);
 ```
 
-用五份 `AnimQueuedClip` 深快照和完整state快照验证第八项additive及 `anim_layer_queue_clip` 均原子拒绝，且 `anim_queue_test_realloc_calls()==0`。另建独立 additive 状态，在第六项后强制 `queued_tail_capacity=queued_tail_count`，保存完整state、pointer/capacity/count和四份tail深字节，`anim_queue_test_fail_next_realloc()` 后第七项必须失败且所有快照不变；reset后重试成功并恢复为active_count=7、tail_count=5，且容量按既有增长策略扩大。所有realloc计数局部变量声明为 `usize`。
+正常成功后将 `queued_tail_capacity` 设为 `queued_tail_count`，使第八项拒绝发生在满capacity；保存当前pointer/capacity/count、五份 `AnimQueuedClip` 深快照和完整state快照，验证第八项additive及 `anim_layer_queue_clip` 均原子拒绝，且 `anim_queue_test_realloc_calls()==0`。另建独立 additive 状态，在第六项后强制 `queued_tail_capacity=queued_tail_count`，保存完整state、pointer/capacity/count和四份tail深字节，`anim_queue_test_fail_next_realloc()` 后第七项必须失败且所有快照不变；reset后重试成功并恢复为active_count=7、tail_count=5，且容量按既有增长策略扩大。所有realloc计数局部变量声明为 `usize`。
 
 另建 override 状态，依次接受第二至第八项，确认active_count=8、tail_count=6。先运行直接 `test_animation`，旧实现应在第七项additive处 RED；override和既有六项测试不得被改成迎合实现。早期断言短路时用不中断探针验证未到达子场景。
 
@@ -245,7 +247,7 @@ ctest --test-dir build-animation-seven-active-additive -N
 git diff --check
 ```
 
-若新增七项且无其他变化，预期focused **5/5**、animation **180/180**、locomotion **10/10**、AIM **5/5**、CTest注册704；只记录实际输出。独立审查重点为激活上限、capacity/OOM深快照、第七项neutral seed、七项weight/time/TRS/event、缺失clip、逐帧单项提升、层权重、zero/no-pose、事件容量、usize计数及override/FIFO兼容。Critical/Important先补RED再修复并范围化复审。
+若新增七项且无其他变化，预期focused **5/5**、animation **180/180**、locomotion **10/10**、AIM **5/5**、CTest注册704；只记录实际输出。独立审查重点为激活上限、正常扩容与OOM深快照、第七项neutral seed、七项weight/time/TRS/event、缺失clip、逐帧单项提升、层权重、zero/no-pose、事件容量、usize计数及override/FIFO兼容。Critical/Important先补RED再修复并范围化复审。
 
 ```bash
 git add engine/src/animation/animation.c engine/tests/test_animation.c
@@ -322,7 +324,7 @@ git log --reverse --format='%H %s' \
   -- engine/src/animation/animation.c
 ```
 
-上述 `git log` 命令必须证明新anchor首次由Task 1生产提交引入。八份当前文档记录第七项、第八项原子拒绝、capacity复用和OOM、第七项neutral seed、独立time/event/TRS、271765/675361351等权重、87233384943/5402890808、5230046531/675361351、133/8、8、七类缺失值、层权重119650729791/10805781616与6580769233/1350722702、公开nlerp输出及7→6→5→4→3→2→1。记录zero/no-pose、loop/reverse-wrap、旧六项additive/override/FIFO兼容、十三类变异和round/class集合验证。`cryengine_parity.md` 新增 `CRY-ANIM-SEVEN-ACTIVE-ADDITIVE-001`，只写source-derived + unit/CTest，不写动态参考差分或完整parity。
+上述 `git log` 命令必须证明新anchor首次由Task 1生产提交引入。八份当前文档记录第七项、第八项原子拒绝、正常扩容和OOM、第七项neutral seed、独立time/event/TRS、271765/675361351等权重、87233384943/5402890808、5230046531/675361351、133/8、8、七类缺失值、层权重119650729791/10805781616与6580769233/1350722702、公开nlerp输出及7→6→5→4→3→2→1。记录zero/no-pose、loop/reverse-wrap、旧六项additive/override/FIFO兼容、十三类变异和round/class集合验证。`cryengine_parity.md` 新增 `CRY-ANIM-SEVEN-ACTIVE-ADDITIVE-001`，只写source-derived + unit/CTest，不写动态参考差分或完整parity。
 
 开放边界保留八项additive、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after及其他长期缺口。
 
