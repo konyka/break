@@ -29,7 +29,7 @@
 - 第三项复用 `grow_queued_tail` 后写 tail 0，包含 `clip_index/speed/looping/time/transition_priority/transition_weight/transition_time/transition_active`；初始 time/priority/weight 为0，active=true。
 - 第三项只在 OVERRIDE 或 ADDITIVE mode、同层无 crossfade、有限 transition_time 下接受。既有 OVERRIDE-only 守卫只额外接受 `mode==ADDITIVE && queued_tail_count==0`，不得放开已有 tail 的 additive。
 - 第四项及以后在已有 tail 时直接 `return false`，不得写入 tail；普通 FIFO 的 tail 存在时仍按原冲突规则拒绝。
-- 首次扩容 OOM 必须在提交前保持完整 state、旧 pointer/capacity/count 和内联字段，恢复后可成功；旧 tail 字节使用深快照验证。
+- 首次扩容 OOM 必须在提交前保持完整 state、旧 pointer/capacity/count 和内联字段，恢复后可成功；第四项拒绝使用旧 tail 深快照验证。
 - `anim_layer_set_mode` 在已有活动 transition 时只允许保持原 mode；override 第三项及以后行为完全不变。
 
 第三项成功后 queue count/active count 为3。第四项 additive 不得触发扩容；override 第四项仍可成功。
@@ -96,7 +96,7 @@ delta_scale = old_scale*w0 + queued_scale*w1 + third_scale*w2
 
 1. **激活、首次扩容OOM与第四项拒绝**：第三项成功且 active_count=3，首次扩容 OOM 完整原子，第四项和普通 FIFO 拒绝；override 第四项仍成功。
 2. **477/56、25/7手算、独立time/TRS/event与提升**：验证 weights、位置/scale/nlerp、第三项 time/event 和3→2→1提升元数据。
-3. **当前/第二/第三项缺失使用 neutral seed**：分别锁定44/7、465/56、473/56及对应scale，验证第三项 time/event不被NULL clip阻断。
+3. **当前/第二/第三项缺失使用 neutral seed**：分别锁定44/7、465/56、473/56及对应scale，验证第三项 time 不被 NULL clip 阻断；当前或第二项缺失时继续验证第三项 event。
 4. **zero-weight和预淡出**：不可见时三项继续，no-pose不提前提升、不复活，提升保留淡出状态。
 5. **第三项loop/reverse-wrap和完整周期**：第三项事件正反向绕回、完整周期和active_count保持3。
 6. **additive_weight/layer_blend与multilayer**：总 weight .125时输出813/112和39/14，层0禁用multilayer后 additive 输出消失且基层不变。
