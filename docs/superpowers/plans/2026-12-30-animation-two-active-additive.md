@@ -120,7 +120,7 @@ state->layers[layer].mode = mode;
 - 基层 clip0：位置6、scale2、identity。
 - 当前 additive clip1：位置2、scale1、identity；新 clip2：位置6、scale3、90°Z。
 - `additive_weight=.25`、`layer_blend=1`，第二项 speed=.5，dt=.5，trans time=1。
-- 新 clip 加 `additive_mid@0.25`，事件回调使用现有 `two_active_event_cb`。
+- 新 clip 加 `additive_mid@0.2`，事件回调使用现有 `two_active_event_cb`；避开共享 `[prev,now)` 区间的 `.25` 上界。
 
 先运行并确认旧实现拒绝第二项，随后断言：
 
@@ -131,14 +131,14 @@ ASSERT_FLOAT_EQ(st.layers[1].transition_weight, 0.5f, 1e-6f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 0.5f, 1e-6f);
 ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 7.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 2.5f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.09801714f, 2e-4f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.99518473f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.09801714f, 1.1e-3f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.99518473f, 1.1e-3f);
 ASSERT_EQ(g_two_active_event_count, 1u);
 ASSERT_STR_EQ(g_two_active_events[0], "additive_mid");
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
 ```
 
-第二次 `dt=.5` 后 p1=1且只提升一次：当前 clip2/time `.25`/speed `.5`，active_count=1，输出位置 **7.5**、scale **3**，rotation z/w **0.19509032/0.98078528**（22.5°Z）。后续 `dt=0` 输出保持不变。queued_time由既有promote保留，不需要额外clip时长或生产特判。不得修改手算值以迎合 override seed。
+第二次 `dt=.5` 后 p1=1且只提升一次：第二项先推进到 time `.5` 再成为当前 clip2，保留 time `.5`/speed `.5`，active_count=1，输出位置 **7.5**、scale **3**，rotation z/w **0.19509032/0.98078528**（22.5°Z），两个分量容差均为 `1.1e-3f`。后续 `dt=0` 输出保持不变。queued_time由既有promote保留，不需要额外clip时长或生产特判。理想三角函数与现有fast_rsqrt归一化的绝对误差允许0.0011，不修改共享四元数实现，也不得修改其他手算值以迎合 override seed。
 
 - [ ] **Step 5: Additive-neutral seed 与 delta 求值**
 
@@ -169,7 +169,7 @@ if (two_active &&
 
 新增 `animation_two_active_additive_missing_clips_use_neutral_seed`：
 
-- 第二项99缺失：半权重输出位置 **6.25**、scale **2**，第二项 time=.25且 `additive_missing_mid@0.25` 一次。
+- 第二项99缺失：半权重输出位置 **6.25**、scale **2**，第二项 time=.25且 `additive_missing_mid@0.2` 一次，避开共享事件区间的 `.25` 上界。
 - 旧当前99缺失、新 clip 有效：半权重输出位置 **6.75**、scale **2.25**，第二项 time/event 同样独立。
 - 两个场景均验证 active_count=2，证明 `queued_clip==NULL && !three_active` 不阻断 neutral seed。
 

@@ -81,8 +81,9 @@ effective_weight = clamp(layer weight) * additive_weight * layer_blend（再经�
 手算场景：基层位置6、scale2、identity；旧 additive delta 位置2、scale1、identity，新 delta 位置6、scale3、90°Z，第二项 speed .5，dt=.5、p1=.5，`additive_weight=.25`、`layer_blend=1`，因此层有效 weight 为 `.25`：
 
 - 混合 delta 位置4、scale2、45°Z；层有效 weight 为 `.25` 时，输出位置 **7**、scale **2.5**，rotation z/w 约 **0.09801714/0.99518473**（11.25°Z）。
-- 第二项 time 为 `.25`，事件 `additive_mid@0.25` 触发一次，active_count=2。
-- 再 `dt=.5` 后 p1=1，当前提升为新 clip 并保留 time `.25`；输出位置 **7.5**、scale **3**，rotation z/w 约 **0.19509032/0.98078528**（22.5°Z），active_count=1。提升沿用既有 queued_time 保留规则，不需要额外 clip 时长或生产特判。
+- 第二项 time 为 `.25`，事件 `additive_mid@0.2` 触发一次，active_count=2；避开共享 `[prev,now)` 事件区间的 `.25` 上界。
+- 再 `dt=.5` 后 p1=1，第二项先推进到 time `.5` 再提升为新 clip；输出位置 **7.5**、scale **3**，rotation z/w 约 **0.19509032/0.98078528**（22.5°Z），active_count=1。提升沿用既有 queued_time 保留规则，不需要额外 clip 时长或生产特判。
+- 旋转 golden 使用既有 `quat_nlerp`/`fast_rsqrt` 的近似归一化，理想三角函数分量允许绝对误差 **0.0011**，不得为追求精确理想值而修改共享四元数实现。
 - 若第二项 clip 99缺失，半权重时 delta 为位置1/scale1，输出位置 **6.25**、scale **2**，证明 neutral seed 参与 weight。
 - 若旧当前 clip 99缺失而新 clip 有效，半权重时 delta 为位置3/scale1.5，输出位置 **6.75**、scale **2.25**。
 
