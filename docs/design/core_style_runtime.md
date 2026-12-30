@@ -379,3 +379,15 @@ Task 2十二类有效变异均实际目标RED并精确恢复，目标短路时�
 第三项缺失、第二项缺失和当前项缺失分别为 **44/7、15/7**，**465/56、24/7**，**473/56、25/7**；第三项time/event/TRS、mid/loop-wrap、首次扩容OOM深尾快照、zero-weight/no-pose、零duration/反向dt均有直接回归。每次求值只提升一个队首并保留第三项metadata。layer/additive/blend/multilayer顺序输出 **813/112、39/14**，基层保持 **6/2** 和identity，旋转使用独立nlerp分量；旧两项ADDITIVE、OVERRIDE及FIFO不变。
 
 Task 2十三类所需RED目标均逐项取得，天然不敏感项与未触及字段单列PASS不变量并精确恢复，日志在 `build-animation-three-active-additive/task2-mutations/`。恢复后focused **5/5 PASS**、animation **152/152**、locomotion **10/10**、AIM **5/5**，生产与Task 1正式测试diff为0。**四至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+
+## 补充（2026-12-30）：阶段C的四项活动additive transition
+
+`e4980f11e4789e464bf42345aa683aa6c7c3736f` 以tail 1交付最多四项ADDITIVE活动，第五项ADDITIVE原子拒绝且完整state与两项深尾字节不变；OVERRIDE-only守卫、公开布局和动态FIFO所有权不变。正常第四项复用capacity 4、pointer不变且realloc为0，强制capacity==count的第四项OOM保持完整state、pointer/capacity/count与旧尾字节，重试成功；OVERRIDE第五项仍活动。
+
+四项独立time/speed/loop/event/TRS，第四项使用additive-neutral seed而OVERRIDE保留state-local seed。四项raw经shaping/归一化得到 **1/32、1/32、5/32、25/32**，输出 **2677/256、75/16**，逐帧 **4→3→2→1** 后为 **11、5**。第四/第三/第二/当前项缺失分别为 **1677/256、75/32**，**319/32、35/8**，**2665/256、149/32**，**2673/256、75/16**；第四项time均为 `.03125`。bone1保持 **6/2/90°Z**，公开nlerp首帧z/w **0.1394800533/0.9902248809**、最终 **0.0970662752/0.9952779201**。
+
+逐帧只提升一个队首并保留第四项time/speed/loop/priority/weight/trans_time，OVERRIDE清零语义不变。zero-weight/no-pose继续且不复活，mid、loop/reverse-wrap和完整周期事件、零duration/反向dt均有回归。layer/additive/blend/multilayer顺序输出 **4213/512、107/32**，基层保持 **6/2**、identity和bone1旋转；旧两项/三项ADDITIVE、OVERRIDE及FIFO不变。
+
+Task 2十三类27个有效变异轮均目标RED并精确恢复，两轮弱变异PASS与两轮排除探针单列；天然不敏感和未触及字段只记PASS不变量。恢复后focused **5/5 PASS**、animation **159/159**、locomotion **10/10**、AIM **5/5**，注册 **704**，生产与Task 1正式测试diff为0，日志在 `build-animation-four-active-additive/task2-mutations/`。**五至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

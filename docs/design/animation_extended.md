@@ -362,3 +362,15 @@ Task 1新增七个八项回归及两层locomotion清理；Task 2十七类共19�
 每次求值最多提升一个队首，逐帧完成 **3→2→1** 并保留第三项time/speed/loop/priority/weight/trans_time；OVERRIDE清零语义不变。首次扩容OOM保持预提交state和深尾快照，重试成功；zero-weight继续推进，预淡出no-pose不停止第三项也不复活旧项，零duration与反向dt保持有限状态。layer weight、`additive_weight`、`layer_blend`之后由层0 multilayer门控，组合position **813/112**、scale **39/14**，门控后基层保持 **6/2** 和identity。旧两项ADDITIVE、二至八项OVERRIDE及普通FIFO兼容回归保持通过。
 
 Task 2十三类所需RED目标均逐项取得，天然不敏感项与未触及字段单列PASS不变量并精确恢复；提前返回处以临时不中断探针记录目标weight/time/TRS/event/state，错误setup、崩溃探针和存活变异均排除。逐轮脚本、mutant diff和原始日志保留在 `build-animation-three-active-additive/task2-mutations/`。恢复后focused **5/5 PASS**、animation **152/152**、locomotion **10/10**、AIM **5/5**，注册 **704**，生产与Task 1正式测试diff为0。本项只有source-derived与unit/CTest证据；**四至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+
+## 补充（2026-12-30）：Cry兼容四项活动additive transition
+
+最终生产 `e4980f11e4789e464bf42345aa683aa6c7c3736f` 复用既有公开API、状态布局和动态FIFO所有权，以tail 1接受第四项ADDITIVE活动，active_count为4。正常第四项复用capacity 4的pointer/capacity且realloc为0；第五项ADDITIVE在分配前原子拒绝，完整state与两项深尾字节不变，强制 `capacity==count` 时也保持拒绝。强制第四项扩容OOM保持完整state、pointer/capacity/count和旧尾字节，故障清除后重试成功；OVERRIDE第五项活动仍接受。
+
+四项独立推进time/speed/loop、mid与正/反loop-wrap事件并采样TRS，第四项ADDITIVE以position 0、identity rotation、scale 1的neutral seed开始，OVERRIDE保留state-local seed。raw `(1-p1)(1-p2)(1-p3),p1(1-p2)(1-p3),p2(1-p3),p3` 分别shaping并归一化；p1=p2=p3=.5时weights为 **1/32、1/32、5/32、25/32**，首帧position **2677/256**、scale **75/16**，最终position **11**、scale **5**。非identity bone1保持position **6**、scale **2** 和90°Z旋转；公开nlerp首帧z/w为 **0.1394800533/0.9902248809**，最终为 **0.0970662752/0.9952779201**。
+
+第四项缺失时position/scale为 **1677/256、75/32**，第三项缺失为 **319/32、35/8**，第二项缺失为 **2665/256、149/32**，当前项缺失为 **2673/256、75/16**；第四项time均为 `.03125`，事件按实际存在clip触发。每次求值最多提升一个队首，逐帧 **4→3→2→1** 并保留第四项time/speed/loop/priority/weight/trans_time，OVERRIDE清零语义不变。zero-weight继续推进，预淡出no-pose不停止后续项也不复活；零duration与反向dt保持有限状态。layer weight、`additive_weight`、`layer_blend`之后由层0 multilayer门控，组合position **4213/512**、scale **107/32**，基层保持 **6/2**、identity及bone1的90°Z。旧两项/三项ADDITIVE、二至八项OVERRIDE及普通FIFO兼容回归保持通过。
+
+Task 2十三类共 **27** 个行为敏感变异轮均取得目标RED并精确恢复，另有两轮数学不敏感弱变异PASS和两轮被取代的弱drop探针单列排除；PASS不变量不写成失败。临时不中断探针基线 **166/166**，`validate_evidence.py` 实测 **27 RED + 2 weak PASS + 1 baseline、0 findings**。逐轮脚本、mutant diff、direct/CTest原始日志和SHA恢复证明保留在 `build-animation-four-active-additive/task2-mutations/`。恢复后focused **5/5 PASS**、animation **159/159**、locomotion **10/10**、AIM **5/5**，注册 **704**，生产与Task 1正式测试diff为0。本项只有source-derived与unit/CTest证据；**五至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

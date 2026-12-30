@@ -3808,3 +3808,13 @@ core_app、公开C++20 API和core_app locomotion focused均通过，最终focuse
 `72fa4f869df48b1df9f4805d00f2e6b532448eb5` 复用既有公开结构和 `anim_layer_queue_transition`，以空tail例外交付最多三项ADDITIVE活动，第四项原子拒绝，OVERRIDE-only守卫不变。三项独立time/event/TRS并使用additive-neutral seed；手算覆盖 **1/7、1/7、5/7**、**477/56、25/7**、最终 **73/8、4**，缺失场景 **44/7、15/7**，**465/56、24/7**，**473/56、25/7**，层权重 **813/112、39/14** 及独立nlerp分量。逐帧 **3→2→1**、首次扩容OOM深尾快照、zero-weight/no-pose、loop/reverse-wrap和零duration/反向dt均由库内直接测试覆盖，旧两项ADDITIVE、OVERRIDE、动态FIFO所有权和公开API兼容语义不变。
 
 core_app、公开C++20 API和core_app locomotion focused均通过，最终focused **5/5 PASS**、animation **152/152**、locomotion **10/10**、AIM **5/5**。Task 2十三类所需RED目标均逐项取得，天然不敏感项与未触及字段单列PASS不变量并恢复，生产与Task 1正式测试diff为0。本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线；**四至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+
+## 补充（2026-12-30）：四项活动additive transition的core_app兼容边界
+
+`e4980f11e4789e464bf42345aa683aa6c7c3736f` 复用既有公开结构和 `anim_layer_queue_transition`，以tail 1交付最多四项ADDITIVE活动，第五项ADDITIVE原子拒绝且完整state与两项深尾字节不变，OVERRIDE第五项仍接受。正常第四项复用capacity 4且不realloc；强制第四项扩容OOM保持完整state、pointer/capacity/count和旧尾字节，重试成功。四项独立time/event/TRS并使用additive-neutral seed；weights **1/32、1/32、5/32、25/32**，输出 **2677/256、75/16**，逐帧 **4→3→2→1** 后为 **11、5**。
+
+四类缺失场景依次为第四项 **1677/256、75/32**、第三项 **319/32、35/8**、第二项 **2665/256、149/32**、当前项 **2673/256、75/16**，第四项time均为 `.03125`。层权重组合 **4213/512、107/32**，bone1保持 **6/2/90°Z**，公开nlerp首帧z/w **0.1394800533/0.9902248809**、最终 **0.0970662752/0.9952779201**。逐帧单项提升保留第四项全部metadata，zero-weight/no-pose、loop/reverse-wrap、零duration/反向dt均由库内直接测试覆盖；旧两项/三项ADDITIVE、OVERRIDE、动态FIFO所有权和公开API兼容语义不变。
+
+core_app、公开C++20 API和core_app locomotion focused均通过，最终focused **5/5 PASS**、animation **159/159**、locomotion **10/10**、AIM **5/5**，注册 **704**。Task 2十三类27个有效变异轮均目标RED并恢复，两个弱变异PASS及两个排除探针单列，生产与Task 1正式测试diff为0。本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线；**五至八项ADDITIVE、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
