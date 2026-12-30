@@ -353,3 +353,12 @@ zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三/第四
 zero-weight继续推进，预淡出no-pose不复活；缺失第二/第三/第四/第五/第六项clip仍采样第七项，缺失第七项使用seeded pose，覆盖 **4192949070/675361351**、**1214814876/675361351** 和nlerp；完成帧覆盖28、scale 3和180°Z。普通FIFO七项active_count仍为1，旧两项至六项及普通FIFO不变。最终focused **5/5 PASS**、animation **131/131**、locomotion **10/10**、AIM **5/5**；十四类共16个有效变异轮均RED后精确恢复，no-pose time/priority/active/blend分别由单点变异覆盖，第八项覆盖使用五项真实深尾heap快照，OOM变异只进入第七项扩容失败提交路径。
 
 **第八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-30）：阶段C的八项活动override transition
+
+`5e7ce59f177340171ff2d77706413ada9929f66b` 在既有动态尾项的tail 5保存第八项独立元数据，active_count最大8，第九项原子拒绝；`bbea92c28b075986d1f7fb2b52230940061534f6` 仅将八项raw/shaping中间精度改为double，二至七项保持f32。第八项正常直接复用capacity 8，下一次realloc故障注入证明不分配且pointer/capacity不变；强制capacity 5的OOM保持完整state和五项真实深尾heap快照，重试成功。八项raw按1-p7缩放先前项后分别shaping并归一化，手算 **8435512012728/272283820907** 和 **28.4**；`.25^7` shaped>0，raw0精确为0仍出队。
+
+八项独立time/event/TRS，逐帧只出一个队首，第四至第八项左移并保留全部元数据。zero-weight继续推进，预淡出no-pose不复活；第二至第七项任一clip缺失仍采样第八项，第八项缺失使用seeded pose和weight，覆盖 **545563712583/77795377402**、**1959273819453/1089135283628** 和nlerp。完成帧覆盖32、scale 3和180°Z；普通FIFO八项active_count仍为1，旧两项至七项及普通FIFO不变。最终focused **5/5 PASS**、animation **138/138**、locomotion **10/10**、AIM **5/5**；十七类共19个有效变异轮均RED后精确恢复，第九项覆盖使用六项真实深尾heap快照，OOM变异只进入第八项扩容失败提交路径。
+
+**additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**继续开放；动态参考差分与真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

@@ -2244,3 +2244,12 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 第二/第三/第四/第五/第六项clip缺失仍采样第七项，第七项缺失以seeded pose和weight参与，覆盖 **4192949070/675361351**、**1214814876/675361351** 和nlerp；完成帧覆盖28、scale 3和180°Z。最终focused **5/5 PASS**、animation **131/131**、locomotion **10/10**、AIM **5/5**，十四类共16个有效变异轮均RED后精确恢复；第八项覆盖与OOM分别使用五项和四项真实深尾heap快照，OOM只进入第七项扩容失败提交路径。普通FIFO七项active_count=1，旧两项至六项和普通FIFO保持通过。
 
 仍开放：**第八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-30）：只关闭八项活动override transition子集
+
+`5e7ce59f177340171ff2d77706413ada9929f66b` 将活动能力扩为八项override：第八项存tail 5，第九项原子拒绝；`bbea92c28b075986d1f7fb2b52230940061534f6` 仅将八项raw/shaping中间精度改为double，二至七项不变。capacity 8直接复用和下一次realloc故障注入、强制capacity 5 OOM五项真实深尾heap快照、八项raw/shaping/归一化、8435512012728/272283820907和28.4、独立time/event/TRS、逐帧单项出队、第四至第八项左移及元数据保留均有直接回归。`.25^7` shaped>0，raw0精确为0仍出队。
+
+第二至第七项任一clip缺失仍采样第八项，第八项缺失以seeded pose和weight参与，覆盖 **545563712583/77795377402**、**1959273819453/1089135283628** 和nlerp；完成帧覆盖32、scale 3和180°Z。zero-weight、预淡出no-pose和locomotion均覆盖，普通FIFO八项active_count=1，旧两项至七项及普通FIFO保持通过。最终focused **5/5 PASS**、animation **138/138**、locomotion **10/10**、AIM **5/5**，十七类共19个有效变异轮均RED后精确恢复；第九项覆盖与OOM分别使用六项和五项真实深尾heap快照，OOM只进入第八项扩容失败提交路径。
+
+仍开放：**additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**。动态参考差分和真实GPU未验收，QNX暂停且不读取凭据；八项活动窗口不写成完整parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

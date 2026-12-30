@@ -1034,6 +1034,8 @@ typedef struct {
 
 **当前单元测试：** `tests/test_animation.c` **131/131**、locomotion **10/10**、aim **5/5**；包含animation、locomotion、`test_anim_aim`、公共C++20 API和core_app生命周期的五项focused CTest **5/5 PASS**。九类动态FIFO变异、三项审查补测变异、四类FIFO告警变异、九类两项活动transition变异、十类三项活动transition变异、十一类四项活动transition变异、十二类五项活动transition变异、十三类六项活动transition变异和十四类七项活动transition变异均RED并精确恢复。七项override活动已交付；**第八项活动窗口、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**仍开放；动态参考差分与真实GPU未验收。
 
+**八项活动当前补充（2026-12-30）：** `5e7ce59f` 以tail 5交付最多八项override活动，第九项原子拒绝；`bbea92c2` 仅对八项raw/shaping使用double中间精度，二至七项不变。capacity 8直接复用及下一次realloc故障注入、强制capacity 5 OOM五项真实深尾heap快照、八项raw/shaping/归一化、8435512012728/272283820907和28.4、独立time/event/TRS、逐帧单项出队、第四至第八项左移及元数据、所有缺失clip seed、zero-weight/no-pose均有直接测试。`.25^7` shaped>0，raw0精确为0仍出队；完成帧为32、scale 3和180°Z，普通FIFO八项active_count=1，旧两项至七项保持通过。`tests/test_animation.c` 当前 **138/138**、locomotion **10/10**、aim **5/5**，focused CTest **5/5 PASS**；十七类共19个有效变异轮均RED并精确恢复。**additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**仍开放；动态参考差分与真实GPU未验收。
+
 #### 模块关系
 - **被依赖**: Renderer（蒙皮渲染）
 - **依赖**: RHI（GPU Buffer）、Math（矩阵/四元数）

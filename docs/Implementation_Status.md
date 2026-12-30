@@ -18986,3 +18986,33 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **独立Windows实际收据**：run `52640908288`、job `162902182802` 均为 **completed/success**；headless/合同、WARP runtime、push-constant、Agility部署及artifact上传实际成功。Real GPU runtime步骤明确只是placeholder，不据此声称真实GPU验收。
 - **独立Proton与QUIC**：Proton run `52643429513`、job `162910616926` 均为 **completed/success**；Wine+vkd3d-proton安装、Proton/vkd3d合同和compat收据实际成功，不冒充真实GPU或多平台实体机。`7ae85796` 未触发QUIC，**NOT RUN**。
 - **持续开放**：**第八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，长期goal不complete。本收据提交自身的CI不循环追加。
+
+
+## Cry兼容八项活动override transition（2026-12-30）
+
+- **范围与提交**：BASE/当前代码HEAD为 `bbea92c28b075986d1f7fb2b52230940061534f6`，Task 1生产提交为 `5e7ce59f177340171ff2d77706413ada9929f66b`，数值修复为 `bbea92c2`。只交付八项override活动窗口，不写成完整CryAnimation/CryENGINE parity。
+- **第八项存储与原子性**：第八项复用 `AnimQueuedClip` 既有字段并存tail 5，active_count最大8，第九项及非法tail状态原子拒绝。正常第八项直接复用capacity 8的pointer/capacity，下一次realloc故障注入不妨碍成功且pointer/capacity不变；强制capacity 5并注入OOM时保持pointer/capacity/count、完整state和五项真实深尾heap快照，重试成功并增长到capacity 10。公开结构布局与动态FIFO所有权不变。
+- **八项权重与精度**：p1至p7独立按fabs(dt)及各自trans time推进，raw为 `(1-p1)(1-p2)(1-p3)(1-p4)(1-p5)(1-p6)(1-p7),p1(1-p2)(1-p3)(1-p4)(1-p5)(1-p6)(1-p7),p2(1-p3)(1-p4)(1-p5)(1-p6)(1-p7),p3(1-p4)(1-p5)(1-p6)(1-p7),p4(1-p5)(1-p6)(1-p7),p5(1-p6)(1-p7),p6(1-p7),p7`，分别shaping并归一化。仅八项使用double中间精度，二至七项f32路径不变。p1至p7均为.5时输出 **8435512012728/272283820907**；前七项完成且p7=.25的完成帧场景输出 **28.4**。`.25^7` shaped>0，raw0精确为0仍出队。
+- **独立求值与出队**：八项独立duration/time/speed/loop/event及TRS，旋转按累计weight执行nlerp。第八项mid、正/反loop-wrap、非零time TRS及完成帧32、scale 3、180°Z均覆盖；第二至第七项任一clip缺失仍采样第八项，第八项缺失以当前输出seed并参与weight，位置 **545563712583/77795377402**、scale **1959273819453/1089135283628**、nlerp z/w **0.59354285/0.80480239**。每次求值最多promote一次，第四至第八项依次左移到tail 0/1/2/3/4并保留全部元数据。zero-weight继续推进，预淡出no-pose冻结旧time且不复活；普通FIFO八项active_count=1，旧两项至七项保持通过。
+- **Task 1与恢复证据**：Task 1新增七个八项回归及两层locomotion清理，controller复验focused **5/5**、animation **138/138**、locomotion **10/10**、AIM **5/5**、注册 **704**。Task 2全部恢复后复验结果相同，生产与Task 1正式测试临时diff为0；本Task只执行focused和直接测试，未运行完整704、sanitizer、fuzz或远端。
+- **Task 2执行方式**：实际命令为 `python3 build-animation-eight-active/task2/mutation_driver.py <01..17b>`；每轮脚本保存在 `build-animation-eight-active/task2/rounds/<id>/command.sh`。驱动构建 `test_animation test_anim_locomotion test_anim_aim`，运行 `TMPDIR=/dev/shm ctest --test-dir build-animation-eight-active --output-on-failure --no-tests=error -R '^(test_animation|test_anim_locomotion)$'`，保存mutant diff、构建/CTest原始日志，精确恢复后检查生产diff为0。临时探针最终基线为 **208/208**；无效或目标短路的中间尝试单独归档，不计证据。
+- **变异1——先前项不乘1-p7**：仅将第七项raw `p6*(1-p7)` 改为 `p6`，animation **185 PASS + 23 FAIL / 208**；定向output探针使 **8435512012728/272283820907** RED（diff=1.1622），完成帧 **28.4** RED（diff=0.0363636）。
+- **变异2——八项不归一化**：将共享sum改为1，animation **192 PASS + 16 FAIL / 208**；第八项weight **870138535825/1089135283628** RED（diff=0.298926），定向output RED（diff=11.5917）。
+- **变异3——第八项time不推进**：仅将visible第八项advance的dt置0，animation **170 PASS + 38 FAIL / 208**；time `.5`、位置 **2285840784233/77795377402**、scale **1959273819453/1089135283628** 和nlerp z均实际RED。
+- **变异4——漏第八项event**：仅屏蔽visible第八项event派发，animation **191 PASS + 17 FAIL / 208**；`eighth_mid`、正/反wrap以及六个先前clip缺失场景的事件计数均实际RED。
+- **变异5——一帧连续移除两项**：promote循环对同一层连续调用两次，animation **161 PASS + 47 FAIL / 208**；priority完成后的定向active_count=7断言RED。
+- **变异6——提升丢第八项priority/time**：提升第八项后清零其time/priority，animation **199 PASS + 9 FAIL / 208**；tail 4 time `.0078125`、priority `1.0`、后续time `.0078125/.01171875` 均实际RED。
+- **变异7——第九项覆盖tail**：仅在第九项入口覆盖heap tail 5并提交count，animation **204 PASS + 4 FAIL / 208**；返回值、完整state `memcmp` 和六项真实深尾heap `memcmp` 均实际RED。
+- **变异8——第八项OOM预提交**：只在 `queued_tail_count==5 && cap==10` 的第八项扩容失败提交路径模拟预提交pointer/capacity/count，animation **202 PASS + 6 FAIL / 208**；完整state、pointer、capacity、count及五项真实深尾heap断言均RED，旧动态FIFO与其OOM原子性保持GREEN。
+- **变异9——no-pose停止和复活**：两个独立单点变异分别取得第二帧time `.5`、priority `.5`、active_count=8 RED，以及完成帧active=true和layer_blend=1 RED；对应animation分别为 **200 PASS + 8 FAIL / 208** 与 **205 PASS + 3 FAIL / 208**。
+- **变异10——active_count漏tail 5**：仅将第八项计数置0，animation **198 PASS + 10 FAIL / 208**、locomotion **9 PASS + 1 FAIL / 10**；多处active_count=8 RED，普通FIFO active_count=1保持GREEN。
+- **变异11——第八项clip缺失时跳过seed/weight**：animation **204 PASS + 4 FAIL / 208**；位置 **545563712583/77795377402**、scale **1959273819453/1089135283628** 和nlerp z均实际RED。
+- **变异12——以第二至第七项clip全部有效作为第八项前置**：animation **189 PASS + 19 FAIL / 208**；十八个独立探针在missing=1..6分别执行output、time `.5` 和event，六类场景的18项目标断言全部实际RED。
+- **变异13——旧首项完成帧以transition_weight==0冻结第八项**：animation **193 PASS + 15 FAIL / 208**；独立探针分别取得visible输出 **32**、scale **3**、180°Z、事件名 `eighth_complete_mid` 和zero-weight提升后第八项time `.0078125` RED，未以首次time或event count短路替代。
+- **变异14——active_count仅凭tail_count>5**：animation **206 PASS + 2 FAIL / 208**；普通FIFO八项active_count=1实际RED，第八项激活场景仍为8，证明transition_active guard有意义。
+- **变异15——capacity 8足够仍无条件grow**：仅对正常第八项强制grow，下一次realloc故障注入使成功断言 `accepted`/`eighth_queued` 实际RED，animation **206 PASS + 2 FAIL / 208**；旧FIFO保持GREEN，证明原实现直接复用capacity 8。
+- **变异16——八项shaping退回f32**：animation **202 PASS + 6 FAIL / 208**；double基线出队前捕获visible/no-pose shaped均 `3.90898069e-09`，f32变异均精确为0，两项active_count=8及no-pose旧time `.25` 均RED，raw0正常出队路径仍通过，未用priority guard掩盖数值问题。
+- **变异17——恢复priority==1 guard**：visible和no-pose分别单点恢复，animation分别为 **203 PASS + 5 FAIL / 208** 与 **204 PASS + 4 FAIL / 208**；真实事件回调先确认raw0精确为0，再分别取得active_count=7、clip1、tail_count=5六项RED。
+- **恢复与最终直接证据**：十七类共19个有效变异轮均精确恢复且生产/Task 1正式测试diff为0。最终focused **5/5 PASS**，直接animation **138/138**、locomotion **10/10**、AIM **5/5**；构建、focused和直接原始日志保留在 `build-animation-eight-active/task2/`。
+- **合同与anchor**：合同-only RED唯一finding为缺 `5e7ce59f` 行，输出 **94 delivered + 14 open + 32 kept + 9 documents + 1 finding**。`git log --reverse -S'u32 eighth = (L->queued_tail_count > 5u &&' -- engine/src/animation/animation.c` 仅返回 `5e7ce59f177340171ff2d77706413ada9929f66b`；GREEN后树半 **95 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **95 rows + 0 findings**。
+- **Task 2验证边界与开放项**：完整普通CTest、sanitizer、TSan、fuzz和远端验收不属于本Task执行范围。**additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，长期goal不complete。

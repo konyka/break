@@ -3788,3 +3788,10 @@ unchanged 也会发送意味着每个呈现的 World 包都承担 clone/full 编
 `294b59f2d273fcef0fcf030e343a373813147d9c` 复用既有 `AnimQueuedClip` 和公开布局，以tail 4交付最多七项override活动；动态FIFO所有权不变。第七项容量4到8必要增长与旧尾字节保留、强制OOM四项真实深尾heap快照、七项raw/shaping/归一化、18218740720/675361351和24.4、独立TRS/event、逐帧单项出队、第四至第七项左移元数据、所有缺失clip seed及zero-weight/no-pose均由库内直接测试覆盖。完成帧覆盖28、scale 3和180°Z，普通FIFO七项active_count=1。core_app、公开C++20 API和core_app locomotion已整体重编译并通过，最终focused **5/5 PASS**、animation **131/131**、locomotion **10/10**、AIM **5/5**。
 
 本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线。完整八项窗口中的**第八项、additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-30）：八项活动transition的core_app重编译边界
+
+`5e7ce59f177340171ff2d77706413ada9929f66b` 复用既有 `AnimQueuedClip` 和公开布局，以tail 5交付最多八项override活动；动态FIFO所有权不变。`bbea92c28b075986d1f7fb2b52230940061534f6` 仅将八项raw/shaping中间精度改为double，二至七项不变。第八项capacity 8直接复用及故障注入、强制capacity 5 OOM五项真实深尾heap快照、八项raw/shaping/归一化、8435512012728/272283820907和28.4、独立TRS/event、逐帧单项出队、第四至第八项左移元数据、所有缺失clip seed及zero-weight/no-pose均由库内直接测试覆盖。`.25^7` shaped>0且raw0精确为0仍出队；完成帧覆盖32、scale 3和180°Z，普通FIFO八项active_count=1。core_app、公开C++20 API和core_app locomotion已整体重编译并通过，最终focused **5/5 PASS**、animation **138/138**、locomotion **10/10**、AIM **5/5**。
+
+本项没有新增core_app CLI、资产、正式关卡、网络或Snowflake接线。**additive活动、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity**未交付或NOT RUN；动态参考差分和真实GPU未验收，QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`。八项活动窗口不等于完整CryAnimation/CryENGINE parity。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
