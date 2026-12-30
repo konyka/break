@@ -1,7 +1,7 @@
 # Animation 两项活动 Additive Transition 设计
 
 日期：2026-12-30
-状态：已实施，独立审查通过，本地门禁完成。
+状态：已实施，独立审查并普通推送。
 基线：`8b630caf27d48c0027c1260862fd61f3e9d87828`。
 
 ## 1. 目标与参考证据
@@ -145,3 +145,14 @@ effective_weight = clamp(layer weight) * additive_weight * layer_blend（再经�
 - focused **5/5 PASS**，ASan树直接animation **145/145**、locomotion **10/10**、AIM **5/5**。Clang **23.1.6** ASan+UBSan+显式LSan **5/5 PASS（0.11秒）**、0诊断且未关闭LSan；TSan **3/3 PASS（0.05秒）**、0诊断。
 - 默认全部目标构建 **PASS（81秒）**；未过滤完整CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（722.20秒）**，独立fuzz **37/37 PASS（6.93秒）**，七项合同 **7/7 PASS（196.39秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS；既有Lua `tmpnam`链接警告保留。原始日志在 `build-a2additive-task3-logs/run-20261230-142526/`。
 - 树半 **96 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **96 rows + 0 findings**。独立whole-branch审查为 **Ready to merge Yes**，Critical/Important/Minor均无；审查未重跑门禁，上述本地结果是实施者证据。开放边界仍按§8执行，长期goal不complete。
+
+## 10. 最终推送与远端收据（2026-12-30）
+
+- 提交链：生产 `94079efc97348dfcb3f60cf24cbf227f2c329391`，metadata修复 `6dbffb547263b0688a2fb8955975ec189a507d3e` 和 `a45a8605e964aafb2f6e7e94c0ca37005a949dfa`，Task 2 `ba4569a206045bd49b12deb4baa66a49e2d362df`，validation/功能HEAD `16f25a276d78690bac0a6003988a55a0d2f3562f`。whole-branch独立终审无finding，审查未重跑门禁。
+- 本地实测：focused **5/5 PASS**，直接animation **145/145**、locomotion **10/10**、AIM **5/5**；ASan+UBSan+显式LSan **5/5 PASS（0.11秒）**、0诊断且未关闭LSan，TSan **3/3 PASS（0.05秒）**、0诊断；完整 **704 = 700 PASS + 4 SKIP + 0 FAIL（722.20秒）**，fuzz **37/37 PASS（6.93秒）**，七项合同 **7/7 PASS（196.39秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS。
+- 证据边界保持：首次即GREEN及old-current-99历史限制不改写，错误setup与首次第三项GREEN变异排除；十二类有效变异原始脚本及有效/无效日志在 `build-animation-two-active-additive/task2-mutations/`，本地门禁原始日志在 `build-a2additive-task3-logs/run-20261230-142526/`，既有Lua `tmpnam`链接警告保留。
+- Validation与精确HEAD验证：validation文档后七项合同 **7/7 PASS（188.64秒）**。archive `core_app`构建成功，identity `16f25a276d78`，compat/config注册 **0，不记PASS**；同HEAD clean nested-`r` compat/config **2/2 PASS（191.79秒）**，identity相同，固定临时目录已删除。
+- 主工作树与普通推送：fast-forward后focused+七项合同 **12/12 PASS（200.76秒）**，直接animation **145/145**、locomotion **10/10**、AIM **5/5**。`8b630caf..16f25a27` 普通推送成功，当时 `ls-remote` 与本地完整SHA均为 `16f25a276d78690bac0a6003988a55a0d2f3562f`，未强推。台账保持 **96 delivered + 14 open + 32 kept + 9 documents，0 findings**。
+- 主CI：run `52702369529` 为 **completed/failure**，28 jobs精确 **22 success + 3 cancelled + 3 skipped + 0 failed job**，不称全绿。零步骤取消为macOS Redis `163104619197`、macOS native Metal `163104619493`、Snowflake `163104619560`，相关验收 **NOT RUN**；零步骤skipped为Windows D3D12 GPU runtime `163104620966`、Proton reference `163104620997`、Steam Deck `163104621837`，均不计PASS。原始收据为 `build-a2additive-task3-logs/run-20261230-142526/remote-main-final.json`。
+- 独立Windows与Proton：Windows run `52702369613`、job `163104619060` 均为 **completed/success**；headless/合同、WARP、push-constant、Agility和artifact上传实际成功，Real GPU仅为placeholder。Proton run `52704668400`、job `163112126335` 均为 **completed/success**；安装、Proton/vkd3d合同和收据实际成功，不冒充真实GPU。原始收据分别为同目录 `remote-windows-final.json` 和 `remote-proton-final.json`。Snowflake零步骤cancelled即 **NOT RUN**；`16f25a27` 未触发QUIC，QUIC **NOT RUN**。
+- **三至八项additive、复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，长期goal不complete。本收据提交自身的CI不循环追加。
