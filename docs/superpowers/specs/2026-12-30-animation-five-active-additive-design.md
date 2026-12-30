@@ -1,7 +1,7 @@
 # Animation 五项活动 Additive Transition 设计
 
 日期：2026-12-30
-状态：设计已收敛，按既定增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+状态：已实施，独立 whole-branch 审查 Ready to merge Yes，Phase A 本地门禁完成；archive/clean、集成、普通推送与远端收据由后续实测更新。
 基线：`f4b365859b52e6c4c2a3900c62a47cb1a673b464`。
 
 ## 1. 目标与参考证据
@@ -136,3 +136,11 @@ bone1使用位置6、scale2、90°Z基层姿态，而五个 additive clip 均只
 新交付行使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `fill_bind_pose(fifth_pos, fifth_rot, fifth_scl, bc);` 作为当前源锚点，避免下一切片修改激活上限时失效。既有两至四项 additive 行继续使用当前稳定anchor，不再修改激活上限相关历史字面量。合同-only RED必须只有缺失第99行，不得修改验证器或借用历史提交。
 
 仍开放：六至八项 additive 活动、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+## 9. Phase A 与独立审查实测（2026-12-31）
+
+验证HEAD为 `47de4b9d2ea4d68e669cf7b2209b1850d5bb529a`，Clang **23.1.6**。ASan+UBSan+显式LSan focused **5/5 PASS（CTest 0.11秒，wrapper 0.117374秒）**，TSan **3/3 PASS（CTest 0.05秒，wrapper 0.062663秒）**，均无诊断且未关闭LSan；ASan直接animation **166/166**、locomotion **10/10**、AIM **5/5**。ASan/TSan配置分别为 **5.976632/4.692970秒**，目标构建分别为 **20.464256/1.545693秒**。
+
+默认all构建 **82.538457秒**。完整套件只以 `build-a5additive-task3-logs/phase-a/11b-default-full-ctest-final.log` 为验收日志：**704 registered = 700 PASS + 4 SKIP + 0 FAIL（CTest 720.96秒，wrapper 720.971592秒）**。首次300.013秒尝试被harness中断，明确为interrupted/non-final且不计验收。独立fuzz配置/31个显式目标构建 **4.950815/27.918376秒**，fuzz **37/37 PASS（CTest 6.82秒，wrapper 6.829508秒）**；七项合同首轮 **7/7 PASS（CTest 205.60秒，wrapper 205.610221秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计PASS。既有Lua `tmpnam`警告在默认/fuzz构建分别出现18/1次，普通CTest registration与可选能力配置noise按原输出保留。
+
+独立whole-branch审查同一HEAD返回 **Ready to merge Yes**，无Critical/Important；validator hardcoding及既有build/registration noise为non-blocking，本切片未扩范围修改。精确validation HEAD的archive/clean、主工作树集成、普通推送与远端run/job/step结果在后续实测后补录，不预写。第8节开放边界继续保持。
