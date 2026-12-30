@@ -18986,3 +18986,12 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **独立Windows实际收据**：run `52640908288`、job `162902182802` 均为 **completed/success**；headless/合同、WARP runtime、push-constant、Agility部署及artifact上传实际成功。Real GPU runtime步骤明确只是placeholder，不据此声称真实GPU验收。
 - **独立Proton与QUIC**：Proton run `52643429513`、job `162910616926` 均为 **completed/success**；Wine+vkd3d-proton安装、Proton/vkd3d合同和compat收据实际成功，不冒充真实GPU或多平台实体机。`7ae85796` 未触发QUIC，**NOT RUN**。
 - **持续开放**：**第八项、additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，长期goal不complete。本收据提交自身的CI不循环追加。
+
+## 每日仓库维护与复验（2026-12-30）
+
+- **同步与审查**：本地从 `f779a1f2cf4fa3b75168b29ebc1164bfd7260215` fast-forward 32个上游提交到 `f9bbb706a9d30dba0f4c366e6b6fd39539f778c9`，无冲突、无本地生产改动。独立审查四至七项活动动画的权重、容量、OOM、逐帧单项提升、独立事件和清理路径，未发现新的Critical/Important/Minor；第八项仍是明确开放边界，不重做上一轮已完成的修复。
+- **动画与sanitizer**：直接animation **131/131**、locomotion **10/10**、AIM **5/5**；三项focused CTest **3/3 PASS**。ASan+UBSan同一聚焦组合 **3/3 PASS**，Apple环境使用 `detect_leaks=0`，没有LSan证据。
+- **完整macOS**：Metal `engine/build-macos-current` **562 = 557 PASS + 5条件SKIP + 0 FAIL（491.19秒）**；auto/Vulkan `engine/build-macos` **569 = 563 PASS + 6条件SKIP + 0 FAIL（281.39秒）**。条件SKIP保持D3D12依赖门、NM能力、crash-context及auto树的 `test_mypal_screen_vulkan_sim`，不计执行PASS。
+- **Snowflake真实网络**：固定源树 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 干净未改。workflow精确选择器注册 **85**，实际 **85/85 PASS（530.96秒）**，共享PSK、载具、Aspect换级、combat换代与真实TLS/socket均执行。
+- **当前SHA远端收据**：主CI run `52646747674` 为 `completed/failure`，28 jobs精确 **22 success + 3 cancelled + 3 skipped + 0 failed job**，不称全绿。iOS `162921797079`、macOS Redis `162921797086`、macOS native Metal `162921797137` 均0 steps cancelled，相关验收NOT RUN。Linux validation `162922161154` 为completed/success。macOS Snowflake `162921796941` 虽success，但依赖checkout/build/test/fuzz步骤全部skipped，远端Snowflake NOT RUN。
+- **独立工作流与开放边界**：Windows D3D12 run `52646747687` 和Proton run `52649105949` 均为completed/success，不把workflow成功夸大为真实GPU或所有平台硬件覆盖。该SHA未触发QUIC，QUIC NOT RUN。真实TDR、真实AS硬件、连续多层OOM、匿名正式remote、同值重连专门生产验收、第八项活动动画和其它开放项均不冒充已交付。树半保持 **94 delivered + 14 open + 32 kept，9 documents，0 findings**。
