@@ -1,7 +1,7 @@
 # Animation 两项活动 Additive Transition 设计
 
 日期：2026-12-30
-状态：设计已收敛，按既定增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+状态：已实施，独立审查通过，本地门禁完成。
 基线：`8b630caf27d48c0027c1260862fd61f3e9d87828`。
 
 ## 1. 目标与参考证据
@@ -135,3 +135,13 @@ effective_weight = clamp(layer weight) * additive_weight * layer_blend（再经�
 同步八份当前文档及 `test_status_ledger.py`，新增第96个 delivered“Cry兼容两项活动additive transition”，使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `if (L->mode == ANIM_BLEND_ADDITIVE) return false;` 源锚点；`cryengine_parity.md` 新增 `CRY-ANIM-TWO-ACTIVE-ADDITIVE-001`，只写 source-derived + unit/CTest。14 open、32 kept 和9个合同文档不变。合同-only RED必须只有缺失该交付行，不能使用历史 anchor 或修改验证器。
 
 仍开放：三至八项 additive 活动、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+## 9. 实施、独立审查与本地门禁验收（2026-12-30）
+
+- 实施锚点：生产 `94079efc97348dfcb3f60cf24cbf227f2c329391`，metadata修复 `6dbffb547263b0688a2fb8955975ec189a507d3e`，模式限定修复 `a45a8605e964aafb2f6e7e94c0ca37005a949dfa`，Task 2 `ba4569a206045bd49b12deb4baa66a49e2d362df`。两轮修复原始日志分别在 `build-animation-two-active-additive/task1-fix-round1-logs/` 及其 `round2/`。
+- §7七类正式测试均已实施：激活/mode/第三项拒绝，独立weight/time/TRS/event与提升，主项或第二项缺失neutral seed，zero-weight/no-pose，loop/reverse-wrap/完整周期，layer/additive/blend/multilayer，以及零/负transition time与反向dt。第三项additive完整状态原子拒绝，逐帧最多提升一个队首。
+- 两项均从additive-neutral position 0、identity rotation、scale 1开始。独立nlerp线性分量及归一化得到首帧z/w **0.09706628/0.99527794**、提升后 **0.18736555/0.98229026**，未改为slerp或生产特判。promote只在ADDITIVE保存/恢复queued priority/weight/trans_time并保留inactive/layer_blend/layer_blend_time；OVERRIDE三项继续清零，直接断言和独立GDB探针均覆盖。
+- 十二类有效变异均实际目标RED并精确恢复，逐轮脚本及有效/无效原始日志保留在 `build-animation-two-active-additive/task2-mutations/`。`00` 错误fade/queue setup和首次 `10` 第三项GREEN均排除，不计有效证据。完整TRS/weight、zero-weight/no-pose、loop和layer-weight/multilayer部分路径在neutral-seed修正前已GREEN，old-current-99首次又被同测试先前缺失第二项RED短路；这些首次即GREEN/未独立到达的历史限制不改写，由有效变异补证。
+- focused **5/5 PASS**，ASan树直接animation **145/145**、locomotion **10/10**、AIM **5/5**。Clang **23.1.6** ASan+UBSan+显式LSan **5/5 PASS（0.11秒）**、0诊断且未关闭LSan；TSan **3/3 PASS（0.05秒）**、0诊断。
+- 默认全部目标构建 **PASS（81秒）**；未过滤完整CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（722.20秒）**，独立fuzz **37/37 PASS（6.93秒）**，七项合同 **7/7 PASS（196.39秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计执行PASS；既有Lua `tmpnam`链接警告保留。原始日志在 `build-a2additive-task3-logs/run-20261230-142526/`。
+- 树半 **96 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **96 rows + 0 findings**。独立whole-branch审查为 **Ready to merge Yes**，Critical/Important/Minor均无；审查未重跑门禁，上述本地结果是实施者证据。开放边界仍按§8执行，长期goal不complete。
