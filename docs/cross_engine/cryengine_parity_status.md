@@ -351,6 +351,10 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 
 六项活动additive远端实际状态（2026-12-31）：主CI run `52830870650` 在 `ce5bd07594f516809f8f8713d280474a4ff41e15` 为 **completed/failure**，28 jobs为 **21 success + 1 failure + 3 cancelled + 3 skipped + 0 pending**。Windows MSVC `163539985897` 的Build失败且后续测试skipped；Snowflake `163539986043` cancelled、0 steps，**NOT RUN**。独立Windows run `52830870505`、job `163539984451` 最终 **completed/success**，15 steps全success；Proton run `52834352184`、job `163551802220` **completed/success**，9 steps全success。早期pending/timeout快照保留并由最终快照取代，不计产品PASS或FAIL。QUIC查询为 `[]`，**NOT TRIGGERED / NOT RUN**。Windows D3D12 runtime、Steam Deck、Proton reference均skipped、0 steps；unavailable-receipt只记UNAVAILABLE，WARP/Proton/lavapipe不冒充physical real-GPU，Metal success也不扩展完整真实GPU验收。开放边界和长期goal状态不变。原始收据在 `build-a6additive-task3-logs/steps-4-6/`，本纯收据提交自身CI不循环追加。
 
+六项活动additive MSVC conversion修复与集成（2026-12-31）：独立scoped review批准 `4cba3c40b9f16f722a116590766b593b6183cbbb`，仅四个realloc-counter locals由 `u32` 改为 `usize`。严格Clang conversion检查从四处RED变为0诊断GREEN；main focused+七项合同 **12/12 PASS（201.67秒）**，直接 **173/173、10/10、5/5**，普通推送并经 `ls-remote` 核对。H1主CI run `52840988734` 的MSVC Build和fuzz-target Build已实际成功，独立Windows run为 `52840988811`；真实headless及完整终态按后续快照记录，日志在 `build-a6additive-task3-logs/final-ci-delivery/`。
+
+六项活动additive H1最终状态（2026-12-31）：主CI run `52840988734` 为 **completed/failure**，28 jobs为 **21 success + 0 failed jobs + 4 cancelled + 3 skipped + 0 pending**。Windows MSVC `163574305617` **completed/success**，13 steps全success，Build、fuzz targets和完整headless suite均实际通过，raw log未检出C2220/C4267。Snowflake `163574306326`、Cocoa `163574306093`、native Metal `163574306357`、iOS `163574306376` 均cancelled、0 steps，不计PASS。独立Windows run `52840988811`、job `163574305160` 为 **completed/success**，15 steps全success；Proton run `52844185893`、job `163585172303` 为 **completed/success**，9 steps全success。QUIC查询 `[]`，**NOT TRIGGERED / NOT RUN**；Windows D3D12 runtime、Proton reference、Steam Deck均skipped、0 steps，unavailable-receipt只记UNAVAILABLE，WARP/Proton/lavapipe不冒充physical real-GPU。完整开放边界保持不变，原始日志在 `build-a6additive-task3-logs/final-ci-delivery/`，本纯收据提交自身CI不循环追加。
+
 ## 仍开放
 
 | 能力 | 文档中的位置 |

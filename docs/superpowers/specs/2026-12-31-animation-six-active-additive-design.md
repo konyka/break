@@ -160,3 +160,15 @@ bone1使用位置6、scale2、90°Z基层姿态，而六个 additive clip 均只
 主CI run `52830870650` 为 **completed/failure**：28 jobs中 **21 success + 1 failure + 3 cancelled + 3 skipped + 0 pending**。Windows MSVC `163539985897` 的Build失败，后续测试skipped；Snowflake `163539986043` cancelled且0 steps，未运行。独立Windows run `52830870505` 与Proton run `52834352184` 均 **completed/success**，分别由job `163539984451` 的15个成功步骤和 `163551802220` 的9个成功步骤证明。早期Windows pending及900秒watch timeout保留为中间状态，最终状态以终态快照为准。
 
 QUIC在production SHA上 **NOT TRIGGERED / NOT RUN**（查询 `[]`）。Windows D3D12 runtime、Steam Deck、Proton reference均skipped且0 steps；UNAVAILABLE receipt不是PASS，WARP、Proton、lavapipe及单项Metal成功均不扩展为完整physical real-GPU验收。详细命令、run/job/step状态与原始日志见 `task-3-report.md` 和 `build-a6additive-task3-logs/steps-4-6/`；本纯收据提交自身CI不循环追加，开放边界不变。
+
+
+## 12. MSVC conversion修复与集成
+
+独立scoped review批准 `4cba3c40b9f16f722a116590766b593b6183cbbb`：四个realloc-counter locals均使用hook真实返回类型 `usize`，无生产行为或公开布局变化。严格Clang `-Werror=conversion` 从四处RED变为0诊断GREEN；main focused+七项合同 **12/12 PASS（201.67秒）**，直接 **173/173、10/10、5/5**。main以fast-forward集成并普通推送 `b427de06..4cba3c40`，`ls-remote`一致。H1主CI run `52840988734` 的MSVC Build和fuzz-target Build已实际成功；独立Windows run `52840988811`。headless与最终run/job/step收据按实际结果追加，原始日志在 `build-a6additive-task3-logs/final-ci-delivery/`。
+
+
+## 13. H1最终CI收据
+
+主CI run `52840988734` 为 **completed/failure**，28 jobs精确 **21 success + 0 failed jobs + 4 cancelled + 3 skipped + 0 pending**。Windows MSVC `163574305617` **completed/success**，13 steps全部成功，包括Build、fuzz targets和完整headless suite；最终raw log未检出C2220/C4267。Snowflake、Cocoa、native Metal和iOS Metal均cancelled、0 steps，不能记PASS。
+
+独立Windows run `52840988811` 与Proton run `52844185893` 均 **completed/success**，分别由job `163574305160` 的15个成功步骤和 `163585172303` 的9个成功步骤证明。QUIC **NOT TRIGGERED / NOT RUN**；Windows D3D12 runtime、Proton reference和Steam Deck均skipped、0 steps，UNAVAILABLE不记PASS，WARP/Proton/lavapipe不作为physical real-GPU证据。完整开放边界不变，详细证据见 `task-3-report.md` 与 `build-a6additive-task3-logs/final-ci-delivery/`；本纯收据提交自身CI不循环追加。
