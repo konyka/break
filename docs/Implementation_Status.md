@@ -19160,7 +19160,7 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **变异3——五项不归一化**：animation **158 PASS + 15 RED / 167**；令五项sum为1，**25/3553、25/3553、113/3553、565/3553、2825/3553** 五项weight及 **43968/3553、20352/3553** 输出均RED。
 - **变异4——第五项time不推进**：animation **149 PASS + 27 RED / 167**；首帧、五种缺失场景和5→4、4→3、3→2、2→1后的第五项time均对 `.015625` RED。
 - **变异5——漏第五项事件**：animation **159 PASS + 16 RED / 167**；mid、正/反loop-wrap及完整周期、当前/第二/第三/第四项缺失时第五项事件均RED；第五项自身缺失时不虚构事件保持PASS，loop场景active_count 5保持PASS。
-- **变异6——p1<1提前提升**：animation **105 PASS + 69 RED / 167**；p1=.5即提升使第一帧active_count 4、current clip 2，对5和clip 1 RED，后续 **5→4→3→2→1** 中间态及current clip均目标RED。
+- **变异6——p1<1提前提升**：animation **105 PASS + 69 RED / 167**；p1=.5即提升使第一帧active_count 4、current clip 2，对5和clip 1 RED，后续 **5→4→3→2** 中间态及current clip均目标RED。终端正确与提前提升路径均收敛到active_count 1、current clip 5，`step5.active_count` 和 `step5.current_clip` 明确记录并验证为PASS不变量，不要求无区分度的终端RED。
 - **变异7——提升/左移丢第五项metadata**：animation **163 PASS + 27 RED / 167**；在5→4提交时清改time/speed/loop/priority/weight/trans_time，四个提升阶段的六项metadata均目标RED。独立OVERRIDE不中断探针的priority/weight/trans_time清零和queued inactive全部PASS。
 - **变异8——第五项clip缺失时丢弃neutral/transition**：弱 `08a` 只跳过visible第五项，scale对 **9052/3553** RED，而position **196369/28424**、time `.015625` 和active_count 5为PASS不变量；有效 `08b` 在active派生前丢弃缺失第五项，使position、scale、time和active_count均RED，animation分别为 **164 PASS + 3 RED / 167** 与 **161 PASS + 9 RED / 167**。
 - **变异9——no-pose第五项停止或复活**：`09a` 将no-pose第五项停用，time/priority/active_count RED而inactive/layer_blend 0为PASS，animation **161 PASS + 12 RED / 167**；`09b` 独立跳过ADDITIVE旧inactive/blend恢复，提升后inactive/blend及最终active_count RED，第五项time/priority保持PASS，animation **162 PASS + 11 RED / 167**。
