@@ -53,6 +53,8 @@ play/stop/locomotion 继续清活动状态；同层 fade_in/fade_out/crossfade �
 
 p1=.5 时旧/新 weight 各为 .5。独立 time 必须分别按 speed 推进，事件按自己的 clip/time/direction/loop 触发。完成帧先推进 time/event并采样，再仅在当前 weight 为0或旧 active 非 loop 到尾时提升一次；保留第二项 time/speed/loop/priority/weight/trans_time 和旧 inactive/layer_blend/layer_blend_time。
 
+`priority/weight/trans_time` 的保存恢复只允许作用于 ADDITIVE；共用 `promote_queued` 的 OVERRIDE 路径仍按原 `clear_queued` 清零行为处理。测试必须同时证明 additive 字段保留与 override 字段清零，且每项定向变异断言都实际执行，不能用首个 priority 失败替代其余字段。
+
 ## 5. Additive-neutral seed、delta 混合与缺失 clip
 
 主项和第二项数组都必须从 additive-neutral pose 开始：位置0、identity旋转、scale1。不得从 `state->local_*` seed，否则未寻址骨骼会把下层 transform 再次加入。

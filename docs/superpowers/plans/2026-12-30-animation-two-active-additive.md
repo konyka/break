@@ -16,6 +16,7 @@
 - 主项和第二项都从 additive-neutral pose seed：位置0、identity旋转、scale1；不得从 `state->local_*` seed，不得让 running output 被重复叠加。
 - 两项 raw 为 `1-p1, p1`，分别 shaping/归一化，继续使用既有两项 f32 路径，不引入 double 或重排旧表达式。
 - 两项独立 time/speed/loop/event/TRS；缺失 clip 仍从 neutral seed 并按 weight 累计，不能被 override 的 `queued_clip || three_active` 快速条件跳过。
+- `priority/weight/trans_time` 保存恢复只限 ADDITIVE；共用 `promote_queued` 的 OVERRIDE 路径保持 `clear_queued` 清零行为。测试同时证明 additive 保留和 override 清零，定向变异必须保存实际 diff 并以不中断探针分别验证三项字段。
 - 每次 evaluate 每层最多提升一次，完成帧先推进 time/event并采样再提升；保留第二项 time/speed/loop/priority/weight/trans_time 和旧 inactive/layer_blend/layer_blend_time。
 - `anim_layer_set_mode` 在已有活动 transition 时只允许保持原 mode，禁止 additive/override 切换；无活动时保持旧接口。
 - additive_weight/layer_blend 在 delta 混合后相乘，再经 multilayer gate；zero-weight/no-pose 继续推进且不复活。
