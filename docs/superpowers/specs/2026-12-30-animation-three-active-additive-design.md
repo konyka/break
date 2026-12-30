@@ -27,7 +27,7 @@
 已有第二项且 `queued_tail_count==0` 时，允许第三项 additive：
 
 - 第三项复用 `grow_queued_tail` 后写 tail 0，包含 `clip_index/speed/looping/time/transition_priority/transition_weight/transition_time/transition_active`；初始 time/priority/weight 为0，active=true。
-- 第三项只在 OVERRIDE 或 ADDITIVE mode、同层无 crossfade、有限 transition_time 下接受。
+- 第三项只在 OVERRIDE 或 ADDITIVE mode、同层无 crossfade、有限 transition_time 下接受。既有 OVERRIDE-only 守卫只额外接受 `mode==ADDITIVE && queued_tail_count==0`，不得放开已有 tail 的 additive。
 - 第四项及以后在已有 tail 时直接 `return false`，不得写入 tail；普通 FIFO 的 tail 存在时仍按原冲突规则拒绝。
 - 首次扩容 OOM 必须在提交前保持完整 state、旧 pointer/capacity/count 和内联字段，恢复后可成功；旧 tail 字节使用深快照验证。
 - `anim_layer_set_mode` 在已有活动 transition 时只允许保持原 mode；override 第三项及以后行为完全不变。
@@ -66,7 +66,7 @@ delta_scale = old_scale*w0 + queued_scale*w1 + third_scale*w2
 
 任一 clip 缺失都使用 neutral pose 并参与 weight；`queued_clip || three_active` 的快速条件不得跳过 additive 缺失项。override 的缺失 clip 条件和顺序保持不变。
 
-手算场景：基层位置6、scale2、identity；旧 delta 位置2/scale1/identity，第二项6/scale3/90°Z，第三项在 time=.0625 采样位置12.5/scale5/180°Z，`additive_weight=.25`、`layer_blend=1`，p1=p2=.5：
+手算场景：基层位置6、scale2、identity；旧 delta 位置2/scale1/identity，第二项6/scale3/90°Z，第三项 clip duration=.0625、非 loop，在 time=.0625 采样位置12.5/scale5/180°Z，`additive_weight=.25`、`layer_blend=1`，p1=p2=.5：
 
 - weights 为1/7、1/7、5/7；输出位置 **477/56 = 8.517857142857**，scale **25/7 = 3.571428571429**。
 - 旋转 raw z/w 为 **0.8236238378/0.2639655807**，归一化后为 **0.9522878055/0.3052014670**，使用实际 nlerp 而非角度线性 slerp。
@@ -76,13 +76,13 @@ delta_scale = old_scale*w0 + queued_scale*w1 + third_scale*w2
 缺失场景继续以 .25 有效层 weight 计算：
 
 1. 第三项99缺失：输出位置 **44/7**、scale **15/7**。
-2. 第二项99缺失：输出位置 **465/56**、scale **47/14**。
+2. 第二项99缺失：输出位置 **465/56**、scale **24/7**。
 3. 当前项99缺失：输出位置 **473/56**、scale **25/7**。
-4. 三种场景均要求第三项 time/event 独立推进，不得因 NULL clip 跳过 neutral seed。
+4. 三种场景均要求第三项 time 独立推进；当前或第二项缺失时第三项 event 继续，第三项缺失时不虚构 clip event。任何 NULL clip 都不得跳过 neutral seed 或 weight。
 
 ## 6. 层权重、zero-weight、no-pose 与清理
 
-`additive_weight` 和 `layer_blend` 必须在 delta 已混合后相乘，不能在 seed 前混入 running output。例：additive_weight=.5、layer_blend=.25，总有效 weight 为 .125，主手算场景输出位置 **813/112 = 7.258928571429**、scale **25/14 = 1.785714285714**。层0 `disable_multilayer` 继续屏蔽 additive 层输出，基层不变。
+`additive_weight` 和 `layer_blend` 必须在 delta 已混合后相乘，不能在 seed 前混入 running output。例：additive_weight=.5、layer_blend=.25，总有效 weight 为 .125，主手算场景输出位置 **813/112 = 7.258928571429**、scale **39/14 = 2.785714285714**。层0 `disable_multilayer` 继续屏蔽 additive 层输出，基层不变。
 
 - layer weight=0时只跳过可见采样，三项 time/priority/event 和完成判断继续。
 - 预淡出 no-pose 时旧 time 冻结，第二、第三项 time/priority/event 继续；inactive/layer_blend0保持，3→2→1不复活。
@@ -99,7 +99,7 @@ delta_scale = old_scale*w0 + queued_scale*w1 + third_scale*w2
 3. **当前/第二/第三项缺失使用 neutral seed**：分别锁定44/7、465/56、473/56及对应scale，验证第三项 time/event不被NULL clip阻断。
 4. **zero-weight和预淡出**：不可见时三项继续，no-pose不提前提升、不复活，提升保留淡出状态。
 5. **第三项loop/reverse-wrap和完整周期**：第三项事件正反向绕回、完整周期和active_count保持3。
-6. **additive_weight/layer_blend与multilayer**：总 weight .125时输出813/112和25/14，层0禁用multilayer后 additive 输出消失且基层不变。
+6. **additive_weight/layer_blend与multilayer**：总 weight .125时输出813/112和39/14，层0禁用multilayer后 additive 输出消失且基层不变。
 7. **零/负transition time与反向dt**：负duration默认1秒，零duration下限，所有 weight/time 有限且提升一次。
 
 原第三项 additive 激活拒绝断言迁移为第四项拒绝，保留旧 override 激活与所有既有回归。至少实际执行并恢复以下十三类变异：
