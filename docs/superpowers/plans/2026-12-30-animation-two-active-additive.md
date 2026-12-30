@@ -131,14 +131,14 @@ ASSERT_FLOAT_EQ(st.layers[1].transition_weight, 0.5f, 1e-6f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 0.5f, 1e-6f);
 ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 7.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 2.5f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.09801714f, 1.1e-3f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.99518473f, 1.1e-3f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.09706628f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.99527794f, 2e-4f);
 ASSERT_EQ(g_two_active_event_count, 1u);
 ASSERT_STR_EQ(g_two_active_events[0], "additive_mid");
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 2u);
 ```
 
-第二次 `dt=.5` 后 p1=1且只提升一次：第二项先推进到 time `.5` 再成为当前 clip2，保留 time `.5`/speed `.5`，active_count=1，输出位置 **7.5**、scale **3**，rotation z/w **0.19509032/0.98078528**（22.5°Z），两个分量容差均为 `1.1e-3f`。后续 `dt=0` 输出保持不变。queued_time由既有promote保留，不需要额外clip时长或生产特判。理想三角函数与现有fast_rsqrt归一化的绝对误差允许0.0011，不修改共享四元数实现，也不得修改其他手算值以迎合 override seed。
+第二次 `dt=.5` 后 p1=1且只提升一次：第二项先推进到 time `.5` 再成为当前 clip2，保留 time `.5`/speed `.5`，active_count=1，输出位置 **7.5**、scale **3**，rotation z/w **0.18736555/0.98229026**（容差 `2e-4f`）。后续 `dt=0` 输出保持不变。该值由 `raw z=.25*.70710678=.17677670` 与 `raw w=.75+.17677670=.92677670` 归一化独立推导，不使用角度线性 slerp 理想值。queued_time由既有promote保留，不需要额外clip时长或生产特判，也不得修改其他手算值以迎合 override seed。
 
 - [ ] **Step 5: Additive-neutral seed 与 delta 求值**
 

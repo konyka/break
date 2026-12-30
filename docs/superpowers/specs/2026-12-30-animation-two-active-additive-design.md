@@ -80,10 +80,10 @@ effective_weight = clamp(layer weight) * additive_weight * layer_blend（再经�
 
 手算场景：基层位置6、scale2、identity；旧 additive delta 位置2、scale1、identity，新 delta 位置6、scale3、90°Z，第二项 speed .5，dt=.5、p1=.5，`additive_weight=.25`、`layer_blend=1`，因此层有效 weight 为 `.25`：
 
-- 混合 delta 位置4、scale2、45°Z；层有效 weight 为 `.25` 时，输出位置 **7**、scale **2.5**，rotation z/w 约 **0.09801714/0.99518473**（11.25°Z）。
+- 混合 delta 位置4、scale2；transition 的 nlerp 为 `0.38268343/0.92387953`。再经 `.25` additive weight，raw z/w 为 `0.09567086/0.98096988`，归一化后 rotation z/w 为 **0.09706628/0.99527794**。输出位置 **7**、scale **2.5**。
 - 第二项 time 为 `.25`，事件 `additive_mid@0.2` 触发一次，active_count=2；避开共享 `[prev,now)` 事件区间的 `.25` 上界。
-- 再 `dt=.5` 后 p1=1，第二项先推进到 time `.5` 再提升为新 clip；输出位置 **7.5**、scale **3**，rotation z/w 约 **0.19509032/0.98078528**（22.5°Z），active_count=1。提升沿用既有 queued_time 保留规则，不需要额外 clip 时长或生产特判。
-- 旋转 golden 使用既有 `quat_nlerp`/`fast_rsqrt` 的近似归一化，理想三角函数分量允许绝对误差 **0.0011**，不得为追求精确理想值而修改共享四元数实现。
+- 再 `dt=.5` 后 p1=1，第二项先推进到 time `.5` 再提升为新 clip；输出位置 **7.5**、scale **3**，rotation z/w 为 **0.18736555/0.98229026**，active_count=1。提升沿用既有 queued_time 保留规则，不需要额外 clip 时长或生产特判。
+- 旋转 golden 必须按实际 nlerp 的线性分量和归一化独立推导，不得写成角度线性 slerp 的理想值。提升后 raw z/w 为 `0.17677670/0.92677670`，归一化后得到上述 `0.18736555/0.98229026`。
 - 若第二项 clip 99缺失，半权重时 delta 为位置1/scale1，输出位置 **6.25**、scale **2**，证明 neutral seed 参与 weight。
 - 若旧当前 clip 99缺失而新 clip 有效，半权重时 delta 为位置3/scale1.5，输出位置 **6.75**、scale **2.25**。
 
@@ -102,7 +102,7 @@ effective_weight = clamp(layer weight) * additive_weight * layer_blend（再经�
 新增七个现有测试可执行体内的用例：
 
 1. **激活、模式与第三项拒绝**：第二项 additive 成功且不分配 tail，第三项原子拒绝，override第三项仍成功；活动中模式切换被拒绝，其他入口保持。
-2. **7/2.5手算、独立time、TRS/event与提升**：验证两个 weight/time、位置7/scale2.5/11.25°Z、mid事件和提升后7.5/scale3/active_count=1。
+2. **7/2.5手算、独立time、TRS/event与提升**：验证两个 weight/time、位置7/scale2.5、nlerp z/w 0.09706628/0.99527794、mid事件和提升后7.5/scale3/0.18736555/0.98229026/active_count=1。
 3. **主项或第二项缺失使用 neutral seed**：分别锁定6.25/scale2与6.75/scale2.25，并验证第二项 time/event 不被缺失 clip 阻断。
 4. **zero-weight和预淡出**：不可见时两项继续，no-pose不提前提升、不复活，提升保留淡出状态。
 5. **loop/reverse-wrap和完整周期**：第二项事件正反向绕回、完整周期和active_count保持2。
