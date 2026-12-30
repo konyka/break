@@ -3027,7 +3027,7 @@ TEST(animation_six_active_additive_activation_oom_and_seventh_reject)
     anim_queue_test_fail_next_realloc();
     bool oom_queued = anim_layer_queue_transition(
         &oom_st, 1u, 5u, 0.015625f, false, 1.0f);
-    u32 oom_realloc_calls = anim_queue_test_realloc_calls();
+    usize oom_realloc_calls = anim_queue_test_realloc_calls();
     bool oom_state_unchanged = memcmp(&before_oom, &oom_st, sizeof(oom_st)) == 0;
     bool oom_tail_unchanged = memcmp(
         before_oom_tail, oom_st.layers[1].queued_tail,
@@ -3055,7 +3055,7 @@ TEST(animation_six_active_additive_activation_oom_and_seventh_reject)
     ASSERT_EQ(anim_queue_test_realloc_calls(), 0u);
     bool sixth_queued = anim_layer_queue_transition(
         &st, 1u, 5u, 0.015625f, false, 1.0f);
-    u32 sixth_realloc_calls = anim_queue_test_realloc_calls();
+    usize sixth_realloc_calls = anim_queue_test_realloc_calls();
 
     AnimBlendState before;
     AnimQueuedClip before_tail[4] = {{0}};
@@ -3074,13 +3074,13 @@ TEST(animation_six_active_additive_activation_oom_and_seventh_reject)
         st.layers[1].queued_tail_capacity == old_capacity;
     bool seventh_count_unchanged =
         st.layers[1].queued_tail_count == before_tail_count;
-    u32 seventh_realloc_calls = anim_queue_test_realloc_calls();
+    usize seventh_realloc_calls = anim_queue_test_realloc_calls();
     bool fifo_queued = anim_layer_queue_clip(&st, 1u, 0u, 1.0f, false);
     bool fifo_state_unchanged = memcmp(&before, &st, sizeof(st)) == 0;
     bool fifo_tail_unchanged = memcmp(
         before_tail, st.layers[1].queued_tail,
         before_tail_count * sizeof(*before_tail)) == 0;
-    u32 fifo_realloc_calls = anim_queue_test_realloc_calls();
+    usize fifo_realloc_calls = anim_queue_test_realloc_calls();
 
     ASSERT_TRUE(sixth_queued);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 6u);
