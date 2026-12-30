@@ -269,7 +269,7 @@ git rev-parse HEAD
 3. 五项不归一化或漏乘 `1-p4`：25/3553、25/3553、113/3553、565/3553、2825/3553和43968/3553、20352/3553 RED。
 4. 第五项time不推进：.015625、缺失场景和提升metadata RED。
 5. 漏第五项事件：mid、loop-wrap及当前/第二/第三/第四项缺失事件 RED。
-6. 一帧连续提升两项或p1<1提前提升：5→4→3→2→1 active_count和当前clip RED。
+6. 一帧连续提升两项或p1<1提前提升：5→4→3→2各阶段active_count和当前clip RED；最终收敛到第五项单独活动时active_count=1、当前clip=5是正确与错误路径共同的终态，必须显式记录为PASS不变量，不得要求无区分度的终态RED或省略说明。
 7. 提升/左移丢第五项time/speed/loop/priority/weight/trans_time：各阶段metadata RED；override清零用不中断探针保持PASS。
 8. 第五项clip缺失时跳过neutral seed/weight：以transition-drop变异使196369/28424、9052/3553及第五项time RED；弱变异的不敏感PASS单列。
 9. no-pose第五项停止或复活：time/priority/active_count/inactive/blend RED。
