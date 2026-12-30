@@ -1,7 +1,7 @@
 # Animation 三项活动 Additive Transition 设计
 
 日期：2026-12-30
-状态：已实施；Phase A 本地门禁和独立 whole-branch 审查已完成，最终 HEAD archive/clean、合并、普通推送及远端收据按实测追加。
+状态：已实施、独立 whole-branch 审查通过并普通推送；实际远端状态与开放边界见收据。
 基线：`814094ffcaf304af739c94cd28babb426c3411b4`。
 
 ## 1. 目标与参考证据
@@ -133,3 +133,12 @@ delta_scale = old_scale*w0 + queued_scale*w1 + third_scale*w2
 - 验证基线为 `a783bdf9cf7813f53ea3e3c4dd2ec0c742166b11`，Clang **23.1.6**。ASan+UBSan+显式LSan focused **5/5 PASS（0.16秒）**，直接animation **152/152**、locomotion **10/10**、AIM **5/5**；TSan **3/3 PASS（0.06秒）**。无sanitizer诊断，未关闭LSan。
 - 默认all构建成功；未过滤CTest **704 registered = 700 PASS + 4 SKIP + 0 FAIL（774.65秒）**，独立fuzz **37/37 PASS（6.64秒）**，七项合同 **7/7 PASS（184.42秒）**。SKIP为D3D12依赖门和三个core_app NM能力合同，不计执行PASS；既有Lua `tmpnam`链接警告保留。原始日志和逐命令耗时在 `build-a3additive-task3-logs/phase-a/` 及Task 3 report。
 - 独立whole-branch审查在同一SHA给出 **Ready to merge Yes**，无Critical、Important或新增Minor。三个deferred Minor均为非阻塞assertion-hardening或既有Lua警告，本切片不修改。审查覆盖既定生产路径、旧行为、十三类变异和97-row台账；archive/clean、合并复验、远端CI、真实GPU和实体机仍须分别以实际证据记录。
+
+## 10. 最终交付、archive/clean、合并与远端收据（2026-12-30）
+
+- Task 1生产SHA为 `72fa4f869df48b1df9f4805d00f2e6b532448eb5`，独立审查/Task 2 SHA为 `a783bdf9cf7813f53ea3e3c4dd2ec0c742166b11`，validation/最终功能交付SHA为 `13c72b05d04ac6b57f105311afd670e46d72ebf1`。Phase A与whole-branch结论见第9节；validation后七项合同 **7/7 PASS（194.34秒）**。
+- 精确HEAD archive无 `.git`，`core_app`构建成功，identity `13c72b05d04a`，compat/config注册 **0，不是PASS**。同HEAD clean nested-`r` identity相同，compat/config **2/2 PASS（190.53秒）**；三个固定临时目录已删除，原始日志保留。
+- 主工作树从 `814094ff` ordinary fast-forward到 `13c72b05`，focused+七项合同 **12/12 PASS（191.87秒）**，直接animation **152/152**、locomotion **10/10**、AIM **5/5**。普通推送后 `ls-remote` 与本地完整SHA一致，未rebase、未强推。
+- 主CI run `52733228436` 为 **completed/failure**，28 jobs为 **21 success + 4 cancelled + 3 skipped + 0 failed job**。Snowflake `163207761449`、Cocoa/MoltenVK `163207761530`、macOS Redis `163207761588`、native Metal `163207761751` 均零步骤cancelled，**NOT RUN**；Steam Deck `163207762899`、主CI Proton reference `163207763058`、Windows D3D12 GPU-runtime `163207764353` 均零步骤skipped，不计PASS。
+- 独立Windows run `52733228451`、job `163207759930` 和独立Proton run `52735298303`、job `163214754258` 均为 **completed/success**，实际执行各自合同、WARP或Proton/vkd3d及receipt步骤；Real GPU为placeholder，WARP/Proton/lavapipe均不冒充真实GPU。H1未触发QUIC，**NOT RUN**；主CI Windows GPU job `163207761397` 仅发出UNAVAILABLE receipt，iOS `163207761611` 仅Simulator build/verify。实际run/job/step JSON在 `build-a3additive-task3-logs/steps-4-6/`。
+- 本切片仍只交付三项活动ADDITIVE；第8节全部开放边界保持，长期goal不complete。本收据提交自身的CI不循环等待或追加。
