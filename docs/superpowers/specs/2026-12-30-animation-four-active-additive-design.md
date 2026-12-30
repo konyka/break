@@ -49,7 +49,7 @@ raw2 = p2(1-p3)
 raw3 = p3
 ```
 
-分别 shaping 后归一化，写回当前、内联 queued、tail 0和tail 1的 transition_weight。p1=p2=p3=.5 时 weights 为 **1/28、1/28、1/28、25/28**。只有有效第四项进入四分支；没有第四项仍走三项路径，不提前 advance p3。
+分别 shaping 后归一化，写回当前、内联 queued、tail 0和tail 1的 transition_weight。p1=p2=p3=.5 时 weights 为 **1/32、1/32、5/32、25/32**。只有有效第四项进入四分支；没有第四项仍走三项路径，不提前 advance p3。
 
 四项分别按自己的 clip/duration/speed/loop 推进 time 和触发事件，完成帧先采样再只提升一次。4→3 时第三项进入内联、第四项左移到 tail 0；随后3→2和2→1保留 time/speed/loop/priority/weight/trans_time 和旧 inactive/layer_blend/layer_blend_time。override 字段处理不变。
 
@@ -62,9 +62,9 @@ raw3 = p3
 
 独立推导结果：
 
-- 位置 **2385/224 = 10.647321428571**，scale **67/14 = 4.785714285714**。
-- 四项 delta 旋转 raw z/w 为 **0.7053599078/0.7088142737**，归一化 delta 为 **0.7053774458/0.7088318976**。
-- 再经 additive_weight=.25 的 identity-to-delta nlerp 后，公开输出 z/w 为 **0.1868394404/0.9823904639**；不得把门控前 delta 当作公开输出，也不得改成角度线性 slerp。
+- 位置 **2677/256 = 10.45703125**，scale **75/16 = 4.6875**。
+- 四项 delta 旋转 raw z/w 为 **0.7607401303/0.6191899937**，归一化 delta 为 **0.7755705334/0.6312609189**。
+- 再经 additive_weight=.25 的 identity-to-delta nlerp 后，公开输出 z/w 为 **0.2088706921/0.9779432673**；不得把门控前 delta 当作公开输出，也不得改成角度线性 slerp。
 - 第二次 dt=.5 后只4→3，随后两次独立 dt=0 依次3→2、2→1。第四项time `.03125`、speed `.0625`、非loop及priority/weight/trans_time保留。
 - 最终 active_count=1，位置 **11**、scale **5**，公开 rotation z/w 为 **0.1873655504/0.9822902578**。
 
@@ -76,13 +76,13 @@ bone1使用位置6、scale2、90°Z基层姿态，而四个 additive clip 均只
 
 主场景继续以 .25 有效层 weight 计算：
 
-1. 第四项99缺失：位置 **1385/224**、scale **59/28**。
-2. 第三项99缺失：位置 **295/28**、scale **33/7**。
-3. 第二项99缺失：位置 **339/32**、scale **19/4**。
-4. 当前项99缺失：位置 **2381/224**、scale **67/14**。
+1. 第四项99缺失：位置 **1677/256**、scale **75/32**。
+2. 第三项99缺失：位置 **319/32**、scale **35/8**。
+3. 第二项99缺失：位置 **2665/256**、scale **149/32**。
+4. 当前项99缺失：位置 **2673/256**、scale **75/16**。
 5. 四种场景均要求第四项time独立推进；当前、第二或第三项缺失时第四项event继续，第四项缺失时明确断言没有第四项event。
 
-`additive_weight` 和 `layer_blend` 必须在 delta 已混合后相乘，不能在 seed 前混入 running output。例：additive_weight=.5、layer_blend=.25，总有效 weight=.125，主场景输出位置 **3729/448 = 8.323660714286**、scale **95/28 = 3.392857142857**。层0 `disable_multilayer` 继续屏蔽 additive 层输出，基层不变。
+`additive_weight` 和 `layer_blend` 必须在 delta 已混合后相乘，不能在 seed 前混入 running output。例：additive_weight=.5、layer_blend=.25，总有效 weight=.125，主场景输出位置 **4213/512 = 8.228515625**、scale **107/32 = 3.34375**。层0 `disable_multilayer` 继续屏蔽 additive 层输出，基层不变。
 
 ## 6. zero-weight、no-pose、loop 与清理
 
@@ -99,11 +99,11 @@ bone1使用位置6、scale2、90°Z基层姿态，而四个 additive clip 均只
 七类正式用例：
 
 1. **激活、正常复用capacity、强制扩容OOM与第五项拒绝**：第四项成功且active_count=4，OOM完整原子，第五项和普通FIFO拒绝，override第五项仍成功。
-2. **2385/224、67/14手算、独立time/TRS/event与提升**：验证weights、位置/scale/nlerp、第四项time/event和4→3→2→1元数据。
-3. **当前/第二/第三/第四项缺失使用neutral seed**：分别锁定2381/224、339/32、295/28、1385/224及对应scale，验证第四项time/event不被NULL clip阻断。
+2. **2677/256、75/16手算、独立time/TRS/event与提升**：验证weights、位置/scale/nlerp、第四项time/event和4→3→2→1元数据。
+3. **当前/第二/第三/第四项缺失使用neutral seed**：分别锁定2673/256、2665/256、319/32、1677/256及对应scale，验证第四项time/event不被NULL clip阻断。
 4. **zero-weight和预淡出**：不可见时四项继续，no-pose不提前提升、不复活，提升保留淡出状态。
 5. **第四项loop/reverse-wrap和完整周期**：第四项事件正反向绕回、完整周期和active_count保持4。
-6. **additive_weight/layer_blend与multilayer**：总weight=.125时输出3729/448和95/28，层0禁用multilayer后 additive 输出消失且基层不变。
+6. **additive_weight/layer_blend与multilayer**：总weight=.125时输出4213/512和107/32，层0禁用multilayer后 additive 输出消失且基层不变。
 7. **零/负transition time与反向dt**：负duration默认1秒，零duration下限，所有weight/time有限且每次求值最多提升一次。
 
 原第四项 additive 激活拒绝断言迁移为第五项拒绝，保留旧三项 additive、override 激活与所有既有回归。至少实际执行并恢复以下十三类变异：

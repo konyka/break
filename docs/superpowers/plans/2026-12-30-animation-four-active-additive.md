@@ -21,7 +21,7 @@
 - additive_weight/layer_blend 在 delta 混合后相乘，再经 multilayer gate；zero-weight/no-pose 继续推进且不复活。
 - 不改公开 API、结构布局、资产、GPU、网络或 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；QNX 暂停且不读取连接凭据，`#326` 未复现、未归因。
 - 新用例只加入现有 test_animation，CTest 注册704不变；新增七个 animation 用例，实际总数以运行输出为准。
-- 手算与旋转严格使用规格值：主输出2385/224、67/14，缺失第四项1385/224、59/28，层权重3729/448、95/28；公开旋转0.1868394404/0.9823904639。不得混用门控前delta或角度线性slerp。
+- 手算与旋转严格使用规格值：主输出2677/256、75/16，缺失第四项1677/256、75/32，层权重4213/512、107/32；公开旋转0.2088706921/0.9779432673。不得混用门控前delta或角度线性slerp。
 - 变异必须取得行为敏感的目标RED；天然不敏感字段记录PASS不变量，不得用无效setup、危险探针或任意失败代替。
 - 每个生产任务独立审查，最后 whole-branch 审查；Critical/Important 必须先补 RED 再修复并范围化复审。
 - 执行方式采用当前会话 `superpowers:subagent-driven-development`，fresh implementer 与独立 reviewer 分责；审查报告不冒充自测证据。
@@ -105,7 +105,7 @@ cmake --build build-animation-four-active-additive -j2 --target test_animation
 
 预期新激活/OOM/第五项用例转GREEN，旧三项回归除迁移的第四项拒绝外保持。
 
-- [ ] **Step 4: 2385/224、67/14、独立 time/TRS/event 与 4→3→2→1 RED**
+- [ ] **Step 4: 2677/256、75/16、独立 time/TRS/event 与 4→3→2→1 RED**
 
 新增 `init_four_active_additive_trs_clips`，直接组合现有helper，避免重复追加同一路径通道：
 
@@ -123,14 +123,14 @@ ASSERT_FLOAT_EQ(st.layers[1].time, 0.5f, 1e-6f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_time, 0.25f, 1e-6f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].time, 0.0625f, 1e-6f);
 ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].time, 0.03125f, 1e-6f);
-ASSERT_FLOAT_EQ(st.layers[1].transition_weight, 1.0f / 28.0f, 2e-6f);
-ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 1.0f / 28.0f, 2e-6f);
-ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_weight, 1.0f / 28.0f, 2e-6f);
-ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_weight, 25.0f / 28.0f, 2e-6f);
-ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 2385.0f / 224.0f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 67.0f / 14.0f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.1868394404f, 2e-4f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.9823904639f, 2e-4f);
+ASSERT_FLOAT_EQ(st.layers[1].transition_weight, 1.0f / 32.0f, 2e-6f);
+ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 1.0f / 32.0f, 2e-6f);
+ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_weight, 5.0f / 32.0f, 2e-6f);
+ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_weight, 25.0f / 32.0f, 2e-6f);
+ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 2677.0f / 256.0f, 2e-5f);
+ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 75.0f / 16.0f, 2e-5f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.2088706921f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.9779432673f, 2e-4f);
 ASSERT_FLOAT_EQ(st.local_positions[1].e[0], 6.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[1].e[0], 2.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_rotations[1].e[2], 0.70710678f, 2e-5f);
@@ -141,7 +141,7 @@ ASSERT_STR_EQ(g_two_active_events[1], "additive_fourth_mid");
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
 ```
 
-独立nlerp推导：四项delta raw z/w为0.7053599078/0.7088142737，归一化delta为0.7053774458/0.7088318976；公开输出再经 `quat_nlerp(QUAT_IDENTITY, delta, .25)` 得到上述断言。先运行并记录第四项拒绝或错误seed导致的实际RED，不得修改手算值。
+独立nlerp推导：四项delta raw z/w为0.7607401303/0.6191899937，归一化delta为0.7755705334/0.6312609189；公开输出再经 `quat_nlerp(QUAT_IDENTITY, delta, .25)` 得到上述断言。先运行并记录第四项拒绝或错误seed导致的实际RED，不得修改手算值。
 
 第二次 `dt=.5` 后只4→3：当前clip2 time=.5，内联queued为clip3 time=.0625，tail 0为clip4 time=.03125，tail_count=1，active_count=3。第一次 `dt=0` 只3→2：当前clip3，内联queued为clip4，tail_count=0，active_count=2。第二次 `dt=0` 只2→1：当前clip4，保留time=.03125、speed=.0625、loop=false及ADDITIVE priority/weight/trans_time=1，active_count=1。再 `dt=0` 不复活旧项，断言：
 
@@ -180,14 +180,14 @@ if (fourth_clip) {
 新增 `animation_four_active_additive_missing_clips_use_neutral_seed`，分别令第四项、第三项、第二项、当前项为99，其余与主手算一致：
 
 ```c
-/* fourth=99 */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 1385.0f/224.0f, 2e-5f);
-                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 59.0f/28.0f, 2e-5f);
-/* third=99  */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 295.0f/28.0f, 2e-5f);
-                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 33.0f/7.0f, 2e-5f);
-/* second=99 */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 339.0f/32.0f, 2e-5f);
-                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 19.0f/4.0f, 2e-5f);
-/* current=99*/ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 2381.0f/224.0f, 2e-5f);
-                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 67.0f/14.0f, 2e-5f);
+/* fourth=99 */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 1677.0f/256.0f, 2e-5f);
+                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 75.0f/32.0f, 2e-5f);
+/* third=99  */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 319.0f/32.0f, 2e-5f);
+                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 35.0f/8.0f, 2e-5f);
+/* second=99 */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 2665.0f/256.0f, 2e-5f);
+                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 149.0f/32.0f, 2e-5f);
+/* current=99*/ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 2673.0f/256.0f, 2e-5f);
+                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 75.0f/16.0f, 2e-5f);
 ```
 
 四种场景均断言第四项time=.03125、active_count=4；当前、第二或第三项缺失时第四项mid一次，第四项缺失时明确断言第四项event为0且不虚构回调。早期断言短路时独立运行各子场景。
@@ -202,8 +202,8 @@ if (fourth_clip) {
 新增 `animation_four_active_additive_weight_layer_blend_and_multilayer`：主场景令additive_weight=.5、fade-in使layer_blend=.25，总有效weight=.125：
 
 ```c
-ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 3729.0f/448.0f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 95.0f/28.0f, 2e-5f);
+ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 4213.0f/512.0f, 2e-5f);
+ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 107.0f/32.0f, 2e-5f);
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
 ```
 
@@ -211,7 +211,7 @@ ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
 
 新增 `animation_four_active_additive_zero_duration_and_reverse_dt`：
 
-- 第二至第四项trans time均-1，speed分别-.5/-.125/-.0625，当前speed-1，`dt=-.5` 得到p1=p2=p3=.5、time=.25/.0625/.03125、位置2385/224、scale67/14，active_count=4。
+- 第二至第四项trans time均-1，speed分别-.5/-.125/-.0625，当前speed-1，`dt=-.5` 得到p1=p2=p3=.5、time=.25/.0625/.03125、位置2677/256、scale75/16，active_count=4。
 - 三个trans time均0，`dt=-.5` 后使用0.0001下限且只4→3；所有current/queued/tail priority/weight/time及层权重均 `isfinite`。两次独立 `dt=0` 降至1，最终11/5，无NaN/Inf。
 
 先运行取得实际RED；首次即GREEN的场景记录历史限制，由Task 2定向变异补证。
@@ -266,16 +266,16 @@ git rev-parse HEAD
 
 1. 保留第四项additive激活拒绝：激活和active_count=4 RED。
 2. 第四项从 `state->local_*` seed：非identity bone1的90°Z、position6、scale2及neutral输出 RED。
-3. 四项不归一化或漏乘 `1-p3`：1/28、1/28、1/28、25/28和2385/224、67/14 RED。
+3. 四项不归一化或漏乘 `1-p3`：1/32、1/32、5/32、25/32和2677/256、75/16 RED。
 4. 第四项time不推进：.03125、缺失场景和提升metadata RED。
 5. 漏第四项事件：mid、loop-wrap及当前/第二/第三项缺失事件 RED。
 6. 一帧连续提升两项或p1<1提前提升：4→3→2→1 active_count和当前clip RED。
 7. 提升/左移丢第四项time/speed/loop/priority/weight/trans_time：各阶段metadata RED；override清零用不中断探针保持PASS。
-8. 第四项clip缺失时跳过neutral seed/weight：以transition-drop变异使1385/224、59/28及第四项time RED；弱变异的不敏感PASS单列。
+8. 第四项clip缺失时跳过neutral seed/weight：以transition-drop变异使1677/256、75/32及第四项time RED；弱变异的不敏感PASS单列。
 9. no-pose第四项停止或复活：time/priority/active_count/inactive/blend RED。
 10. 接受第五项additive：完整state、count/active_count和两份深尾字节 RED；强制capacity=count时以realloc调用和capacity补证，未移动pointer记录PASS不变量。
 11. 第四项扩容OOM预提交：完整state和独立count/retry子变异 RED，未触及的pointer/capacity/count等记录PASS不变量，不要求同一变异全字段失败。
-12. additive_weight/layer_blend顺序或multilayer gate错用：3729/448、95/28和基层保持 RED。
+12. additive_weight/layer_blend顺序或multilayer gate错用：4213/512、107/32和基层保持 RED。
 13. 零duration产生NaN/Inf或反向dt未使用 `fabs(dt)`：有限性、weight/time和逐帧提升 RED。
 
 ```bash
@@ -312,7 +312,7 @@ git log --reverse --format='%H %s' \
   -- engine/src/animation/animation.c
 ```
 
-上述 `git log` 命令必须证明新anchor首次由Task 1生产提交引入。八份当前文档记录第四项、第五项原子拒绝、capacity复用和OOM、第四项neutral seed、独立time/event/TRS、1/28权重、2385/224、67/14、11、5、四类缺失值、层权重3729/448与95/28、公开nlerp输出及4→3→2→1。记录zero/no-pose、loop/reverse-wrap、旧三项additive/override/FIFO兼容和十三类变异证据。`cryengine_parity.md` 新增 `CRY-ANIM-FOUR-ACTIVE-ADDITIVE-001`，只写source-derived + unit/CTest，不写动态参考差分或完整parity。
+上述 `git log` 命令必须证明新anchor首次由Task 1生产提交引入。八份当前文档记录第四项、第五项原子拒绝、capacity复用和OOM、第四项neutral seed、独立time/event/TRS、1/32权重、2677/256、75/16、11、5、四类缺失值、层权重4213/512与107/32、公开nlerp输出及4→3→2→1。记录zero/no-pose、loop/reverse-wrap、旧三项additive/override/FIFO兼容和十三类变异证据。`cryengine_parity.md` 新增 `CRY-ANIM-FOUR-ACTIVE-ADDITIVE-001`，只写source-derived + unit/CTest，不写动态参考差分或完整parity。
 
 开放边界保留五至八项additive、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after及其他长期缺口。
 
