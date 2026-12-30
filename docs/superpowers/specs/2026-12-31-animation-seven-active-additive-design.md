@@ -118,7 +118,7 @@ bone1使用位置6、scale2、90°Z基层姿态，而七个 additive clip 均只
 原第七项 additive 激活拒绝断言迁移为第八项拒绝，保留旧六项 additive、override 激活与所有既有回归。至少实际执行并恢复以下十三类变异：
 
 1. 保留第七项 additive 激活拒绝。
-2. 第七项错误从 `state->local_*` seed；非identity bone1必须取得旋转RED，position/scale同步验证。
+2. 第七项错误从 `state->local_*` seed；非identity bone1必须取得旋转RED，position/scale同步验证。同一变异在第七项clip缺失时还必须取得neutral position/scale RED；全通道值和identity旋转等不敏感字段单列PASS不变量。
 3. 七项不归一化或漏乘 `1-p6`。
 4. 第七项 time 不推进。
 5. 漏第七项事件。

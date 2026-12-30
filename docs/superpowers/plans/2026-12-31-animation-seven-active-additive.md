@@ -279,7 +279,7 @@ git rev-parse HEAD
 每次只改一个概念性缺陷，构建并运行animation/locomotion/AIM，保存mutant diff、目标断言、原始输出和恢复证据：
 
 1. 保留第七项additive激活拒绝：激活和active_count=7 RED。
-2. 第七项从 `state->local_*` seed：非identity bone1的90°Z、position6、scale2及neutral输出 RED。
+2. 第七项从 `state->local_*` seed：非identity bone1的90°Z、position6、scale2 RED；同一变异在第七项clip缺失时还必须取得neutral position/scale RED。主场景全通道TRS和identity旋转等不敏感字段明确记录为PASS不变量，不要求无区分度的公开旋转RED。
 3. 七项不归一化或漏乘 `1-p6`：271765/675361351等七项权重和87233384943/5402890808、5230046531/675361351 RED。
 4. 第七项time不推进：.00390625、缺失场景和提升metadata RED。
 5. 漏第七项事件：mid、loop-wrap及当前/第二/第三/第四/第五/第六项缺失事件 RED。
