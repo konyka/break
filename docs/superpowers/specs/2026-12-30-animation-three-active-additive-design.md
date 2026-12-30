@@ -1,7 +1,7 @@
 # Animation 三项活动 Additive Transition 设计
 
 日期：2026-12-30
-状态：设计已收敛，按既定增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+状态：已实施；Phase A 本地门禁和独立 whole-branch 审查已完成，最终 HEAD archive/clean、合并、普通推送及远端收据按实测追加。
 基线：`814094ffcaf304af739c94cd28babb426c3411b4`。
 
 ## 1. 目标与参考证据
@@ -127,3 +127,9 @@ delta_scale = old_scale*w0 + queued_scale*w1 + third_scale*w2
 同步八份当前文档及 `test_status_ledger.py`，新增第97个 delivered“Cry兼容三项活动additive transition”，使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `if (L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count > 0u) return false;` 源锚点；`cryengine_parity.md` 新增 `CRY-ANIM-THREE-ACTIVE-ADDITIVE-001`，只写 source-derived + unit/CTest。14 open、32 kept 和9个合同文档不变。合同-only RED必须只有缺失该交付行，不能使用历史 anchor 或修改验证器。
 
 仍开放：四至八项 additive 活动、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+## 9. Phase A 与独立 whole-branch 审查实测（2026-12-30）
+
+- 验证基线为 `a783bdf9cf7813f53ea3e3c4dd2ec0c742166b11`，Clang **23.1.6**。ASan+UBSan+显式LSan focused **5/5 PASS（0.16秒）**，直接animation **152/152**、locomotion **10/10**、AIM **5/5**；TSan **3/3 PASS（0.06秒）**。无sanitizer诊断，未关闭LSan。
+- 默认all构建成功；未过滤CTest **704 registered = 700 PASS + 4 SKIP + 0 FAIL（774.65秒）**，独立fuzz **37/37 PASS（6.64秒）**，七项合同 **7/7 PASS（184.42秒）**。SKIP为D3D12依赖门和三个core_app NM能力合同，不计执行PASS；既有Lua `tmpnam`链接警告保留。原始日志和逐命令耗时在 `build-a3additive-task3-logs/phase-a/` 及Task 3 report。
+- 独立whole-branch审查在同一SHA给出 **Ready to merge Yes**，无Critical、Important或新增Minor。三个deferred Minor均为非阻塞assertion-hardening或既有Lua警告，本切片不修改。审查覆盖既定生产路径、旧行为、十三类变异和97-row台账；archive/clean、合并复验、远端CI、真实GPU和实体机仍须分别以实际证据记录。
