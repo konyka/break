@@ -16,6 +16,7 @@
 - 第八项存 `queued_tail[5]`，复用 `time/transition_priority/transition_weight/transition_time/transition_active`；普通顺序尾项这些字段为0。
 - 普通第八项在 count 5且 capacity 8时直接复用 pointer/capacity；下一次 realloc 故障注入下仍必须成功。强制 capacity 5的 OOM 不得改变已有七项、完整 state 或五项深尾字节，恢复后按既有策略扩到10。
 - 八项 raw 为 `(1-p1)(1-p2)(1-p3)(1-p4)(1-p5)(1-p6)(1-p7), p1(1-p2)(1-p3)(1-p4)(1-p5)(1-p6)(1-p7), p2(1-p3)(1-p4)(1-p5)(1-p6)(1-p7), p3(1-p4)(1-p5)(1-p6)(1-p7), p4(1-p5)(1-p6)(1-p7), p5(1-p6)(1-p7), p6(1-p7), p7`，分别 shaping/归一化；手算8435512012728/272283820907和28.4不得随生产结果修改。
+- 八项分支的 raw/shaping/sum/归一化除法使用 double 中间精度，最终写回 f32；二至七项保持既有 f32 helper和顺序。`transition_shape`原函数不改，可新增本分支专用 `transition_shape_f64`。不得给 `transition_done` 增加 priority==1条件；raw0精确为0时仍出队，`.25^7` shaped>0时不得出队。
 - 八项独立 time/speed/loop/event/TRS；第八项缺失仍从下层 seed 并按 weight 累计，第二至第七项任一缺失不得阻断第八项采样或事件。
 - 每次 evaluate 每层最多移除一个队首，完成帧也先推进第八项 time/event并采样再提升；zero-weight 和预淡出 no-pose 继续推进且不复活。
 - 不改公开结构布局；二至七项手算、10项 locomotion、5项 AIM、旧 golden 和普通 FIFO 保持，唯一旧行为变更是第八项由拒绝变为可用。普通FIFO八项时 tail 5存在但 active_count必须为1。
@@ -206,6 +207,20 @@ ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
 
 `update_active_weights` 保留现有二至七项分支，仅在最前面增加有效第八项分支：分别 advance p1/p2/p3/p4/p5/p6/p7，按全局约束公式计算 r0..r7，再计算 s0..s7及 `sum=s0+s1+s2+s3+s4+s5+s6+s7`，写回八个 weight 后立即 return。无有效第八项必须落到原七项代码且不得提前 advance，避免重复推进 priority或重排旧表达式。
 
+八项专用 helper 使用 double 中间精度，旧 `transition_shape` 及二至七项调用点不改：
+
+```c
+static double transition_shape_f64(double w) {
+    double clamped = w;
+    if (clamped < 0.0) clamped = 0.0;
+    else if (clamped > 1.0) clamped = 1.0;
+    double x = clamped - 0.5;
+    return x / (0.5 + 2.0 * x * x) + 0.5;
+}
+```
+
+八项分支的 r/s/sum全部声明为 double，p1..p7仍由既有 f32 priority推进后参与double运算，最终赋值给既有f32 weight字段：
+
 ```c
 if (L->queued_tail_count > 5u &&
     L->queued_tail[0].transition_active &&
@@ -234,19 +249,19 @@ if (L->queued_tail_count > 5u &&
                                          seventh->transition_time, dt);
     f32 p7 = advance_transition_priority(&eighth->transition_priority,
                                          eighth->transition_time, dt);
-    f32 r0 = (1.0f-p1)*(1.0f-p2)*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-    f32 r1 = p1*(1.0f-p2)*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-    f32 r2 = p2*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-    f32 r3 = p3*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-    f32 r4 = p4*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-    f32 r5 = p5*(1.0f-p6)*(1.0f-p7);
-    f32 r6 = p6*(1.0f-p7);
-    f32 r7 = p7;
-    f32 s0 = transition_shape(r0), s1 = transition_shape(r1);
-    f32 s2 = transition_shape(r2), s3 = transition_shape(r3);
-    f32 s4 = transition_shape(r4), s5 = transition_shape(r5);
-    f32 s6 = transition_shape(r6), s7 = transition_shape(r7);
-    f32 sum = s0+s1+s2+s3+s4+s5+s6+s7;
+    double r0 = (1.0-p1)*(1.0-p2)*(1.0-p3)*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+    double r1 = p1*(1.0-p2)*(1.0-p3)*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+    double r2 = p2*(1.0-p3)*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+    double r3 = p3*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+    double r4 = p4*(1.0-p5)*(1.0-p6)*(1.0-p7);
+    double r5 = p5*(1.0-p6)*(1.0-p7);
+    double r6 = p6*(1.0-p7);
+    double r7 = p7;
+    double s0 = transition_shape_f64(r0), s1 = transition_shape_f64(r1);
+    double s2 = transition_shape_f64(r2), s3 = transition_shape_f64(r3);
+    double s4 = transition_shape_f64(r4), s5 = transition_shape_f64(r5);
+    double s6 = transition_shape_f64(r6), s7 = transition_shape_f64(r7);
+    double sum = s0+s1+s2+s3+s4+s5+s6+s7;
     L->transition_weight = s0/sum;
     L->queued_transition_weight = s1/sum;
     third->transition_weight = s2/sum;
@@ -312,6 +327,8 @@ if (eight_active) {
 }
 ```
 
+`transition_done` 仍只由当前 `transition_weight==0` 或旧 active 非 loop 到尾组成，不得附加 `queued_transition_priority==1`。raw0精确为0时本帧必须出队；`.25^7` 由double shaping得到非零weight时不得出队，不能用priority guard掩盖f32消减。
+
 - [ ] **Step 6: 前七项先完成、第八项TRS/event、zero-weight和预淡出**
 
 新增 `animation_eight_active_first_seven_complete_before_eighth`：第二至第七项 trans1、第八项 trans4，`dt=1` 后 p1=p2=p3=p4=p5=p6=1/p7=.25，weights 0/0/0/0/0/0/.9/.1、输出 **28.4**。本帧当前成为 clip1，内联为 clip2/priority 1，tail 0为clip3/priority 1，tail 1为clip4/priority 1，tail 2为clip5/priority 1，tail 3为clip6/priority 1，tail 4为clip7/priority .25/weight .1/trans4，active_count=7。下一次 `dt=.25` 只再移除旧第二项，active_count=6；再用五个 `dt=0` 依次留下五项、四项、三项、两项和仅第八项。
@@ -326,6 +343,7 @@ if (eight_active) {
 
 - 正常八项将 layer weight 设0，第八项speed为 `.0078125`，`dt=.5` 后断言八个 time/priority 继续、weight仍0、active_count=8，第八项time为 `.00390625`；下一次 `.5` 仍须推进第八项time/event，tail 4第八项time为 `.0078125`，且只提升一次，再用六个 `dt=0` 验证8→7→6→5→4→3→2→1。zero-weight完成帧也必须断言推进，不能只检查clip/active_count。
 - 非基础层先以0.25秒 fade-out 再建立八项，后续七项 trans time 全1。连续四次 `dt=.25` 后 blend 到零且七个 priority 到1；旧 time 从第二次求值起冻结，后续项 time/priority继续，`eighth_fade_mid@0.4` 在第二次求值触发一次。第四次求值只提升为七项，再用六个 `dt=0` 验证逐次留下六项、五项、四项、三项、两项和一项；inactive/blend0始终保留，普通 FIFO no-pose 旧用例不变。
+- 在 `.25^7` 数值场景中，第三次求值 shaped 必须大于0，active_count保持8且旧time冻结，不得以priority guard掩盖f32消减。另建 p1=.25、p2=1、其余priority=.25的真实raw0=0场景：正常可见路径本帧只提升为active_count=7、clip1、tail_count=5；no-pose路径同样只提升为active_count=7且inactive/blend0保留。若实现额外要求p1==1，两个场景必须RED。
 
 先运行这些用例取得实际 RED，再补齐正常/no-pose推进、采样和提升；不改手算值。若某场景在首次运行已 GREEN，记录历史限制并由Task 2定向变异证明覆盖，不伪造RED。
 
@@ -383,7 +401,7 @@ git rev-parse HEAD
 
 若审查确实修改 `anim_locomotion.c` 或其他生产文件，将其一并审查和提交，不预先假设需要修改。
 
-### Task 2: 十五类变异、当前文档与第95行台账
+### Task 2: 十七类变异、当前文档与第95行台账
 
 **Files:**
 - Modify: `engine/tests/test_status_ledger.py:140-155`
@@ -400,7 +418,7 @@ git rev-parse HEAD
 - Consumes: Task 1生产SHA、RED/GREEN、focused5/5、实际animation/locomotion/AIM计数。
 - Produces: 第 **95** 个 delivered“Cry兼容八项活动override transition”；14 open、32 kept和9个合同文档不变，完整parity仍开放。
 
-- [ ] **Step 1: 十五类变异分别 RED 并精确恢复**
+- [ ] **Step 1: 十七类变异分别 RED 并精确恢复**
 
 每次只改一处，构建并运行 animation/locomotion；记录实际 PASS/FAIL及目标断言，随后精确恢复原表达式并确认临时 diff 为0：
 
@@ -419,6 +437,8 @@ git rev-parse HEAD
 13. 旧首项完成帧以 `transition_weight==0` 冻结第八项 time/event：visible输出32/scale3/180°Z和 `eighth_complete_mid`、zero-weight tail 4 time `.0078125`分别取得RED，不能用首次time断言短路替代。
 14. active_count 仅凭 `queued_tail_count>5` 而不检查 `transition_active` 就计入第八项：普通FIFO八项场景的 active_count=1断言 RED，同时确认第八项激活场景仍需要正确guard。
 15. capacity 8足够时仍无条件 realloc：下一次realloc故障注入下普通第八项必须仍成功且 pointer/capacity不变；若生产改为无条件grow，该断言必须RED。
+16. 八项 shaping 改用 f32 中间精度：`.25^7` 场景正常和no-pose的 shaped>0、active_count=8及旧time冻结断言RED，恢复double后才允许出队条件生效。
+17. 八项 weight-zero 出队额外要求 `queued_transition_priority==1`：p1=.25、p2=1使 raw0 精确为0时，正常可见和no-pose的 active_count=7/clip1/tail_count=5断言RED；不得用此guard掩盖 `.25^7` 数值问题。
 
 ```bash
 cmake --build build-animation-eight-active -j2 \
@@ -449,7 +469,7 @@ printf '| Cry兼容八项活动override transition | `%s` | `engine/src/animatio
 
 用 `git log --reverse -S'u32 eighth = (L->queued_tail_count > 5u &&' -- engine/src/animation/animation.c` 验证 anchor 首次由Task 1生产提交引入，不能使用历史七项 anchor或修改验证器。
 
-插入七项活动行后。当前文档记录第八项 tail 5、capacity 8直接复用及故障注入证明、强制capacity 5 OOM深快照、八项 raw/shaping/归一化、8435512012728/272283820907和28.4、独立 TRS/event、逐帧单项出队、第四至第八项左移及元数据、所有缺失 clip seed、完成帧、zero-weight/no-pose、普通FIFO active_count和旧兼容。`cryengine_parity.md` 新增 `CRY-ANIM-EIGHT-ACTIVE-TRANSITION-001`，只写 source-derived + unit/CTest，不写动态参考差分。
+插入七项活动行后。当前文档记录第八项 tail 5、capacity 8直接复用及故障注入证明、强制capacity 5 OOM深快照、八项 raw/shaping/归一化、仅八项使用double中间精度且二至七项不变、`.25^7` shaped>0与raw0精确为0仍出队、8435512012728/272283820907和28.4、独立 TRS/event、逐帧单项出队、第四至第八项左移及元数据、所有缺失 clip seed、完成帧、zero-weight/no-pose、普通FIFO active_count和旧兼容。`cryengine_parity.md` 新增 `CRY-ANIM-EIGHT-ACTIVE-TRANSITION-001`，只写 source-derived + unit/CTest，不写动态参考差分。
 
 开放边界保留 additive、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after和完整 parity，不把八项活动上限写成完整CryAnimation/CryENGINE parity。
 
@@ -473,7 +493,7 @@ git add engine/tests/test_status_ledger.py \
 git commit -m "docs: record eight active animation transition"
 ```
 
-独立 Task 2 审查确认十五类变异及目标断言、逐轮日志、当前事实、日期历史和合同范围；Critical/Important 修复并范围化复审。
+独立 Task 2 审查确认十七类变异及目标断言、逐轮日志、当前事实、日期历史和合同范围；Critical/Important 修复并范围化复审。
 
 ### Task 3: 完整门禁、终审、集成与远端收据
 
@@ -484,7 +504,7 @@ git commit -m "docs: record eight active animation transition"
 - Modify only if review finds a defect: Task 1生产/测试，并重复相应 TDD 循环
 
 **Interfaces:**
-- Consumes: Task 1生产提交、Task 2文档提交、十五类变异证据和95-row台账。
+- Consumes: Task 1生产提交、Task 2文档提交、十七类变异证据和95-row台账。
 - Produces: 完整本地证据、whole-branch审查、普通推送、实际远端收据和本切片清理。
 
 - [ ] **Step 1: Sanitizer focused**
@@ -555,7 +575,7 @@ TMPDIR=/dev/shm ctest --test-dir build-animation-eight-active \
 
 - [ ] **Step 3: whole-branch 审查**
 
-检查真实八项 weight/TRS/event、第二至第八项缺失 seed、capacity 8复用、强制capacity 5 OOM深快照、旧到尾、逐帧单项出队、提升元数据、zero-weight/no-pose、预淡出、第九项拒绝、完成帧、普通FIFO、locomotion、公开布局、95-row台账和开放边界。Critical/Important 逐项 TDD 修复并范围化复审；修复后重新执行相应完整门禁。
+检查真实八项 weight/TRS/event、第二至第八项缺失 seed、capacity 8复用、强制capacity 5 OOM深快照、旧到尾、逐帧单项出队、提升元数据、zero-weight/no-pose、预淡出、第九项拒绝、完成帧、普通FIFO、locomotion、公开布局、95-row台账和开放边界。额外检查八项double shaping的二至七项隔离、`.25^7` shaped>0不出队、raw0精确为0时正常/no-pose仍出队，以及不得存在priority==1附加条件。Critical/Important 逐项 TDD 修复并范围化复审；修复后重新执行相应完整门禁。
 
 - [ ] **Step 4: 最终 HEAD archive/clean**
 

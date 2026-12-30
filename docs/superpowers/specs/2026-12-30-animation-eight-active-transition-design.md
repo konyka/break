@@ -67,6 +67,10 @@ weight_i = S(raw_i) / sum(S(raw_0..7))
 
 结果写回当前、内联第二项和 tail 0..5 的 `transition_weight`。只有有效第八项进入新分支；无第八项时严格执行现有二至七项公式和运算顺序，不得提前 advance 不存在的 p7。
 
+八项分支的 raw、shaping、sum 和归一化除法必须使用 double 中间精度，最终才写回 f32 weight；二至七项继续使用既有 f32 helper 和运算顺序。`transition_shape` 原函数不得为八项复用 float 消减路径，可新增仅本分支使用的 `transition_shape_f64` 静态 helper。独立 double 验算 `.25^7` 的 shaped 值必须大于0，不得让当前项被错误归零。
+
+数值修复不得给 `transition_done` 增加 `queued_transition_priority==1` 或任何额外完成条件。若 p1<1 而后续 priority 已使 raw0 精确为0，当前项仍必须按原合同在本帧出队；同时，`.25^7` 场景因 shaped>0 不得提前出队。两个方向都必须有正常可见和 no-pose 回归，不能只覆盖所有 priority 同步完成的场景。
+
 手算 p1=p2=p3=p4=p5=p6=p7=0.5：
 
 ```text
@@ -143,13 +147,13 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 2. **8435512012728/272283820907手算、独立time与七次出队**：验证八个 weight/time，p全部到1后每次求值只移除一个队首，第八项全部元数据在提升中保留。
 3. **前七项先完成**：p1=p2=p3=p4=p5=p6=1、p7=.25输出28.4，本帧只移除当前项；后续继续单项出队。
 4. **第八项TRS与事件**：非零time平移/缩放/旋转、完成帧32/scale3/180°Z及事件、正反向wrap和完整周期。
-5. **zero-weight和预淡出**：不可见时八项继续；no-pose不提前提升、不复活，提升保留淡出状态。
+5. **zero-weight和预淡出**：不可见时八项继续；no-pose不提前提升、不复活，提升保留淡出状态。另覆盖 `.25^7` 数值稳定，以及 p1<1、p2=1使 raw0 精确为0时正常可见和no-pose仍各只提升一次；禁止用priority==1 guard替代稳定shaping。
 6. **第二至第七项缺失仍采样第八项**：分别锁定8435296231318/272283820907、8434196941893/272283820907、8428275933428/272283820907、8397010307603/272283820907、8226678764130/272283820907、7217318062573/272283820907，以及第八项独立time/event。
 7. **第八项缺失使用非空seeded pose**：锁定545563712583/77795377402、1959273819453/1089135283628和累计nlerp分量。
 
 原 `animation_seven_active_oom_and_eighth_reject` 改名并移除已过时的第八项拒绝断言，保留第七项容量增长、OOM、tail 元数据和普通 FIFO 冲突。locomotion 既有清理用例在两个层都建立八项并先断言 active_count=8，再验证 apply 后 count/active=1、tail count=0和旧2.625姿态不变。
 
-至少实际执行并恢复以下十五类变异：
+至少实际执行并恢复以下十七类变异：
 
 1. 先前项漏乘 `1-p7`。
 2. 八项不归一化。
@@ -166,6 +170,8 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 13. 旧首项完成帧以 `transition_weight==0` 冻结第八项 time/event或旧时间采样；visible TRS/event和zero-weight time都必须RED。
 14. active_count 仅凭 `queued_tail_count>5` 而不检查 `transition_active` 就计入第八项；普通FIFO八项场景必须RED。
 15. capacity 8足够时仍无条件 realloc；下一次realloc故障注入下普通第八项必须仍成功，证明直接复用既有容量。
+16. 八项 shaping 使用 f32 中间精度而让 `.25^7` 错误归零；正常和no-pose的“.75不出队”断言必须RED，恢复double后旧time冻结且队列保持八项。
+17. 八项 weight-zero 出队额外要求 `queued_transition_priority==1`；p1<1、p2=1使 raw0 精确为0时，正常可见和no-pose必须分别取得 active_count未按7提升的RED，证明不能用条件掩盖数值问题。
 
 兼容性必须保留二至七项手算、完整周期、动态 FIFO、告警、locomotion、16层、255关节和旧 golden。临时变异或探针必须精确恢复，并再次确认生产及正式测试无临时 diff；逐轮日志保留到独立审查完成，无效探针结果不得计入证据。
 
