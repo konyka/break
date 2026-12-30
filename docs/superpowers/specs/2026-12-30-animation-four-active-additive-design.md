@@ -1,7 +1,7 @@
 # Animation 四项活动 Additive Transition 设计
 
 日期：2026-12-30
-状态：已实施，本地 Phase A 门禁完成，独立 whole-branch 审查 Ready to merge Yes；archive/clean、master 集成、普通推送及远端收据待后续实测。
+状态：已实施、独立审查并普通推送；本地 Phase A、archive/clean 与主工作树集成门禁完成，远端状态按实测收据记录。
 基线：`9d82dd958053c1deefce17abd714793b3b9f0f6b`。
 
 ## 1. 目标与参考证据
@@ -140,3 +140,12 @@ bone1使用位置6、scale2、90°Z基层姿态，而四个 additive clip 均只
 - 默认all构建成功（80.383秒）；未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（725.30秒）**，独立fuzz **37/37 PASS（7.18秒）**，七项合同 **7/7 PASS（202.05秒）**。SKIP为D3D12依赖门及三个core_app NM能力合同，不计执行PASS。原始日志在 `build-a4additive-task3-logs/phase-a/`。
 - 独立whole-branch审查 **Ready to merge Yes**，无Critical/Important；既有Lua `tmpnam`警告non-blocking。两个documentation-only Minor已修正：`09b` 仅第四项 `queued_tail[1].time` 和 `queued_tail[1].transition_priority` 为PASS，current-item time及原始日志其它RED字段仍为RED；两个弱轮统一描述为行为不敏感，`08b` 是逻辑冗余guard，`12d` 是测试取值下乘法顺序不敏感。生产与mutation原始证据未修改，也未为这些wording correction重跑mutant。
 - 本节的本地结果不预写archive/clean、主工作树集成、普通推送、远端CI或真实GPU验收。
+
+
+## 10. Archive、集成与远端收据
+
+- 生产SHA `e4980f11e4789e464bf42345aa683aa6c7c3736f`；独立审查SHA `395176ef1637c3e27b20ded48a0f7c76e913a43b`；validation/首轮功能HEAD `49d2ecebc7ebdf3745030e78ec476f5941fedfd1`。validation后七项合同 **7/7 PASS（202.67秒）**。
+- Archive identity `49d2ecebc7eb`，compat/config注册 **0，不记PASS**；同HEAD clean nested-`r` identity一致，compat/config **2/2 PASS（203.23秒）**，固定临时目录已删除。
+- Main ordinary fast-forward到 `49d2eceb`，focused+七项合同 **12/12 PASS（202.47秒）**，直接animation **159/159**、locomotion **10/10**、AIM **5/5**；普通推送完成并经 `ls-remote` 核对完整SHA，无rebase或force-push。
+- 主CI run `52762621901` 在 `2026-12-30T22:03:42+08:00` 为 **in_progress**，**21 success + 1 cancelled + 3 skipped + 3 in_progress**，pending不计PASS。Windows `52762621765` 与Proton `52765406289` 均completed/success，WARP/Proton只作各自兼容证据。Snowflake仅UNAVAILABLE且测试NOT RUN，QUIC未触发；主CI若干GPU/reference/Steam Deck任务skipped，lavapipe为软件渲染，均无physical real-GPU验收。完整run/job/step原始日志在 `build-a4additive-task3-logs/steps-4-6/`。
+- 五至八项ADDITIVE及其它第8节开放边界保持开放。本收据提交自身CI不循环追加，长期goal不complete。
