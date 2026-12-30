@@ -713,6 +713,14 @@ static f32 transition_shape(f32 w) {
     return x / (0.5f + 2.0f * x * x) + 0.5f;
 }
 
+static double transition_shape_f64(double w) {
+    double clamped = w;
+    if (clamped < 0.0) clamped = 0.0;
+    else if (clamped > 1.0) clamped = 1.0;
+    double x = clamped - 0.5;
+    return x / (0.5 + 2.0 * x * x) + 0.5;
+}
+
 static f32 advance_transition_priority(f32 *priority, f32 trans_time, f32 dt) {
     f32 time = trans_time;
     if (time < 0.0f) time = 1.0f;
@@ -751,19 +759,19 @@ static void update_active_weights(AnimationLayer *L, f32 dt) {
                                              seventh->transition_time, dt);
         f32 p7 = advance_transition_priority(&eighth->transition_priority,
                                              eighth->transition_time, dt);
-        f32 r0 = (1.0f-p1)*(1.0f-p2)*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-        f32 r1 = p1*(1.0f-p2)*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-        f32 r2 = p2*(1.0f-p3)*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-        f32 r3 = p3*(1.0f-p4)*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-        f32 r4 = p4*(1.0f-p5)*(1.0f-p6)*(1.0f-p7);
-        f32 r5 = p5*(1.0f-p6)*(1.0f-p7);
-        f32 r6 = p6*(1.0f-p7);
-        f32 r7 = p7;
-        f32 s0 = transition_shape(r0), s1 = transition_shape(r1);
-        f32 s2 = transition_shape(r2), s3 = transition_shape(r3);
-        f32 s4 = transition_shape(r4), s5 = transition_shape(r5);
-        f32 s6 = transition_shape(r6), s7 = transition_shape(r7);
-        f32 sum = s0+s1+s2+s3+s4+s5+s6+s7;
+        double r0 = (1.0-p1)*(1.0-p2)*(1.0-p3)*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+        double r1 = p1*(1.0-p2)*(1.0-p3)*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+        double r2 = p2*(1.0-p3)*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+        double r3 = p3*(1.0-p4)*(1.0-p5)*(1.0-p6)*(1.0-p7);
+        double r4 = p4*(1.0-p5)*(1.0-p6)*(1.0-p7);
+        double r5 = p5*(1.0-p6)*(1.0-p7);
+        double r6 = p6*(1.0-p7);
+        double r7 = p7;
+        double s0 = transition_shape_f64(r0), s1 = transition_shape_f64(r1);
+        double s2 = transition_shape_f64(r2), s3 = transition_shape_f64(r3);
+        double s4 = transition_shape_f64(r4), s5 = transition_shape_f64(r5);
+        double s6 = transition_shape_f64(r6), s7 = transition_shape_f64(r7);
+        double sum = s0+s1+s2+s3+s4+s5+s6+s7;
         L->transition_weight = s0/sum;
         L->queued_transition_weight = s1/sum;
         third->transition_weight = s2/sum;
@@ -1088,17 +1096,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                                      eighth->speed, eighth->looping,
                                      dt, eighth_dur, state);
                 }
-                bool eight_active = L->queued_tail_count > 5u &&
-                    L->queued_tail[0].transition_active &&
-                    L->queued_tail[1].transition_active &&
-                    L->queued_tail[2].transition_active &&
-                    L->queued_tail[3].transition_active &&
-                    L->queued_tail[4].transition_active &&
-                    L->queued_tail[5].transition_active;
-                if (L->transition_weight <= 0.0f &&
-                    (!eight_active || L->queued_transition_priority >= 1.0f)) {
-                    promote_mask |= 1u << li;
-                }
+                if (L->transition_weight <= 0.0f) promote_mask |= 1u << li;
             } else if (layer_has_queued(L)) {
                 promote_mask |= 1u << li;
             } else if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
@@ -1245,8 +1243,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                              dt, eighth_dur, state);
         }
         bool transition_done = two_active &&
-            ((L->transition_weight <= 0.0f &&
-              (!eight_active || L->queued_transition_priority >= 1.0f)) ||
+            (L->transition_weight <= 0.0f ||
              (L->active && !L->looping && dur > 0.0f && L->time >= dur));
 
         if (L->weight <= 0.0f) {
