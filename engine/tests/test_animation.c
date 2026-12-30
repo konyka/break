@@ -3157,6 +3157,9 @@ TEST(animation_two_active_transition_weights_and_independent_time)
     ASSERT_FLOAT_EQ(st.layers[1].time, 0.75f, 1e-6f);
     ASSERT_FLOAT_EQ(st.layers[1].speed, 0.5f, 0.0f);
     ASSERT_FLOAT_EQ(st.layers[1].transition_weight, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_time, 0.0f, 0.0f);
     ASSERT_FALSE(st.layers[1].queued_transition_active);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
     anim_blend_state_destroy(&st);
