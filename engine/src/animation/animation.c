@@ -428,10 +428,16 @@ static void promote_queued(AnimBlendState *state, u32 layer) {
         f32 old_blend = L->layer_blend;
         f32 old_blend_time = L->layer_blend_time;
         f32 queued_time = L->queued_time;
+        f32 queued_priority = L->queued_transition_priority;
+        f32 queued_weight = L->queued_transition_weight;
+        f32 queued_transition_time = L->queued_transition_time;
         clear_queued(L);
         play_current(state, layer, clip, speed, loop);
         L->time = queued_time;
         L->transition_weight = 1.0f;
+        L->queued_transition_priority = queued_priority;
+        L->queued_transition_weight = queued_weight;
+        L->queued_transition_time = queued_transition_time;
         if (!was_active) {
             L->active = false;
             L->layer_blend = old_blend;

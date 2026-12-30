@@ -2885,7 +2885,11 @@ TEST(animation_two_active_additive_weights_time_trs_events_and_promote)
     ASSERT_EQ(st.layers[1].clip_index, 2u);
     ASSERT_FLOAT_EQ(st.layers[1].time, 0.5f, 1e-6f);
     ASSERT_FLOAT_EQ(st.layers[1].speed, 0.5f, 0.0f);
+    ASSERT_TRUE(st.layers[1].looping);
     ASSERT_FLOAT_EQ(st.layers[1].transition_weight, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_time, 1.0f, 0.0f);
     ASSERT_FALSE(st.layers[1].queued_transition_active);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
     ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 7.5f, 2e-5f);
@@ -2985,8 +2989,14 @@ TEST(animation_two_active_additive_zero_weight_and_prefadeout)
     anim_blend_evaluate(&st, 0.25f, g_clips, 3u);
     ASSERT_EQ(st.layers[1].clip_index, 2u);
     ASSERT_FLOAT_EQ(st.layers[1].time, 1.0f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[1].speed, 1.0f, 0.0f);
+    ASSERT_TRUE(st.layers[1].looping);
     ASSERT_FALSE(st.layers[1].active);
     ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend_time, 0.25f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_priority, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_weight, 1.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].queued_transition_time, 1.0f, 0.0f);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 1u);
     anim_blend_evaluate(&st, 0.0f, g_clips, 3u);
     ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 0u);
