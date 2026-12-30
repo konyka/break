@@ -63,10 +63,10 @@ raw3 = p3
 独立推导结果：
 
 - 位置 **2677/256 = 10.45703125**，scale **75/16 = 4.6875**。
-- 四项 delta 旋转 raw z/w 为 **0.7607401303/0.6191899937**，归一化 delta 为 **0.7755705334/0.6312609189**。
-- 再经 additive_weight=.25 的 identity-to-delta nlerp 后，公开输出 z/w 为 **0.2088706921/0.9779432673**；不得把门控前 delta 当作公开输出，也不得改成角度线性 slerp。
+- 四项 delta 旋转 raw z/w 为 **0.5072843890/0.7885437057**，归一化 delta 为 **0.5410318304/0.8410021157**。
+- 再经 additive_weight=.25 的 identity-to-delta nlerp 后，公开输出 z/w 为 **0.1394800533/0.9902248809**；不得把门控前 delta 当作公开输出，也不得改成角度线性 slerp。
 - 第二次 dt=.5 后只4→3，随后两次独立 dt=0 依次3→2、2→1。第四项time `.03125`、speed `.0625`、非loop及priority/weight/trans_time保留。
-- 最终 active_count=1，位置 **11**、scale **5**，公开 rotation z/w 为 **0.1873655504/0.9822902578**。
+- 最终 active_count=1，位置 **11**、scale **5**，公开 rotation z/w 为 **0.0970662752/0.9952779201**。
 
 bone1使用位置6、scale2、90°Z基层姿态，而四个 additive clip 均只写bone0；输出必须保持该非identity姿态，直接区分 additive-neutral seed 与错误的 state-local seed。
 

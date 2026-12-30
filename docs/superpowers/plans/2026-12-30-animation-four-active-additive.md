@@ -21,7 +21,7 @@
 - additive_weight/layer_blend 在 delta 混合后相乘，再经 multilayer gate；zero-weight/no-pose 继续推进且不复活。
 - 不改公开 API、结构布局、资产、GPU、网络或 Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；QNX 暂停且不读取连接凭据，`#326` 未复现、未归因。
 - 新用例只加入现有 test_animation，CTest 注册704不变；新增七个 animation 用例，实际总数以运行输出为准。
-- 手算与旋转严格使用规格值：主输出2677/256、75/16，缺失第四项1677/256、75/32，层权重4213/512、107/32；公开旋转0.2088706921/0.9779432673。不得混用门控前delta或角度线性slerp。
+- 手算与旋转严格使用规格值：主输出2677/256、75/16，缺失第四项1677/256、75/32，层权重4213/512、107/32；公开旋转0.1394800533/0.9902248809。不得混用门控前delta或角度线性slerp。
 - 变异必须取得行为敏感的目标RED；天然不敏感字段记录PASS不变量，不得用无效setup、危险探针或任意失败代替。
 - 每个生产任务独立审查，最后 whole-branch 审查；Critical/Important 必须先补 RED 再修复并范围化复审。
 - 执行方式采用当前会话 `superpowers:subagent-driven-development`，fresh implementer 与独立 reviewer 分责；审查报告不冒充自测证据。
@@ -129,8 +129,8 @@ ASSERT_FLOAT_EQ(st.layers[1].queued_tail[0].transition_weight, 5.0f / 32.0f, 2e-
 ASSERT_FLOAT_EQ(st.layers[1].queued_tail[1].transition_weight, 25.0f / 32.0f, 2e-6f);
 ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 2677.0f / 256.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 75.0f / 16.0f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.2088706921f, 2e-4f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.9779432673f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.1394800533f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.9902248809f, 2e-4f);
 ASSERT_FLOAT_EQ(st.local_positions[1].e[0], 6.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[1].e[0], 2.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_rotations[1].e[2], 0.70710678f, 2e-5f);
@@ -141,15 +141,15 @@ ASSERT_STR_EQ(g_two_active_events[1], "additive_fourth_mid");
 ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 4u);
 ```
 
-独立nlerp推导：四项delta raw z/w为0.7607401303/0.6191899937，归一化delta为0.7755705334/0.6312609189；公开输出再经 `quat_nlerp(QUAT_IDENTITY, delta, .25)` 得到上述断言。先运行并记录第四项拒绝或错误seed导致的实际RED，不得修改手算值。
+独立nlerp推导：四项delta raw z/w为0.5072843890/0.7885437057，归一化delta为0.5410318304/0.8410021157；公开输出再经 `quat_nlerp(QUAT_IDENTITY, delta, .25)` 得到上述断言。先运行并记录第四项拒绝或错误seed导致的实际RED，不得修改手算值。
 
 第二次 `dt=.5` 后只4→3：当前clip2 time=.5，内联queued为clip3 time=.0625，tail 0为clip4 time=.03125，tail_count=1，active_count=3。第一次 `dt=0` 只3→2：当前clip3，内联queued为clip4，tail_count=0，active_count=2。第二次 `dt=0` 只2→1：当前clip4，保留time=.03125、speed=.0625、loop=false及ADDITIVE priority/weight/trans_time=1，active_count=1。再 `dt=0` 不复活旧项，断言：
 
 ```c
 ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 11.0f, 2e-5f);
 ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 5.0f, 2e-5f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.1873655504f, 2e-4f);
-ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.9822902578f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[2], 0.0970662752f, 2e-4f);
+ASSERT_FLOAT_EQ(st.local_rotations[0].e[3], 0.9952779201f, 2e-4f);
 ASSERT_EQ(g_two_active_event_count, 2u);
 ```
 
