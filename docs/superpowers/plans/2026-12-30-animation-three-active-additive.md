@@ -292,7 +292,7 @@ git rev-parse HEAD
 每次只改一处，构建并运行 animation/locomotion/AIM；记录实际 PASS/FAIL及目标断言，随后精确恢复原表达式并确认临时 diff 为0：
 
 1. 保留第三项 additive 激活拒绝：新激活和三项active_count断言 RED。
-2. 第三项从 `state->local_*` seed：未寻址bone1的6/2/identity及neutral输出 RED。
+2. 第三项从 `state->local_*` seed：未寻址bone1的position/scale及neutral输出 RED；另以非identity基层旋转探针取得旋转RED。原identity旋转对该seed变异天然不敏感，只记录PASS不变量。
 3. 三项不归一化或漏乘 `1-p2`：1/7、1/7、5/7及477/56、25/7手算断言 RED。
 4. 第三项 time 不推进：.0625、缺失场景及提升后time断言 RED。
 5. 漏第三项事件：mid、loop-wrap及当前/第二项缺失场景事件 RED。
@@ -300,8 +300,8 @@ git rev-parse HEAD
 7. 提升丢第三项time/speed/loop/priority/weight/trans_time：3→2和2→1 metadata断言 RED；override清零另用不中断探针排除共用恢复回归。
 8. 第三项clip缺失时跳过neutral seed/weight：44/7、15/7和第三项time断言 RED。
 9. no-pose第三项停止或复活：time/priority/active_count/inactive/blend断言 RED。
-10. 接受第四项additive：完整state、pointer/capacity/count和深尾字节原子断言 RED。
-11. 第三项扩容OOM破坏预提交状态：完整state、旧pointer/capacity/count及恢复后成功断言 RED。
+10. 接受第四项additive：完整state、count/active_count和深尾字节原子断言 RED；另以capacity=count探针验证错误路径发生realloc及capacity变化。pointer可能被realloc复用，不把地址移动当作有效kill条件，原pointer保持只记录PASS不变量。
+11. 第三项扩容OOM破坏预提交状态：queued_speed预提交使完整state RED，独立count预提交子变异使tail_count和恢复后成功断言 RED；queued_speed子变异中未触及的pointer/capacity/count及retry保持PASS不变量，不由同一变异强制所有字段失败。
 12. additive_weight/layer_blend顺序或multilayer gate错用：813/112、39/14和基层保持断言 RED。
 13. 零duration产生NaN/Inf或反向dt未使用 `fabs(dt)`：有限性、weight/time和逐帧提升断言 RED。
 
