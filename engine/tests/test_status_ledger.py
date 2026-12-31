@@ -158,6 +158,7 @@ DELIVERED = (
     ('e2516b3f', 'Cry兼容六项活动additive transition'),
     ('ea2c5654', 'Cry兼容七项活动additive transition'),
     ('824ef510', 'Cry兼容八项活动additive transition'),
+    ('c28becc7', 'Cry兼容动画repeat-last-key'),
 )
 OPEN = (
     'editor 的 aspect 接线',

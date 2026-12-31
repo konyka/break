@@ -2334,3 +2334,12 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 
 
 八项活动additive容量修复后证据再生成（2026-12-31）：原始19轮包未改写，历史完整保留在 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`；再生成前current-file验证为 **19 stale-hash findings**。新 `task2-mutations/` 基于 `9f17d121b2a97fc49f5d35f0aca690bd1ff2e606` 和 `g_clips[9]`，`engine/src/animation/animation.c` SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`，`engine/tests/test_animation.c` 为 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`。无 `--only` 过滤重跑19轮（55.02秒）均取得目标RED、CTest exit 8、PASS-control 188/188并精确恢复；当前validator输出 `validated_classes=13 validated_rounds=19 exclusions=9 findings=0`，34项自测（33项负向及1个有效fixture）全部OK。当前证据保留在 `build-animation-eight-active-additive/task2-mutations/`。
+
+
+## 补充（2026-12-31）：只关闭显式 repeat-last-key 子集
+
+`c28becc788c7467df19921cf45e60386f2a32ac3` 只关闭当前动画的repeat-last-key窄缺口：调用方逐层显式opt-in，默认false/0；正向严格越过非循环正duration尾端保持最后key，反向严格越过首端保持第一key并把当前项count锁存为1。恰好端点不锁存，loop优先清count，零/负duration、缺失clip和零speed/dt不虚构完成。普通FIFO与活动transition旧尾端保持，fade-out到零和transition weight=0仍移除；play/stop/FIFO与transition提升/crossfade/locomotion清count而保留配置。公开 `AnimationLayer`/`AnimBlendState` 布局变化要求整体重编译。
+
+七项新测试覆盖API/原子性、正反向与loop、生命周期、FIFO/fade、transition及精确/无效duration。Task 3八类18个有效变异轮均目标RED并精确恢复，覆盖两条FIFO路径、fade释放、transition、play/提升、三种crossfade、两层locomotion、setter/default和边界duration；每轮locomotion/AIM与四个非animation focused CTest均PASS。恢复后直接animation **195/195**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，四文件与Task 2 diff为0，证据在 `build-animation-repeat-last-key/task3-mutations/`。合同-only RED只有缺第103行一个finding；GREEN后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **103 rows + 0 findings**。
+
+本项只有source-derived与unit/CTest证据，未运行完整CTest、sanitizer、fuzz、archive、Task 4或远端门禁。**repeat-last-key已交付；start-after仍开放**。自动flags默认策略、独立per-animation flags、deferred queue、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，Snowflake与QNX边界未改；本项不声称完整CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

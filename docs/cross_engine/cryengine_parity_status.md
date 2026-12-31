@@ -110,6 +110,7 @@
 | Cry兼容六项活动additive transition | `e2516b3f` | `engine/src/animation/animation.c` | `fill_bind_pose(sixth_pos, sixth_rot, sixth_scl, bc);` | `test_animation` |
 | Cry兼容七项活动additive transition | `ea2c5654` | `engine/src/animation/animation.c` | `fill_bind_pose(seventh_pos, seventh_rot, seventh_scl, bc);` | `test_animation` |
 | Cry兼容八项活动additive transition | `824ef510` | `engine/src/animation/animation.c` | `fill_bind_pose(eighth_pos, eighth_rot, eighth_scl, bc);` | `test_animation` |
+| Cry兼容动画repeat-last-key | `c28becc7` | `engine/src/animation/animation.c` | `!L->repeat_last_key &&` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -452,3 +453,10 @@ FIFO告警推送与远端证据补充（2026-12-28）：生产 `9bf9ffd8fe103489
 八项活动additive validation、archive/clean、集成与远端实际状态（2026-12-31）：功能/validation HEAD `d113dae0ba7c8caf0f74c409b2b4ef09fa15fe63` 的七项合同 **7/7**；archive identity `d113dae0ba7c`、注册 **0不记PASS**，clean nested-`r` compat/config **2/2（199.48秒）**。main保留独立Aggregate修复，冲突仅去marker且两section并存，普通merge为 `eac9ddc919ef761e91f7e7eab521a19631525e66`（parents `5dbae806…`、`d113dae0…`）；merged-main **12/12（202.85秒）**、直接 **188/10/5**，普通推送及 `ls-remote`一致。
 
 当前H1权威快照（2026-12-31T13:30:01+08:00，取代先前queued/Windows-in-progress记录）：run `52906597318` 对merge SHA `eac9ddc919ef761e91f7e7eab521a19631525e66` 为 **in_progress / conclusion NONE**，不是PASS或FAIL；28 jobs为 **21 success + 3 skipped + 4 in_progress + 0 failed + 0 cancelled**。四个in-progress为Windows Clang ASan `163793778356`、Windows MinGW GCC `163793778749`、Windows MSVC `163793778803`、Linux GCC TSan `163794391845`。独立Windows `52906597253` 与独立Proton `52907239741` 均为 **completed/success**，但不使H1成为terminal。Snowflake **UNAVAILABLE / NOT RUN**，QUIC **NOT TRIGGERED / NOT RUN**，physical real-GPU acceptance仍开放；WARP/Proton/lavapipe不冒充物理真机PASS。原始一次性快照为 `build-a8additive-task3-logs/steps-4-6/47-current-h1-snapshot.log`，watch timeout不作产品结果，不再启动watch。
+
+
+repeat-last-key 当前交付与 Task 3 证据（2026-12-31）：生产 `c28becc788c7467df19921cf45e60386f2a32ac3` 在 `AnimationLayer` 尾部提供逐层显式 opt-in 的 `repeat_last_key`、`repeat_count` 和 `anim_layer_set_repeat_last_key`，默认 false/0；NULL/越界层原子拒绝，有效设置只写目标层并清count。非循环正duration下，正向严格越过尾端保持最后key、反向严格越过首端保持第一key并锁存count=1；恰好端点不锁存，零/负duration、缺失clip、零speed/dt不虚构完成。loop优先并清count；普通FIFO与活动transition旧尾端保持，fade-out和transition weight=0仍释放。play/stop/FIFO与transition提升/crossfade/locomotion重置count且保留配置，公开定长布局变化要求所有树内及外部调用方整体重编译。
+
+七项新测试覆盖API默认与原子性、正向保持/事件/重播、反向与loop、生命周期、FIFO/fade-out、transition、精确端点及无效duration兼容。Task 3八类共 **18** 个有效行为敏感变异轮均取得命名目标RED，覆盖正反向锁存、loop清理、visible/zero-weight FIFO、三类fade释放、transition旧尾端与weight=0、play/提升、三种crossfade提交、两层locomotion、setter非法输入/跨层写入/默认值、等号端点及零/负duration和缺失clip。每轮构建成功，直接locomotion **10/10**、AIM **5/5**，四个非animation focused CTest均PASS；临时非中断探针只用于跨越早期断言，随后与生产一起恢复。每轮四文件SHA-256均还原，最终直接animation **195/195**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，生产与正式测试相对Task 2 diff为0。证据保留在 `build-animation-repeat-last-key/task3-mutations/`。
+
+稳定anchor `!L->repeat_last_key &&` 的 `git log --reverse -S` 仅返回上述Task 2生产提交。只加入合同tuple后实际exit 1，唯一finding为缺本交付行，输出 **102 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步当前文档后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **103 rows + 0 findings**。本项只有source-derived与unit/CTest证据，未运行完整CTest、sanitizer、fuzz、archive、Task 4门禁或远端验收。**repeat-last-key已交付；start-after仍开放**。Cry非零层自动flags默认策略、独立per-animation flags、deferred queue、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放；Snowflake pin与QNX边界未改，长期goal不complete。

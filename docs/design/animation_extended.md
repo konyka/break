@@ -426,3 +426,12 @@ Task 2十三类共 **19** 个有效行为敏感变异轮均取得目标RED并精
 
 
 八项活动additive容量修复后证据再生成（2026-12-31）：原始19轮包未改写，历史完整保留在 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`；再生成前current-file验证为 **19 stale-hash findings**。新 `task2-mutations/` 基于 `9f17d121b2a97fc49f5d35f0aca690bd1ff2e606` 和 `g_clips[9]`，`engine/src/animation/animation.c` SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`，`engine/tests/test_animation.c` 为 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`。无 `--only` 过滤重跑19轮（55.02秒）均取得目标RED、CTest exit 8、PASS-control 188/188并精确恢复；当前validator输出 `validated_classes=13 validated_rounds=19 exclusions=9 findings=0`，34项自测（33项负向及1个有效fixture）全部OK。当前证据保留在 `build-animation-eight-active-additive/task2-mutations/`。
+
+
+## 补充（2026-12-31）：Cry兼容动画 repeat-last-key
+
+最终生产 `c28becc788c7467df19921cf45e60386f2a32ac3` 在 `AnimationLayer` 尾部新增 `repeat_last_key` 与当前项 `repeat_count`，并公开逐层显式 opt-in setter。默认false/0，非法调用原子拒绝，有效设置隔离各层并清count。非循环正duration仅在实际严格越界时锁存1：正向保持尾key/time=duration，反向保持首key/time=0；恰好端点、零/负duration、缺失clip及零speed/dt不虚构count。loop保持原绕回与事件并清count。repeat配置阻止普通FIFO和活动transition旧尾端移除，fade-out到零及transition weight=0仍按既有原因提升或移除。play/stop/FIFO与transition提升/instant、gradual及跨层覆盖crossfade/locomotion两层均清count且保留配置；公开布局变化要求整体重编译，`g_clips[9]`未变。
+
+七项新测试覆盖上述API、正反向、loop、FIFO/fade、transition、生命周期和精确边界。Task 3八类共18个有效变异轮均行为敏感RED并精确恢复，另以临时非中断探针覆盖三个crossfade提交、两个locomotion层及零/负duration和缺失clip三个独立场景；每轮locomotion/AIM及四个非animation focused CTest保持PASS。恢复后四文件hash与Task 2一致且diff为0，直接animation **195/195**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，证据在 `build-animation-repeat-last-key/task3-mutations/`。合同-only RED仅缺第103行，计数 **102 delivered + 14 open + 32 kept + 9 documents + 1 finding**；GREEN后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **103 rows + 0 findings**。
+
+本项只有source-derived与unit/CTest证据，未执行完整CTest、sanitizer、fuzz、archive、Task 4或远端门禁。**repeat-last-key已交付；start-after仍开放**。延迟激活和deferred queue、Cry自动flags默认策略、独立per-animation flags、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

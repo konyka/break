@@ -2023,3 +2023,10 @@ NetRep peer 持久化要求每个 `.peer` 输出文件名完整容纳于内部 5
 
 
 八项活动additive容量修复后证据再生成（2026-12-31）：原始19轮包未改写，历史完整保留在 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`；再生成前current-file验证为 **19 stale-hash findings**。新 `task2-mutations/` 基于 `9f17d121b2a97fc49f5d35f0aca690bd1ff2e606` 和 `g_clips[9]`，`engine/src/animation/animation.c` SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`，`engine/tests/test_animation.c` 为 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`。无 `--only` 过滤重跑19轮（55.02秒）均取得目标RED、CTest exit 8、PASS-control 188/188并精确恢复；当前validator输出 `validated_classes=13 validated_rounds=19 exclusions=9 findings=0`，34项自测（33项负向及1个有效fixture）全部OK。当前证据保留在 `build-animation-eight-active-additive/task2-mutations/`。
+
+
+**repeat-last-key 当前补充（2026-12-31）：** `c28becc7` 交付逐层显式opt-in的 `repeat_last_key`、当前项 `repeat_count` 和setter，默认false/0。非循环正duration正向严格越过尾端保持最后key、反向严格越过首端保持第一key并锁存1；恰好端点不锁存，loop优先清count，零/负duration、缺失clip、零speed/dt不虚构完成。普通FIFO与活动transition旧尾端保持，fade-out/transition weight=0仍释放；play/stop/提升/crossfade/locomotion清count且保留配置。公开定长布局变化要求所有调用方整体重编译。
+
+`tests/test_animation.c` 新增七项测试，覆盖API/原子性、正反向与loop、生命周期、FIFO/fade、transition和精确边界。Task 3八类共18个有效变异轮均目标RED并精确恢复，覆盖visible/zero-weight FIFO、fade释放、transition、play/提升、三种crossfade、两层locomotion、setter/default及无效duration；每轮locomotion/AIM和四个非animation focused CTest均PASS。恢复后animation **195/195**、locomotion **10/10**、aim **5/5**，focused CTest **5/5 PASS**，四文件与Task 2 diff为0；证据在 `build-animation-repeat-last-key/task3-mutations/`。合同-only RED为 **102 delivered + 14 open + 32 kept + 9 documents + 1 finding**；GREEN后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **103 rows + 0 findings**。
+
+本项只有source-derived与unit/CTest证据，未运行完整CTest、sanitizer、fuzz、archive、Task 4或远端门禁。**repeat-last-key已交付；start-after仍开放**。自动flags、独立per-animation flags、deferred queue、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity仍开放；Snowflake与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

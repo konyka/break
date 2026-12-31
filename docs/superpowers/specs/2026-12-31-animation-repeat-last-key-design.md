@@ -1,7 +1,7 @@
 # Animation Repeat-Last-Key 设计
 
 日期：2026-12-31
-状态：设计已收敛并提交，待实施；交付状态只由后续实测更新。
+状态：当前切片已交付，Task 3 本地变异、合同与文档实测完成；Task 4 完整门禁与远端交付待执行。
 基线：`048c6571f506c1c9d17fe0550c0a764b06cafb52`。
 隔离树：`.worktrees/animation-repeat-last-key`，分支 `animation-repeat-last-key`。
 
@@ -162,7 +162,7 @@ sequenceDiagram
 
 ## 8. 文档、完整门禁与开放边界
 
-交付后同步当前状态文档、`docs/design/animation_extended.md`、相关架构/运行文档及 `test_status_ledger.py`，新增 parity ID `CRY-ANIM-REPEAT-LAST-KEY-001`；目标是第 **103** 个 delivered，14 open、32 kept、9 个合同文档不变。合同-only RED 必须只有缺失的新行，文档 GREEN 后才可记录为 delivered。新行使用生产提交首次引入且当前稳定的源锚点，并由 `git log --reverse -S` 与 `verify_status_ledger.py` 验证。
+交付后已同步当前状态文档、`docs/design/animation_extended.md`、相关架构/运行文档及 `test_status_ledger.py`，新增 parity ID `CRY-ANIM-REPEAT-LAST-KEY-001`；实际为第 **103** 个 delivered，14 open、32 kept、9 个合同文档不变。合同-only RED 只有缺失的新行，文档 GREEN 后记录为 delivered。新行使用生产提交首次引入且当前稳定的 `!L->repeat_last_key &&` 源锚点，并由 `git log --reverse -S` 与 `verify_status_ledger.py` 验证。
 
 完整门禁包括 focused、默认全部目标、未过滤普通 CTest、独立 fuzz、ASan+UBSan+显式 LSan、库级 TSan、七项合同、最终 HEAD archive/clean、独立逐任务与 whole-branch 审查、master 集成复验、普通推送及实际远端收据。普通注册预期保持704、fuzz预期保持37；只写实际结果。archive 注册 0 不计 PASS，skip/cancelled/pending/not triggered 不计通过，WARP/Proton/lavapipe 不冒充物理真实 GPU。
 
@@ -171,3 +171,31 @@ sequenceDiagram
 ## 9. 决策记录
 
 本次沿用用户既定的增量路线和“继续”指令，在自动权限模式下由主代理选择第 1 方案并收敛上述边界；没有额外请求交互，也不将此记录表述为用户对具体字段或测试用例的另行批准。规格自审与后续实现计划均以此合同为唯一范围。
+
+
+## 10. 实施与 Task 3 实测记录（2026-12-31）
+
+Task 1 生产提交为 `d1cf794400fda4c5acea1105af7fe5db46945206`，Task 2 生产提交为 `c28becc788c7467df19921cf45e60386f2a32ac3`。实现保持逐层显式 opt-in、默认 false/0、正反向严格越界锁存、loop 优先、FIFO/transition 旧尾端保持、fade/weight 释放和生命周期清零；两个公开字段要求所有树内及外部调用方整体重编译。`g_clips[9]`、Snowflake pin 和 QNX 边界未改。
+
+七项正式新增测试为：
+
+1. `animation_repeat_last_key_api_defaults_and_atomic_validation`
+2. `animation_repeat_last_key_forward_hold_pose_event_and_replay`
+3. `animation_repeat_last_key_reverse_hold_and_loop_precedence`
+4. `animation_repeat_last_key_play_stop_crossfade_and_locomotion_reset`
+5. `animation_repeat_last_key_fifo_hold_and_fadeout_release`
+6. `animation_repeat_last_key_transition_end_and_zero_weight_release`
+7. `animation_repeat_last_key_exact_end_and_zero_duration_compatibility`
+
+Task 3 完成八类共 **18** 个有效行为敏感变异轮：正向、反向、loop 各一轮；visible/zero-weight FIFO、fade-out successor/no-successor/no-pose 共五轮；transition 旧尾端与 weight=0 两轮；play/提升一轮，三种 crossfade 提交一轮，两个 locomotion 层一轮；setter 非法索引、跨层写入与默认开启三轮；正反向等号端点一轮，零/负 duration 与缺失 clip 一轮。每轮均构建成功，animation 以目标断言 RED/exit 1，focused CTest 以 animation RED/exit 8，直接 locomotion/AIM 及四个非 animation focused CTest 均 PASS。三个 crossfade 提交、两个 locomotion 层和三个无效 duration 场景使用的临时非中断探针已撤除；没有把编译失败、错误 fixture、陈旧 binary、崩溃或任意失败计为证据。
+
+逐轮 mutant diff、原始输出/退出状态、目标 RED/PASS 不变量和四文件恢复 SHA-256 保存在 `build-animation-repeat-last-key/task3-mutations/`。恢复后的四个 hash 与 Task 2 完全一致：
+
+- `animation.h`: `21b93927f5ea4e2d386c719edef2a55be1f49f8de0a39c1dd4e2dd0ab36219ab`
+- `animation.c`: `fee2a79d6ed2c395a23ec84bf936a805047900492856cc22aa8229afb044a329`
+- `anim_locomotion.c`: `1d690201c1ca1b32001e77f77b6f145a42a02dc87abaac8d25d7e67a43796a1c`
+- `test_animation.c`: `95b703083692d138a63649732e37f09f3a710505ef896afb867a5ffc8cc91a99`
+
+最终 protected diff 为 0；重新构建后 animation **195/195**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**。稳定 anchor 的 `git log --reverse -S'!L->repeat_last_key &&'` 仅返回 Task 2 生产提交。只加入合同 tuple 后实际 exit 1，唯一 finding 为缺第 103 行，输出 **102 delivered + 14 open + 32 kept + 9 documents + 1 finding**；文档同步后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git 半 **103 rows + 0 findings**，`git diff --check` 通过。
+
+本切片证据仅为 source-derived 与 unit/CTest；未运行完整 CTest、sanitizer、fuzz、archive、Task 4 或远端门禁。**repeat-last-key 已交付；start-after 仍开放**。自动 flags 默认策略、独立 per-animation flags、deferred queue、动态 Cry 参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity 保持开放。
