@@ -1279,3 +1279,6 @@ Task 1 的执行证据：注册测试顺序运行 **60/60** 通过；三个并�
 `core_app_simulation_intent` 不再使用 prone-first。`029f58c3` 将其 stance 选择改为 **crouch > prone > stand**，对应参考 `FigureOutStance` 的顺序；`OnActionProne` 不清 `ACTION_CROUCH`，所以同时按住返回 CROUCH。该修正与 2026-12-20 的远端视角夹取使用同一姿态顺序，但只改变武器散布的输入，不扩展到姿态状态机、动画、胶囊或网络协议。
 
 TDD 证据：旧生产代码在更正后的 both-held 用例上为 **153 PASS / 1 FAIL**，最小修改后 runtime、weapons、projectile、core_app combat **4/4 PASS**；Clang ASan+UBSan **4/4** 无诊断；完整普通 CTest **619 项 = 615 PASS + 4 个既有条件 SKIP + 0 FAIL**。本切片不预写远端 CI 或完整 CryENGINE parity 结论。
+
+
+八项活动additive容量修复后证据再生成（2026-12-31）：原始19轮包未改写，历史完整保留在 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`；再生成前current-file验证为 **19 stale-hash findings**。新 `task2-mutations/` 基于 `9f17d121b2a97fc49f5d35f0aca690bd1ff2e606` 和 `g_clips[9]`，`engine/src/animation/animation.c` SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`，`engine/tests/test_animation.c` 为 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`。无 `--only` 过滤重跑19轮（55.02秒）均取得目标RED、CTest exit 8、PASS-control 188/188并精确恢复；当前validator输出 `validated_classes=13 validated_rounds=19 exclusions=9 findings=0`，34项自测（33项负向及1个有效fixture）全部OK。当前证据保留在 `build-animation-eight-active-additive/task2-mutations/`。

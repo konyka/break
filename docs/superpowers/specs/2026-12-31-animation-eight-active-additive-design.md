@@ -121,13 +121,13 @@ bone1使用位置6、scale2、90°Z基层姿态，而八个 additive clip 均只
 原第八项 additive 激活拒绝断言迁移为第九项拒绝，保留旧七项 additive、override 激活与所有既有回归。至少实际执行并恢复以下十三类变异：
 
 1. 保留第八项 additive 激活拒绝。
-2. 第八项错误从 `state->local_*` seed；非identity bone1必须取得旋转RED，position/scale同步验证，缺失clip neutral输出另行取得RED，不敏感公开旋转单列PASS不变量。
+2. 第八项错误从 `state->local_*` seed；非identity bone1必须取得旋转RED，position/scale同步验证，缺失clip neutral position/scale必须另行独立取得RED并保留missing-position敏感性要求，不敏感公开旋转单列PASS不变量。
 3. 八项不归一化或漏乘 `1-p7`。
 4. 第八项 time 不推进。
 5. 漏第八项事件。
 6. 一帧连续提升两项或 p1<1 提前提升；中间各阶段active_count/current clip必须RED，最终收敛到第八项单独活动时active_count=1、当前clip=8显式记录为PASS不变量，不要求无区分度的终态RED。
 7. 提升或左移丢第八项 time/speed/loop/priority/weight/trans_time，同时验证override清零不变。
-8. 第八项 clip 缺失时跳过 neutral seed/weight；使用能使position/scale/time区分的transition-drop变异，弱变异的不敏感PASS不冒充RED。
+8. 第八项 clip 缺失时跳过 neutral seed/weight；transition-drop变异必须使缺失第八项scale **3433677545581/1089135283628** 及第八项time RED。缺失neutral position **70015801347759/8713082269024** 的additive-neutral位置贡献为零，是该变异明确的PASS不变量，不得冒充transition-drop RED；其missing-position敏感性仍由第2类的独立state-local-seed变异取得RED。弱变异的不敏感PASS不冒充RED。
 9. no-pose 第八项停止或复活。
 10. 接受第九项 additive；完整state/count/deep-tail必须RED，pointer/capacity等天然不敏感字段单列PASS不变量，强制扩容时以realloc调用和capacity补证。
 11. 第八项扩容 OOM 预提交状态；完整state和独立count/retry子变异取得RED，未触及字段不要求在同一变异中失败。

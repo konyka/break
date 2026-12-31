@@ -283,13 +283,13 @@ git rev-parse HEAD
 每次只改一个概念性缺陷，构建并运行animation/locomotion/AIM，保存mutant diff、目标断言、原始输出和恢复证据：
 
 1. 保留第八项additive激活拒绝：激活和active_count=8 RED。
-2. 第八项从 `state->local_*` seed：非identity bone1的90°Z、position6、scale2 RED；同一变异在第八项clip缺失时取得neutral position/scale RED，主场景全通道TRS和identity旋转等不敏感字段记录PASS不变量。
+2. 第八项从 `state->local_*` seed：非identity bone1的90°Z、position6、scale2 RED；同一变异必须在第八项clip缺失时独立取得neutral position/scale RED，保留missing-position敏感性要求，主场景全通道TRS和identity旋转等不敏感字段记录PASS不变量。
 3. 八项不归一化或漏乘 `1-p7`：107890705/1089135283628等八项权重和157029654930259/8713082269024、2381161824089/272283820907 RED。
 4. 第八项time不推进：.001953125、缺失场景和提升metadata RED。
 5. 漏第八项事件：mid、loop-wrap及当前/第二/第三/第四/第五/第六/第七项缺失事件 RED。
 6. 一帧连续提升两项或p1<1提前提升：中间各阶段active_count和当前clip RED；最终收敛到第八项单独活动时active_count=1、当前clip=8显式记录为PASS不变量，不要求无区分度的终态RED。
 7. 提升/左移丢第八项time/speed/loop/priority/weight/trans_time：各阶段metadata RED；override清零用不中断探针保持PASS。
-8. 第八项clip缺失时跳过neutral seed/weight：以transition-drop变异使70015801347759/8713082269024、3433677545581/1089135283628及第八项time RED；弱变异的不敏感PASS单列。
+8. 第八项clip缺失时跳过neutral seed/weight：以transition-drop变异使3433677545581/1089135283628及第八项time RED；缺失neutral position 70015801347759/8713082269024的additive-neutral位置贡献为零，必须明确记录为PASS不变量，不得要求该变异产生position RED。missing-position敏感性由第2类的独立state-local-seed变异取得RED；弱变异的不敏感PASS单列。
 9. no-pose第八项停止或复活：time/priority/active_count/inactive/blend RED。
 10. 接受第九项additive：完整state、count/active_count和六份深尾字节 RED；强制capacity=count时以realloc调用和capacity补证，未移动pointer记录PASS不变量。
 11. 第八项扩容OOM预提交：完整state和独立count/retry子变异 RED，未触及的pointer/capacity/count等记录PASS不变量，不要求同一变异全字段失败。
