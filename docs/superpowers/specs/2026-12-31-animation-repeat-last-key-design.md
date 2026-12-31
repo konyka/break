@@ -1,0 +1,173 @@
+# Animation Repeat-Last-Key 设计
+
+日期：2026-12-31
+状态：设计已收敛并提交，待实施；交付状态只由后续实测更新。
+基线：`048c6571f506c1c9d17fe0550c0a764b06cafb52`。
+隔离树：`.worktrees/animation-repeat-last-key`，分支 `animation-repeat-last-key`。
+
+## 1. 目标、范围与参考证据
+
+本切片给 Break 的当前动画增加显式 repeat-last-key 能力：非循环正向越过尾端时保持最后 key，反向越过首端时保持第一 key，并把当前项 `repeat_count` 锁存为 1；loop 始终优先并继续绕回。默认关闭，既有调用方、golden 和非循环默认结束行为不变。
+
+本切片只交付当前动画的边界保持、锁存计数以及与现有 FIFO、fade-out、活动 transition 和生命周期的组合。它为实现 start-after 提供必要状态，但**不实现** start-after、延迟激活、独立 per-animation flags、deferred queue 或 Cry 非零层自动补 `CA_REPEAT_LAST_KEY | CA_FADEOUT` 的默认策略，也不声称完整 CryAnimation/CryENGINE parity。
+
+参考为 CryENGINE v3.1.2 Build 1742：
+
+- `SkeletonAnim_Queue.cpp:104-115`：非零层无 loop/repeat 标志时自动补 repeat-last-key 与 fade-out；本切片保留 Break 默认关闭的兼容边界，由调用方显式启用。
+- `SkeletonAnim_BlendMan.cpp:335-339`：loop 清除 repeat-last-key 效果。
+- 同文件 `:353-373`：正向越过归一化尾端后 `repeat_count=1`、不移除并保持 `time=1`。
+- 同文件 `:419-440`：反向越过首端后 `repeat_count=1`、不移除并保持 `time=0`。
+- 同文件 `:443-446`：transition weight 为零仍标记移除，说明 repeat 边界与权重移除是两个条件。
+- 同文件 `:1197-1199,1220-1225,1272-1276`：start-after 依赖前项 repeat count，loop 前项不等待；这些激活规则留到后续切片。
+- `SkeletonAnim_Queue.cpp:676`：新动画初始化 repeat count 为零。
+
+隔离树已实测基线：focused **5/5（0.04秒）**、animation **188/188**、locomotion **10/10**、AIM **5/5**，CTest 注册 **704**。构建使用固定 Snowflake `/home/timeshift/opensource/snowflake-pin` 的 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`；不修改 Snowflake。
+
+## 2. 方案比较
+
+1. **采用：逐层 opt-in setter，加当前项布尔配置和锁存计数。** 复用现有时间推进、采样、事件、FIFO 和 transition；只在当前层边界及移除条件增加门控。改动小，默认行为不变，并为后续 start-after 提供稳定读取点。
+2. 扩展 play/queue flags，并给每个 `AnimQueuedClip` 增加 repeat 元数据。更接近最终完整 flags 模型，但会同时改变多个公开签名、排队布局及活动后继语义，超出本切片，不采用。
+3. 非零层默认自动开启 repeat+fade-out。符合 Cry 默认调用路径，却会破坏 Break 已有非循环测试和调用方，不采用；自动 flags 映射可另行设计迁移。
+
+## 3. 公开合同与兼容性
+
+在 `AnimationLayer` 尾部增加：
+
+```c
+bool repeat_last_key;
+u32 repeat_count;
+```
+
+新增公开函数：
+
+```c
+bool anim_layer_set_repeat_last_key(AnimBlendState *state,
+                                    u32 layer, bool enabled);
+```
+
+- 有效层为 `0..ANIM_MAX_LAYERS-1`。NULL 或越界层返回 `false`，完整 state 不变；有效调用保存逐层配置并清 `repeat_count`，返回 `true`。
+- 初始化默认 `repeat_last_key=false`、`repeat_count=0`。配置像 additive weight 一样属于层策略，play、stop、FIFO/transition 提升和 crossfade 不静默关闭；调用方可显式关闭。
+- `repeat_count` 是当前项的 0/1 锁存状态，不是循环次数，不累计。它只在当前项按播放方向越过有效正 duration 的边界时置 1。
+- `AnimQueuedClip` 不增加字段。活动后继仍走既有 clock；提升为当前项后继承所属层的 repeat 策略，并由 `play_current` 从 count 0 开始。
+- 两个字段改变公开定长 `AnimationLayer`/`AnimBlendState` 布局。树内及外部静态/二进制调用方必须**整体重编译**，不声称旧二进制 ABI 兼容；旧 C 源调用无需手工初始化新字段。
+
+## 4. 分层、状态流与调用时序
+
+```mermaid
+flowchart TB
+    Caller[现有动画调用方] --> Setter[逐层 repeat_last_key setter]
+    Caller --> Play[play / queue / crossfade / locomotion]
+    Setter --> Layer[AnimationLayer 当前项策略与 count]
+    Play --> Layer
+    Layer --> Clock[当前项时间推进与边界锁存]
+    Clock --> Sample[既有 clip 采样与事件]
+    Sample --> Gates{移除原因}
+    Gates -->|repeat 边界且未淡出| Hold[保持首/尾 key 与 FIFO]
+    Gates -->|fade 到零或 transition weight 0| Promote[既有提升或移除]
+    Promote --> Reset[新当前项 count=0]
+    Hold -. 后续独立切片 .-> StartAfter[start-after 读取 count]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Playing: play / promote / crossfade commit\ncount=0
+    Playing --> Playing: loop 正反向绕回\ncount=0
+    Playing --> HeldLast: 非循环正向越过尾端\ntime=duration, count=1
+    Playing --> HeldFirst: 非循环反向越过首端\ntime=0, count=1
+    HeldLast --> HeldLast: 同向继续推进\n保持尾 key 与 count=1
+    HeldFirst --> HeldFirst: 同向继续推进\n保持首 key 与 count=1
+    HeldLast --> Playing: 新 play / 提升 / crossfade\ncount=0
+    HeldFirst --> Playing: 新 play / 提升 / crossfade\ncount=0
+    HeldLast --> Removed: fade 到零 / stop / 无后继移除\ncount=0
+    HeldFirst --> Removed: fade 到零 / stop / 无后继移除\ncount=0
+```
+
+```mermaid
+sequenceDiagram
+    participant Host as 调用方
+    participant Layer as AnimationLayer
+    participant Eval as anim_blend_evaluate
+    participant Queue as FIFO/transition
+    Host->>Layer: set_repeat_last_key(true)
+    Layer->>Layer: enabled=true, count=0
+    Host->>Eval: evaluate(dt)
+    Eval->>Layer: 推进当前 time；loop 优先
+    alt 非循环越过首/尾边界
+        Eval->>Layer: clamp 到首/尾，count=1
+        Eval->>Eval: 触发既有事件并采样首/尾 key
+        Eval->>Queue: repeat 边界不触发结束提升
+    else fade-out 到零或 transition weight==0
+        Eval->>Queue: 保留原提升/移除
+        Queue->>Layer: 新当前项 count=0，或移除后清零
+    end
+```
+
+## 5. 时间、事件与精确边界
+
+时间推进先保留旧值并计算本帧有符号位移 `dt * speed`：
+
+- `looping=true` 时完全复用既有正反向 modulo、事件和绕回逻辑，求值后 `repeat_count=0`；repeat 配置只保留，不覆盖 loop。
+- 非循环且 `duration>0` 时沿用现有 clamp。正向位移使未钳制时间**严格大于** duration，则保持 `time=duration`、置 count 1；反向位移使未钳制时间**严格小于** 0，则保持 `time=0`、置 count 1。
+- 恰好到达 duration 或 0 时先钳制，但对应 Cry 的 `>1` / `<0` 分支尚未发生，count 保持 0；下一次同向推进才锁存 1。测试必须分别覆盖恰好到端点和真实越界，不能用 `>=` / `<=` 偷换参考语义。
+- count 一旦为 1，在当前项后续内部播放和 clamp 中保持；不是每帧重新模拟一次完成。只有本切片明确的新动画、替换、移除或 setter 重置路径清零。
+- `duration<=0`、缺失 clip、零 speed 或零 dt 不虚构 repeat 完成；既有时间、事件和数值行为不改。非有限输入不在本切片新增标准化规则。
+- 首/尾 key 的采样复用当前 `clip_sample`。边界事件沿用 `fire_clip_events` 已有的非循环闭端点规则；越界后重复 clamp 不重复制造新时间区间或端点事件。
+
+## 6. FIFO、fade-out 与活动 transition
+
+### 普通 FIFO
+
+当前项启用 repeat 后，正向到尾不因 `time>=duration` 自动提升普通 FIFO 后继；当前项保持可见，待播项及 tail 保留，count 只在真实越界时锁存。这里用 `repeat_last_key` 阻止“结束移除”，而不是要求 count 已经为 1，从而覆盖恰好到尾的首帧。关闭配置后，下一帧恢复既有结束提升。
+
+非基础层 fade-out 到零是独立移除原因：有待播项时仍按既有顺序提升；无待播项时最后采样后 weight=0、count=0，后续旧 time 冻结。zero-weight/no-pose 路径不得复活旧项，也不得让 repeat 永久卡住 fade-out。
+
+### 活动 transition
+
+`transition_done` 的“旧当前非循环到尾”分支在 repeat 启用时不得单独提升；旧当前与后继仍按原 priority、time、event 和 TRS 规则混合。`transition_weight<=0` 始终保留既有提升，与 Cry 的 weight-zero removal 一致，提升后新当前 count=0。
+
+本切片不实现 start-after，不改变 queued/tail 激活时刻、priority/shaping、八项活动上限或 additive-neutral seed。zero-weight 的当前项仍推进时间与事件；repeat 只挡结束移除，不挡 fade-out/transition-weight 移除。
+
+### 生命周期
+
+- `play_current`：每次新当前从 count 0 开始，覆盖 play、fade-in、FIFO 和 transition 提升；保留层 repeat 配置。
+- `anim_layer_stop`：清 count，保留配置。
+- instant/gradual crossfade 真正提交新 clip，以及覆盖另一层未完成 crossfade 时：替换后的当前 count=0；旧片段在提交前仍按原时钟运行。
+- `anim_loco1d_apply`：两个被覆盖层 count=0，配置保留；不得通过 memcpy/浅拷贝引入新所有权。
+- setter：有效切换清 count；关闭后既有默认行为恢复。
+
+## 7. TDD 与定向变异
+
+先改现有 `engine/tests/test_animation.c`，取得缺 API/字段的编译 RED，再逐组取得行为 RED 后实现最小代码。新增七类测试，均加入现有 `test_animation`，CTest 注册数不变；若无其他测试增减，直接 animation 预期 **195/195**，最终只记录真实输出。
+
+1. **API、默认和原子性**：默认 false/0，全部有效层可设置；NULL、16、17、`UINT32_MAX` 原子拒绝；切换清 count 且配置按层隔离。
+2. **正向保持、采样、事件和重播**：duration 1、位置 0→10、尾端事件；越界后 time=1/count=1/位置10，后续 clamp 不重复尾事件；重新 play 后 count=0、time=0。
+3. **反向与 loop 优先**：负 speed 越过首端后 time=0/count=1/首 key；同层启用 loop 后原正反向 wrap、完整周期事件保持且 count=0。
+4. **普通 FIFO 与 fade-out**：repeat 当前到尾不提前提升，FIFO 元数据保持；关闭后恢复提升。fade-out 到零时有后继仍提升、无后继仍移除，且不复活、不遗留当前 count。
+5. **活动 transition**：较长 transition 中旧项 repeat 到尾不提前提升；旧项 time/count 与第二项独立。priority 到 1、transition weight=0 后仍提升并保留第二项既有 time/speed/loop，新的当前 count=0。
+6. **play/stop/crossfade/locomotion 重置**：所有替换路径 count=0、repeat 配置按合同保留；同层与跨层 gradual/instant crossfade、locomotion 两层均有断言。既有 locomotion 直接测试继续验证旧输出。
+7. **精确端点、零 duration 和默认兼容**：恰好到端点先保持 count 0，下一同向推进置 1；零/负 duration、缺失 clip、零 speed/dt 不虚构 count；未启用 repeat 的旧非循环/FIFO/golden 行为保持。
+
+至少执行并精确恢复以下定向变异；每轮保存 diff、目标断言、直接/CTest 原始退出状态和恢复 hash，不用任意失败代替行为敏感 RED：
+
+1. 忽略正向 repeat 或不锁存 count。
+2. 忽略反向 repeat。
+3. loop 被 repeat 覆盖或绕回后未清 count。
+4. FIFO 仍按旧尾端提升；另一轮让 fade-out 被 repeat 永久阻挡。
+5. transition 旧尾端忽略 repeat；另一轮错误地连 transition weight=0 也阻挡。
+6. play/提升、crossfade、locomotion 分别漏清 count。
+7. setter 接受非法输入、写入其他层或改变默认配置。
+8. 把严格越界误写成等号即锁存，或对零 duration/缺失 clip 虚构 repeat。
+
+天然不敏感字段记录 PASS 不变量；早期断言短路时使用临时不中断探针，并在恢复后确认生产与正式测试 diff 为零。独立 implementer 与 reviewer 分责，Critical/Important 先补 RED 再修复和复审。
+
+## 8. 文档、完整门禁与开放边界
+
+交付后同步当前状态文档、`docs/design/animation_extended.md`、相关架构/运行文档及 `test_status_ledger.py`，新增 parity ID `CRY-ANIM-REPEAT-LAST-KEY-001`；目标是第 **103** 个 delivered，14 open、32 kept、9 个合同文档不变。合同-only RED 必须只有缺失的新行，文档 GREEN 后才可记录为 delivered。新行使用生产提交首次引入且当前稳定的源锚点，并由 `git log --reverse -S` 与 `verify_status_ledger.py` 验证。
+
+完整门禁包括 focused、默认全部目标、未过滤普通 CTest、独立 fuzz、ASan+UBSan+显式 LSan、库级 TSan、七项合同、最终 HEAD archive/clean、独立逐任务与 whole-branch 审查、master 集成复验、普通推送及实际远端收据。普通注册预期保持704、fuzz预期保持37；只写实际结果。archive 注册 0 不计 PASS，skip/cancelled/pending/not triggered 不计通过，WARP/Proton/lavapipe 不冒充物理真实 GPU。
+
+仍开放：Cry 自动 flags 默认策略、start-after、独立 per-animation transition/flags、deferred queue、动态 Cry 参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。QNX 继续暂停且不读取连接信息或凭据，长期 goal 不因此 complete。
+
+## 9. 决策记录
+
+本次沿用用户既定的增量路线和“继续”指令，在自动权限模式下由主代理选择第 1 方案并收敛上述边界；没有额外请求交互，也不将此记录表述为用户对具体字段或测试用例的另行批准。规格自审与后续实现计划均以此合同为唯一范围。
