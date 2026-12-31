@@ -83,7 +83,7 @@ ASSERT_FLOAT_EQ(st.layers[1].queued_tail[5].transition_time, 1.0f, 0.0f);
 
 用六份 `AnimQueuedClip` 深快照和完整state快照验证第九项additive及 `anim_layer_queue_clip` 均原子拒绝，且 `anim_queue_test_realloc_calls()==0`。另建独立 additive 状态，在第七项后强制 `queued_tail_capacity=queued_tail_count`，保存完整state、pointer/capacity/count和五份tail深字节，`anim_queue_test_fail_next_realloc()` 后第八项必须失败且所有快照不变；reset后重试成功并恢复为active_count=8、tail_count=6和capacity8。所有realloc计数局部变量声明为 `usize`。
 
-另建 override 状态，依次接受第二至第九项，确认active_count=9、tail_count=7。先运行直接 `test_animation`，旧实现应在第八项additive处 RED；override和既有七项测试不得被改成迎合实现。早期断言短路时用不中断探针验证未到达子场景。
+另建 override 状态，依次接受第二至第八项，确认active_count=8、tail_count=6；随后对第九项保存完整state和tail深快照并断言继续原子拒绝。先运行直接 `test_animation`，旧实现应在第八项additive处 RED；override和既有七项测试不得被改成迎合实现。早期断言短路时用不中断探针验证未到达子场景。
 
 - [ ] **Step 3: 最小 additive 第八项激活与模式守卫**
 

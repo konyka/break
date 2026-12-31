@@ -31,7 +31,7 @@
 - 激活 guard 改为仅当 additive 且 `queued_tail_count>5u` 时拒绝；既有 OVERRIDE-only 守卫额外接受 `mode==ADDITIVE && queued_tail_count<=5u`。override 原三至八项逻辑不变。
 - 第八项复用 `grow_queued_tail` 后写 tail 5，包含 `clip_index/speed/looping/time/transition_priority/transition_weight/transition_time/transition_active`；初始 time/priority/weight 为0，active=true。
 - 正常 capacity8 时第八项不触发 realloc，pointer/capacity不变。强制 `capacity=count=5` 的扩容 OOM 必须保持完整 state、旧 pointer/capacity/count、内联字段和五份旧 tail 深字节，恢复后可成功并恢复 capacity8。
-- 第九项 additive 在分配前原子拒绝，使用六份旧 tail 的深快照、完整 state 和 realloc 调用数验证；普通 FIFO 冲突规则不变。override 第九项仍成功。
+- 第九项 additive 在分配前原子拒绝，使用六份旧 tail 的深快照、完整 state 和 realloc 调用数验证；普通 FIFO 冲突规则不变。override 第八项仍成功，override 第九项继续按现有上限原子拒绝。
 - `anim_layer_set_mode` 在已有活动 transition 时只允许保持原 mode；公开 API、结构布局和动态 tail 所有权不变。
 
 第八项成功后 active_count=8、tail_count=6；第九项拒绝后仍保持该状态。所有 realloc 计数局部变量使用钩子真实返回类型 `usize`，不得隐式缩窄。
@@ -110,7 +110,7 @@ bone1使用位置6、scale2、90°Z基层姿态，而八个 additive clip 均只
 
 七类正式用例：
 
-1. **激活、正常capacity复用、强制扩容OOM与第九项拒绝**：第八项成功且active_count=8，OOM完整原子，第九项和普通FIFO拒绝，override第九项仍成功。
+1. **激活、正常capacity复用、强制扩容OOM与第九项拒绝**：第八项成功且active_count=8，OOM完整原子，第九项和普通FIFO拒绝；override第八项仍成功而第九项继续拒绝。
 2. **157029654930259/8713082269024、2381161824089/272283820907手算、独立time/TRS/event与提升**：验证weights、位置/scale/nlerp、第八项time/event和8→7→6→5→4→3→2→1元数据。
 3. **当前/第二/第三/第四/第五/第六/第七/第八项缺失使用neutral seed**：分别锁定157029223367439/8713082269024、157028360241799/8713082269024、11215621143331/622363019216、22422470591037/1244726038432、39151534043471/2178270567256、154593267029949/8713082269024、71118649910617/4356541134512、70015801347759/8713082269024及对应scale，验证第八项time/event不被NULL clip阻断。
 4. **zero-weight和预淡出**：不可见时八项继续，no-pose不提前提升、不复活，提升保留淡出状态。
