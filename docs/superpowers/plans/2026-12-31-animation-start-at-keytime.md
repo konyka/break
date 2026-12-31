@@ -272,17 +272,17 @@ python3 engine/tests/test_status_ledger.py \
   2>&1 | tee build-animation-start-at-keytime/task2-ledger-red.log
 ```
 
-预期exit1、唯一finding缺第105行，输出 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**。anchor使用 `engine/src/animation/animation.c` 的 `L->queued_start_at_keytime &&`：
+预期exit1、唯一finding缺第105行，输出 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**。anchor使用 `engine/src/animation/animation.c` 的 `if (L->queued_start_at_keytime) {`：
 
 ```bash
-git log --reverse --format='%H %s' -S'L->queued_start_at_keytime &&' \
+git log --reverse --format='%H %s' -S'if (L->queued_start_at_keytime) {' \
   -- engine/src/animation/animation.c
 ```
 
 - [ ] **Step 3: 文档与合同GREEN**
 
 ```bash
-printf '| Cry兼容动画start-at-keytime后继激活 | `%s` | `engine/src/animation/animation.c` | `L->queued_start_at_keytime &&` | `test_animation` |\n' "$TASK1_SHA8"
+printf '| Cry兼容动画start-at-keytime后继激活 | `%s` | `engine/src/animation/animation.c` | `if (L->queued_start_at_keytime) {` | `test_animation` |\n' "$TASK1_SHA8"
 ```
 
 新增 `CRY-ANIM-START-AT-KEYTIME-001`，只写source-derived + unit/CTest。八份当前文档与规格一致记录：归一化近端比较、精确等于/大步进/反向不命中、后继keytime seek与事件、无repeat time3回退、pending冲突/清理、公开布局整体重编译、六项测试和变异范围。当前边界明确“内联keytime已交付；空层首项seek、tail/通用flags仍开放”，历史原文不改。

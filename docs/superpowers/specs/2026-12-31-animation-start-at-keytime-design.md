@@ -1,7 +1,7 @@
 # Animation Start-At-Keytime 设计
 
 日期：2026-12-31
-状态：设计已收敛并提交，待实施；交付状态只由后续实测更新。
+状态：Task 1生产与Task 2变异、第105行合同及当前文档已交付；Task 3门禁未执行。
 基线：`30c487f909d28e5bb51f4c62cb9c61ccd8d50b65`。
 隔离树：`.worktrees/animation-start-at-keytime`，分支 `animation-start-at-keytime`。
 
@@ -157,3 +157,13 @@ return L->queued_transition_active ||
 ## 9. 决策记录
 
 本次在自动权限下选择内联start-at-keytime而非tail/通用容器，并明确保留严格比较、较大步进漏检及后继keytime seek。没有额外请求交互，也不把此记录写成用户对具体API或测试的另行批准。后续计划、实现与审查以本规格为唯一范围。
+
+## 10. Task 1生产与Task 2实测记录（2026-12-31）
+
+Task 1生产提交为 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`。交付仅覆盖当前项与第一个内联后继：pending计queue_count而不计active_count，priority/event冻结；每次evaluate先物化后继 `queued_time=keytime*queued_duration`，再以 `atnew=L->time/current_duration`、`atold=atnew-0.000001f` 执行严格 `atold<key && atnew>key`。精确等于、大步进和反向不命中；命中后复用活动transition并从keytime位置推进time/event/TRS。无repeat非循环前项到尾按普通FIFO提升并保留time3；pending冲突和活动tail拒绝、play/stop/locomotion清理、ADDITIVE neutral-seed/shaping及旧start-after/no-delay行为保持。公开布局变化要求整体重编译，`g_clips[9]`未变。
+
+六项正式测试为 `animation_start_at_keytime_api_defaults_and_atomic_reject`、`animation_start_at_keytime_exact_activation_seek_events_and_promote`、`animation_start_at_keytime_large_step_and_reverse_do_not_activate`、`animation_start_at_keytime_loop_and_zero_speed_boundaries`、`animation_start_at_keytime_nonrepeat_fallback_preserves_seek`、`animation_start_at_keytime_additive_and_lifecycle`。Task 2执行十类 **24** 个有效变异轮，按类为 **2/2/2/2/2/3/4/3/2/2**：永不/等号激活，大步进/反向crossing，归一化/seek，pending与key前后事件，回退堵死/time清零，计数/守卫/活动tail，play/stop/locomotion清理，start-after/no-delay/pending互斥，loop/零speed，ADDITIVE neutral-seed/shaping。每轮build成功、命名animation RED/exit 1、三项CTest exit 8，locomotion **10/10**和AIM **5/5**保持PASS；逐轮保存diff、原始direct/CTest输出与状态、RED/PASS目标和四文件SHA-256恢复证明。ADDITIVE neutral-seed轮的新keytime六项天然PASS，由既有13个命名ADDITIVE用例取得RED；无效、陈旧binary和编译失败试跑均排除。最终直接animation **207/207**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四文件与Task 1一致，证据在 `build-animation-start-at-keytime/task2-mutations/`。
+
+只加入 `('b2a5a79d', 'Cry兼容动画start-at-keytime后继激活')` 后的合同-only RED实际exit 1，唯一finding为缺第105行，输出 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**。其后误选不存在的 `&&` anchor形式，两半各出现一次literal-not-found finding；根因是文档anchor选择错误，并非生产行为缺失。现统一采用实际稳定条件 `if (L->queued_start_at_keytime) {`，pickaxe仅返回Task 1 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`；更正后树半 **105 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **105 rows + 0 findings**，生产、正式测试、四文件hash和两个validators未改。
+
+当前边界仍为：**内联keytime已交付；空层首项keytime seek、tail链start-after/keytime与通用逐动画flags开放**。idle/move、deferred queue、自动flags默认策略、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake pin与QNX边界未改。Task 3完整门禁、archive/clean、集成、普通推送、CI及独立审查未执行，不预写结果。

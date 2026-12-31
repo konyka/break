@@ -3880,3 +3880,14 @@ core_app、公开C++20 API和core_app locomotion focused均通过，最终focuse
 六项新测试覆盖API/计数、正反向repeat、loop、无repeat回退、ADDITIVE neutral-seed/shaping和清理。Task 2十类 **24** 个有效变异轮均目标RED并精确恢复，每轮build成功、animation exit 1、三项CTest exit 8，locomotion **10/10**与AIM **5/5**保持PASS；逐轮diff、直接/CTest原始输出和状态、PASS不变量及四文件SHA恢复在 `build-animation-start-after/task2-mutations/`。最终直接animation **201/201**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，四文件与Task 1一致。合同-only RED唯一finding为缺第104行，输出 **103 delivered + 14 open + 32 kept + 9 documents + 1 finding**；GREEN后树半 **104 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **104 rows + 0 findings**。
 
 本项只有source-derived与unit/CTest证据，未运行完整CTest、sanitizer、fuzz、archive、Task 3完整门禁、动态Cry参考差分或远端门禁。**内联start-after已交付；tail链start-after和通用逐动画flags仍开放**。start-at-keytime、idle/move flags、deferred queue、自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整parity未交付或NOT RUN；`g_clips[9]`与Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`保持不变，QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-31）：start-at-keytime 的 core_app 整体重编译边界
+
+最终生产 `b2a5a79d97138a0aaab4e2186932bfadf9f75157` 在公开 `AnimationLayer` 尾部增加 `queued_start_at_keytime` 和 `queued_keytime`，提供 `anim_layer_queue_start_at_keytime`。pending后继计queue_count而不计active_count，time/priority/event冻结；帧首物化后继keytime seek，并按前项归一化位置进行严格近端比较。精确等于、大步进和反向不命中；激活后从keytime位置推进time/event/TRS。无repeat非循环前项到尾按既有FIFO提升并保留time3。普通FIFO、即时transition、start-after、重复keytime、fade/mode/crossfade与活动tail冲突均原子拒绝，play/stop/locomotion清理，ADDITIVE复用neutral-seed/shaping，旧start-after与无delay入口不变。
+
+core_app、`test_public_api_cpp20`以及所有树内和外部静态/二进制调用方必须因公开定长布局变化整体重编译；本次最终focused构建已重建这两个本地消费目标。未新增core_app CLI、资产、正式关卡、网络或Snowflake接线，`g_clips[9]`保持不变。
+
+六项新测试覆盖API/计数、严格端点/大步进/反向、后继seek与事件、loop/零speed、无repeat回退、ADDITIVE和清理。Task 2十类 **24** 个有效变异轮均目标RED并精确恢复，每轮build成功、animation exit 1、三项CTest exit 8，locomotion **10/10**与AIM **5/5**保持PASS；逐轮diff、直接/CTest原始输出和状态、PASS不变量及四文件SHA恢复在 `build-animation-start-at-keytime/task2-mutations/`。最终直接animation **207/207**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，四文件与Task 1一致。
+
+合同-only RED唯一finding为缺第105行，输出 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**。其后误选不存在的 `&&` anchor形式，两半各出现一次literal-not-found finding；根因是文档anchor选择错误，并非生产行为缺失。现统一采用实际稳定条件 `if (L->queued_start_at_keytime) {`，pickaxe仅返回Task 1 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`；更正后树半 **105 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **105 rows + 0 findings**，生产、正式测试、四文件hash和两个validators未改。内联keytime已交付；**空层首项seek、tail链和通用逐动画flags仍开放**。idle/move、deferred queue、自动flags默认策略、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity未交付或NOT RUN；Snowflake pin `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

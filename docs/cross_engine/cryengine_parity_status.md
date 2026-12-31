@@ -112,6 +112,7 @@
 | Cry兼容八项活动additive transition | `824ef510` | `engine/src/animation/animation.c` | `fill_bind_pose(eighth_pos, eighth_rot, eighth_scl, bc);` | `test_animation` |
 | Cry兼容动画repeat-last-key | `c28becc7` | `engine/src/animation/animation.c` | `!L->repeat_last_key &&` | `test_animation` |
 | Cry兼容动画start-after后继激活 | `467d227b` | `engine/src/animation/animation.c` | `L->queued_start_after &&` | `test_animation` |
+| Cry兼容动画start-at-keytime后继激活 | `b2a5a79d` | `engine/src/animation/animation.c` | `if (L->queued_start_at_keytime) {` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -500,3 +501,10 @@ start-after远端有界快照（2026-12-31T18:24:58+08:00）：主CI run **52947
 Snowflake job **163928562137** queued且无steps，**NOT RUN**，不预写UNAVAILABLE或PASS。主CI Windows D3D12 **163928563654** 和Steam Deck **163928564813** 零步骤skipped；unavailable-receipt **163928562252** 只记录UNAVAILABLE；native Metal **163928562132** queued，Windows Real GPU placeholder pending。WARP/Proton/lavapipe、placeholder、pending、skipped和UNAVAILABLE不冒充物理真实GPU验收。原始查询为 `step6-main-run-list.json.log`、`step6-windows-run-list.json.log`、`step6-proton-run-list.json.log`、`step6-quic-run-list.json.log`、`step6-main-jobs.json.log`、`step6-windows-jobs.json.log`、`step6-receipt-summary.log` 及对应status。
 
 本receipt提交后的feature/master七项合同与普通推送随后执行，不循环追加其自身CI。最终Task 3独立审查待执行；**内联start-after后继已交付；tail链start-after与通用逐动画flags仍开放**。start-at-keytime、deferred queue、动态Cry参考差分、物理GPU/硬件、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，Snowflake pin不变，长期goal不complete。
+
+
+start-at-keytime 当前交付与 Task 2 证据（2026-12-31）：生产 `b2a5a79d97138a0aaab4e2186932bfadf9f75157` 在 `AnimationLayer` 尾部提供 `queued_start_at_keytime`、归一化 `queued_keytime` 和 `anim_layer_queue_start_at_keytime`。非空层第一个内联后继pending时计queue_count、不计active_count，priority/event冻结；帧首物化后继 `keytime*duration` seek，并执行 `atnew=前项time/前项duration`、`atold=atnew-0.000001f` 的严格 `atold<key && atnew>key` 比较。精确等于、大步进和反向不命中；激活后从keytime位置推进time/event/TRS，无repeat非循环前项到尾按FIFO提升并保留time3。普通FIFO、即时transition、start-after、重复keytime、fade/mode/crossfade和活动tail冲突原子拒绝，play/stop/locomotion清flag/keytime，ADDITIVE复用neutral-seed/shaping，旧start-after/no-delay不变。公开定长布局要求整体重编译，`g_clips[9]`未变。
+
+六项新测试覆盖API/原子拒绝、精确端点/近端激活/seek/event/promote、大步进/反向、loop/零speed、无repeat回退、ADDITIVE及生命周期。Task 2十类共 **24** 个有效变异轮按类为 **2/2/2/2/2/3/4/3/2/2**，每轮build成功、命名animation RED/exit 1、三项CTest exit 8，locomotion **10/10**与AIM **5/5**保持PASS；逐轮保存diff、直接/CTest原始输出和状态、RED/PASS目标及四文件SHA-256恢复证明。最终直接animation **207/207**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，四文件与Task 1一致，证据在 `build-animation-start-at-keytime/task2-mutations/`。
+
+只加入tuple后的合同-only RED实际exit 1，唯一finding为缺第105行，输出 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**。其后误选不存在的 `&&` anchor形式，两半各出现一次literal-not-found finding；根因是文档anchor选择错误，并非生产行为缺失。现统一采用实际稳定条件 `if (L->queued_start_at_keytime) {`，pickaxe仅返回Task 1 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`；更正后树半 **105 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **105 rows + 0 findings**，生产、正式测试、四文件hash和两个validators未改。内联keytime已交付；**空层首项keytime seek、tail链start-after/keytime和通用逐动画flags仍开放**。idle/move、deferred queue、自动flags默认策略、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake pin与QNX边界未改，长期goal不complete。
