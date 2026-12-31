@@ -1,0 +1,174 @@
+# Animation Start-After 设计
+
+日期：2026-12-31
+状态：设计已收敛并提交，待实施；交付状态只由后续实测更新。
+基线：`cf6d927578c611180685d272f29b8831e749c4d5`。
+隔离树：`.worktrees/animation-start-after`，分支 `animation-start-after`。
+
+## 1. 目标与范围
+
+本切片为 Break 增加一个显式 start-after 后继：它先以 pending 状态留在当前项之后，不采样、不推进自己的 clock/priority、不计活动项；当前项 `repeat_count!=0` 或正在 loop 时，后继在下一次 `anim_blend_evaluate` 开始阶段进入既有活动 transition。激活后不再因 repeat_count 清零而退回 pending。
+
+范围只包括当前项与第一个内联后继之间的 start-after transition。既有 `anim_layer_queue_transition` 的无 delay 立即激活、普通 FIFO、repeat-last-key、八项活动窗口和默认行为不变。本切片不实现 tail 链 start-after、通用逐动画 flags、start-at-keytime、idle/move flags、deferred queue 或 Cry 非零层自动 flags 默认策略，也不声称完整 CryAnimation/CryENGINE parity。
+
+参考为 CryENGINE v3.1.2 Build 1742：
+
+- `SkeletonAnim_Queue.cpp:674-676`：新后继 transition priority/weight 与 repeat count 初始化。
+- 同文件 `:729-792`：首项激活，无 delay 后继立即激活，带 start-after 的后继保持未激活。
+- `SkeletonAnim_BlendMan.cpp:58-97,110`：队首激活及每轮先求值 transition flags。
+- 同文件 `:1116-1125`：逐个检查未激活后继及前项 loop、后继 start-after。
+- 同文件 `:1197-1199`：前项 loop 时清除 start-after 等待，避免 FIFO 卡死。
+- 同文件 `:1220-1225`：前项 repeat count 非零时激活后继。
+- 同文件 `:1269-1276`：未激活后继阻断更后项，无 delay 时立即激活；激活项由 `:1119-1120` 保持激活。
+- 同文件 `:180-190,323-373`：flags 求值之后才更新 transition/动画时间，因此本帧刚形成 repeat count 时，后继从下一轮开始激活。
+
+已交付的 repeat-last-key 规格与 `AnimationLayer.repeat_count` 是本切片的直接依赖。隔离树实测基线：focused **5/5（0.04秒）**、animation **195/195**、locomotion **10/10**、AIM **5/5**，CTest 注册 **704**。Snowflake 固定 `/home/timeshift/opensource/snowflake-pin` 的 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，不修改。
+
+## 2. 方案比较
+
+1. **采用：一个内联 pending 标志和专用队列 API。** `queued_start_after` 同时表示“此后继带 start-after 且尚未激活”，激活时清除并设置既有 `queued_transition_active`。无需改变 `AnimQueuedClip` 或 tail，改动和验收边界最小。
+2. 给所有 `AnimQueuedClip` 增加通用 flags、pending/activated 状态并支持 tail 链。更接近完整 Cry flags，但会同时重写多动画激活、提升和公开布局，超出本切片。
+3. 增加逐层 start-after 开关。该开关属于后继而非整个层，会误伤后续动画且难以表达 FIFO 中不同 flags，不采用。
+
+## 3. 公开合同
+
+在 `AnimationLayer` 尾部、`repeat_count` 后增加：
+
+```c
+bool queued_start_after;
+```
+
+新增：
+
+```c
+bool anim_layer_queue_start_after(AnimBlendState *state, u32 layer,
+                                  u32 clip_index, f32 speed, bool loop,
+                                  f32 transition_time);
+```
+
+- 参数和有效模式复用 `anim_layer_queue_transition`：NULL、非法层、非有限 transition time 原子拒绝；支持 OVERRIDE 与 ADDITIVE，保留原 mode、crossfade、no-pose 和已有队列检查。
+- 空层首项复用 play 立即激活，因为 Cry 的队首不能等待不存在的前项；此后 `queued_start_after=false`。
+- 非空且没有冲突时写入内联 queued 元数据：`has_queued_clip=true`、`queued_start_after=true`、`queued_transition_active=false`，clip/speed/loop/trans_time 保存，queued time/priority/weight 从既有零值开始，当前 transition weight 为1。
+- 已存在活动 transition、普通 FIFO/tail 或另一 pending 时，新 start-after 原子拒绝。它不得借既有“活动 tail 追加”分支变成一个立即活动 tail。
+- `anim_layer_queue_count` 继续把 pending 计为一个待播项，因此当前+pending通常为2；`anim_layer_queue_active_count` 只计当前项，pending 自身不算活动项。
+- `AnimQueuedClip` 不变，tail 的既有活动 transition 不变。新字段改变公开 `AnimationLayer`/`AnimBlendState` 定长布局，树内与外部调用方必须整体重编译，不声称旧二进制 ABI 兼容；memset 初始化使默认 flag 为 false。
+
+## 4. 状态机与时序
+
+```mermaid
+flowchart TB
+    Host[调用方] --> API[anim_layer_queue_start_after]
+    API --> Pending[queued_start_after=true\nactive=false, clock=0]
+    Pending --> Eval{下一次 evaluate 开始}
+    Eval -->|前项 looping| Activate[清除 pending\n进入既有活动 transition]
+    Eval -->|前项 repeat_count!=0| Activate
+    Eval -->|其他| Wait[继续 pending\n后继 clock/priority 不推进]
+    Wait --> Eval
+    Activate --> Blend[既有 time/event/TRS/shaping]
+    Blend --> Done[transition weight=0 后提升\n新当前 count=0]
+    Pending -->|无 repeat 的非循环前项结束| First[既有 FIFO 提升/队首激活]
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> Pending: start-after 入队\nactive_count 不含后继
+    Pending --> Pending: 前项未 loop 且 count=0\n后继 clock 保持
+    Pending --> Active: 下一次 evaluate 前项 loop 或 count!=0
+    Pending --> Promoted: 无 repeat 的非循环前项结束移除\n按既有首项路径
+    Active --> Active: 已激活保持，不重新等待
+    Active --> Current: transition weight=0\nplay_current 清 count
+```
+
+```mermaid
+sequenceDiagram
+    participant Host as 调用方
+    participant Layer as AnimationLayer
+    participant Eval as anim_blend_evaluate
+    Host->>Layer: queue_start_after(next, trans_time)
+    Layer->>Layer: pending=true, active=false, queued_time=0
+    Host->>Eval: 前项本帧越过边界
+    Eval->>Layer: repeat_count=1；pending 已在帧首检查过，故仍等待
+    Note over Layer: 后继 clock/event/priority 不推进
+    Host->>Eval: 下一次 evaluate(dt)
+    Eval->>Layer: 帧首看到 count!=0，清 pending、设 active
+    Eval->>Layer: 同一帧推进两项 clock/event/priority 并混合 TRS
+    Note over Layer: 激活后即使 count 清0也不重新等待
+```
+
+## 5. 激活、时间与混合语义
+
+每次 evaluate 的每个层，在既有 `had_pose`、时间推进和 `two_active` 计算之前执行：
+
+```c
+if (L->queued_start_after && (L->looping || L->repeat_count != 0u)) {
+    L->queued_start_after = false;
+    L->queued_transition_active = true;
+}
+```
+
+- 只有 pending 才进入该分支。loop 前项无需 repeat count，避免永远等待；非 loop 前项只有已锁存 count 才触发。
+- 如果本帧才由 repeat-last-key 形成 count，帧首检查时尚未满足，因此本帧仍 pending；下一次 evaluate 才激活。若入队前 count 已为1，下一次 evaluate 直接激活。
+- 激活帧立即进入既有 `two_active` 路径：旧当前与后继各自的 time/event 和 transition priority 从该帧 dt 开始推进，weight 经既有 shaping 归一化，再采样 TRS。pending 期间这些后继字段不推进，也不触发后继事件。
+- 激活后 `queued_start_after=false`，即使随后 repeat setter 清 count，也不重新等待。weight=0 的既有提升仍发生，`play_current` 清当前 repeat count 并保留层 repeat 配置。
+- 旧当前启用 repeat 时，既有旧尾端条件不会提前移除它；loop 前项则按原绕回规则推进，直到 transition weight 完成。
+- 无 repeat 的非循环前项不使用该等待锁存。它到尾时沿用现有普通 FIFO 提升，pending 随 `clear_queued` 清除，后继作为新队首从 time0/count0 开始；这对应 Cry 前项被移除后队首激活的兼容回退，不伪称发生了渐变。
+- duration<=0、零 speed 或其他无法形成 repeat count 的非 loop/repeat 组合会保持 pending；本切片不增加人工超时或虚构完成。
+
+## 6. 冲突、清理与既有行为
+
+新增内部谓词表达“活动或 pending transition”：
+
+```c
+static bool layer_has_transition(const AnimationLayer *L) {
+    return L->queued_transition_active || L->queued_start_after;
+}
+```
+
+以下入口对 pending 采用与活动 transition 相同的冲突规则，所有验证先于写入：
+
+- `anim_layer_queue_clip`、第二个 start-after、即时 `anim_layer_queue_transition`：返回 false。
+- `anim_layer_fade_in` / `anim_layer_fade_out`：返回 false。
+- `anim_layer_set_mode`：不改变 mode。
+- `anim_crossfade`：直接返回，且不得先提交另一层旧 fade。
+
+`play` 与 `stop` 按现有所有权清整个内联/tail 逻辑队列并清 pending；`clear_queued` 统一清 flag。`anim_loco1d_apply` 两个被覆盖层也清 pending，保留动态 tail capacity 和层 repeat 配置。无 repeat 普通 FIFO 提升复用现有 plain-FIFO 分支，不把 pending 当作两项活动混合。
+
+既有 `anim_layer_queue_transition(..., false 语义)` 的函数签名、立即激活、活动 tail 追加和八项上限不变。内部可用一个带 `start_after` 布尔参数的共享实现避免复制校验，但公开旧入口只传 false，新入口只传 true。
+
+## 7. TDD 设计
+
+先修改现有 `test_animation`，取得缺 API/字段的编译 RED，再逐组取得行为 RED 后实现最小代码。新增六项测试并加入现有可执行体，CTest 注册不变；若无其他变化，直接 animation 预期 **201/201**，只记录实际结果。
+
+1. **API、默认、空层首项和原子拒绝**：全部层默认 pending=false；空层首项立即 play。NULL/16/17/UINT32_MAX、NaN/±Inf、活动 transition、普通 FIFO/tail、重复 pending 原子拒绝。pending 与普通 FIFO、即时 transition、fade、mode、crossfade 的冲突及完整 state 不变。
+2. **正向 repeat 激活、冻结 clock、手算混合和完成**：duration1、当前位置4、后继8，repeat=true、trans_time=1。前项越界当帧 count=1但后继仍 pending/time0；下一帧 dt=.25 激活，p=.25、旧/新weight=.9/.1、输出4.4。随后 p=.75 时输出7.6，p=1提升为8且新当前count=0。激活后关闭 repeat 不清 active 或重新等待。
+3. **反向 repeat 激活**：负 speed 从 time=.25 越过首端，当帧仍 pending；下一次 dt=0 激活，active_count=2、queued time/priority=0、pending=false，保持首 key 和既有事件规则。
+4. **loop 防卡死与无 delay 对照**：loop 前项的 start-after 入队先为 pending/active_count1，第一次 evaluate 即激活并推进两项；repeat_count保持0。既有无 delay API 仍在入队时立即 active_count2。
+5. **无 repeat 的非循环回退**：当前 repeat=false，pending 不阻止既有结束提升；后继成为新当前，pending=false、time=0/count=0、active_count=1。零 speed 且 repeat=true 的独立对照持续等待且不伪造激活。
+6. **ADDITIVE 与生命周期**：基层6、当前 delta2、后继 delta4，激活帧 p=.25 时 neutral-seed delta=2.2、公开输出8.2。play/stop/locomotion 清 pending，locomotion 两层 tail capacity/配置不变；旧 additive、override、FIFO 和 golden 回归保持。
+
+至少执行并恢复以下定向变异，每轮保存 diff、原始断言/CTest 状态、目标 RED/PASS 和恢复 hash：
+
+1. repeat count 永远不激活或同帧越界提前激活。
+2. pending 期间错误推进后继 time/priority/event。
+3. loop 前项仍永久等待。
+4. 激活后 repeat count 清零导致重新 pending。
+5. 无 repeat 非循环回退被堵死。
+6. pending 未计入 queue_count 或错误计入 active_count。
+7. pending 未纳入普通 FIFO/fade/mode/crossfade/重复入队原子守卫。
+8. play/stop/locomotion 未清 pending。
+9. start-after 错误追加为立即活动 tail，或改变既有无 delay API。
+10. ADDITIVE 激活后未走 neutral-seed 与既有 shaping。
+
+提前返回处用临时不中断探针；天然不敏感项单列 PASS，不把编译错误、错误 fixture 或任意失败计为有效变异。fresh implementer 与独立 reviewer 分责，Critical/Important 先补 RED 再修复。
+
+## 8. 文档、完整门禁与开放边界
+
+交付后新增 `CRY-ANIM-START-AFTER-001`，目标为第 **104** 个 delivered，14 open、32 kept、9 documents 不变。同步当前状态文档、`animation_extended.md`、相关架构/运行文档和 `test_status_ledger.py`。合同-only RED 必须只有缺失的新行，anchor 必须由本切片生产提交首次引入且当前稳定。日期历史不改写。
+
+完整门禁包括 focused、默认全部目标、未过滤普通 CTest、独立 fuzz、ASan+UBSan+显式 LSan、TSan、七项合同、最终 HEAD archive/clean、独立逐任务和 whole-branch 审查、master 集成复验、普通推送与实际远端收据。注册预期保持704、fuzz预期37，只写实际输出。skip/cancelled/pending/not triggered 不计通过，WARP/Proton/lavapipe 不冒充物理 GPU。
+
+仍开放：tail/通用 flags、start-at-keytime、idle/move flags、deferred queue、自动 flags 默认策略、动态 Cry 参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。QNX 暂停且不读取连接信息或凭据，长期 goal 不因此 complete。
+
+## 9. 决策记录
+
+本次沿用既定增量路线和自动权限，由主代理选择内联 pending 方案并收敛边界；没有额外请求交互，也不把此记录写成用户对具体 API 或测试的另行批准。后续计划、实现和审查均以本规格为唯一范围。
