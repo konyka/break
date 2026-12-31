@@ -195,7 +195,7 @@ if (eighth_clip) {
 /* seventh=99*/ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 71118649910617.0f/4356541134512.0f, 2e-5f);
                 ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 605748646669.0f/77795377402.0f, 2e-5f);
 /* sixth=99  */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 154593267029949.0f/8713082269024.0f, 2e-5f);
-                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 4588295941013.0f/544567641814.0f, 2e-5f);
+                ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 9350619589191.0f/1089135283628.0f, 2e-5f);
 /* fifth=99  */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 39151534043471.0f/2178270567256.0f, 2e-5f);
                 ASSERT_FLOAT_EQ(st.local_scales[0].e[0], 339065926152.0f/38897688701.0f, 2e-5f);
 /* fourth=99 */ ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 22422470591037.0f/1244726038432.0f, 2e-5f);
