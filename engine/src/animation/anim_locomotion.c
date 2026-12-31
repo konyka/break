@@ -84,6 +84,7 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     secondary->queued_transition_time = 0.0f;
     secondary->queued_transition_active = false;
     primary->clip_index = loco->samples[high].clip_index;
+    primary->repeat_count = 0u;
     primary->weight = high_w;
     primary->active = high_w > 0.0f;
     primary->layer_blend = primary->active ? 1.0f : 0.0f;
@@ -91,6 +92,7 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     primary->transition_weight =
         (primary->active || primary->weight > 0.0f) ? 1.0f : 0.0f;
     secondary->clip_index = loco->samples[low].clip_index;
+    secondary->repeat_count = 0u;
     secondary->weight = low_w;
     secondary->active = low_w > 0.0f;
     secondary->layer_blend = secondary->active ? 1.0f : 0.0f;

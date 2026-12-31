@@ -221,6 +221,7 @@ static void play_current(AnimBlendState *state, u32 layer, u32 clip_index,
     L->layer_blend = 1.0f;
     L->layer_blend_time = 0.0f;
     L->transition_weight = 1.0f;
+    L->repeat_count = 0u;
     if (L->weight <= 0.0f) L->weight = 1.0f;
     if (layer >= state->layer_count) state->layer_count = layer + 1;
     /* R351: cancel in-flight crossfade on this layer so fade_done cannot
@@ -528,6 +529,14 @@ void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode) {
     state->layers[layer].mode = mode;
 }
 
+bool anim_layer_set_repeat_last_key(AnimBlendState *state,
+                                    u32 layer, bool enabled) {
+    if (!state || layer >= ANIM_MAX_LAYERS) return false;
+    state->layers[layer].repeat_last_key = enabled;
+    state->layers[layer].repeat_count = 0u;
+    return true;
+}
+
 void anim_layer_stop(AnimBlendState *state, u32 layer) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
     AnimationLayer *L = &state->layers[layer];
@@ -537,6 +546,7 @@ void anim_layer_stop(AnimBlendState *state, u32 layer) {
     L->layer_blend = 0.0f;
     L->layer_blend_time = 0.0f;
     L->transition_weight = 0.0f;
+    L->repeat_count = 0u;
     /* R351: stop must cancel crossfade or fade_done would revive clip_index. */
     if (state->crossfade.active && state->crossfade.layer_index == layer)
         state->crossfade.active = false;
@@ -593,6 +603,7 @@ void anim_crossfade(AnimBlendState *state, u32 layer, u32 new_clip, f32 duration
     if (state->crossfade.active && state->crossfade.layer_index != layer) {
         AnimationLayer *prev = &state->layers[state->crossfade.layer_index];
         prev->clip_index = state->crossfade.to_clip;
+        prev->repeat_count = 0u;
         if (!prev->looping)
             prev->time = 0.0f;
         state->crossfade.active = false;
@@ -608,6 +619,7 @@ void anim_crossfade(AnimBlendState *state, u32 layer, u32 new_clip, f32 duration
          * anim_layer_play, the layer gets full weight if it had none and is
          * counted in layer_count, else anim_blend_evaluate would skip it. */
         L->clip_index = new_clip;
+        L->repeat_count = 0u;
         L->time       = 0.0f;
         L->active     = true;
         if (L->weight <= 0.0f) L->weight = 1.0f;
@@ -653,7 +665,18 @@ static void advance_time_value(f32 *time, f32 speed, bool looping,
 }
 
 static void advance_layer_time(AnimationLayer *L, f32 dt, f32 duration) {
+    f32 previous = L->time;
+    f32 delta = dt * L->speed;
+    f32 unclamped = previous + delta;
     advance_time_value(&L->time, L->speed, L->looping, dt, duration);
+    if (L->looping) {
+        L->repeat_count = 0u;
+    } else if (L->repeat_last_key && duration > 0.0f) {
+        if ((delta > 0.0f && unclamped > duration) ||
+            (delta < 0.0f && unclamped < 0.0f)) {
+            L->repeat_count = 1u;
+        }
+    }
 }
 
 /* R101: Fire animation events whose timestamps fall in [t0, t1).
@@ -1600,6 +1623,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
     if (fade_done) {
         AnimationLayer *L = &state->layers[state->crossfade.layer_index];
         L->clip_index = state->crossfade.to_clip;
+        L->repeat_count = 0u;
         /* R351: align instant crossfade — non-looping layers restart at the
          * to-clip origin. Leaving the from-clip clock made the next
          * advance_layer_time clamp time to to_duration (hard cut to end pose).

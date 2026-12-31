@@ -9,6 +9,7 @@
 #include <core/log.h>
 #include <animation/skeleton.h>
 #include "../src/animation/skeleton_socket.c"
+#include "../src/animation/anim_locomotion.c"
 #include <math.h>
 
 /* RHI stubs for skeleton.c linkage */
@@ -10822,7 +10823,232 @@ TEST(animation_eight_active_shaping_keeps_tiny_current_weight)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_repeat_last_key_api_defaults_and_atomic_validation)
+{
+    AnimBlendState st;
+    AnimBlendState before;
+    anim_blend_state_init(&st, 4u);
+    for (u32 layer = 0u; layer < ANIM_MAX_LAYERS; ++layer) {
+        ASSERT_FALSE(st.layers[layer].repeat_last_key);
+        ASSERT_EQ(st.layers[layer].repeat_count, 0u);
+    }
+    for (u32 layer = 0u; layer < ANIM_MAX_LAYERS; ++layer) {
+        memcpy(&before, &st, sizeof(before));
+        ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, layer, true));
+        ASSERT_TRUE(st.layers[layer].repeat_last_key);
+        ASSERT_EQ(st.layers[layer].repeat_count, 0u);
+        for (u32 other = 0u; other < ANIM_MAX_LAYERS; ++other) {
+            if (other != layer) {
+                ASSERT_TRUE(memcmp(&st.layers[other], &before.layers[other],
+                                   sizeof(st.layers[other])) == 0);
+            }
+        }
+        st.layers[layer].repeat_count = 1u;
+        memcpy(&before, &st, sizeof(before));
+        ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, layer, false));
+        ASSERT_FALSE(st.layers[layer].repeat_last_key);
+        ASSERT_EQ(st.layers[layer].repeat_count, 0u);
+        for (u32 other = 0u; other < ANIM_MAX_LAYERS; ++other) {
+            if (other != layer) {
+                ASSERT_TRUE(memcmp(&st.layers[other], &before.layers[other],
+                                   sizeof(st.layers[other])) == 0);
+            }
+        }
+    }
+    memcpy(&before, &st, sizeof(before));
+    ASSERT_FALSE(anim_layer_set_repeat_last_key(NULL, 0u, true));
+    ASSERT_FALSE(anim_layer_set_repeat_last_key(&st, ANIM_MAX_LAYERS, true));
+    ASSERT_FALSE(anim_layer_set_repeat_last_key(&st, ANIM_MAX_LAYERS + 1u, true));
+    ASSERT_FALSE(anim_layer_set_repeat_last_key(&st, UINT32_MAX, true));
+    ASSERT_TRUE(memcmp(&st, &before, sizeof(st)) == 0);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_repeat_last_key_forward_hold_pose_event_and_replay)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    anim_clip_add_event(&g_clips[0], 1.0f, "repeat_end");
+    g_evt_count = 0;
+    anim_set_event_callback(&st, test_event_cb, NULL);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 0u, true));
+
+    anim_blend_evaluate(&st, 1.25f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 10.0f, 1e-6f);
+    ASSERT_EQ(g_evt_count, 1);
+    ASSERT_STR_EQ(g_evt_name, "repeat_end");
+    anim_blend_evaluate(&st, 0.25f, g_clips, 1u);
+    ASSERT_EQ(g_evt_count, 1);
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 0.0f, 0.0f);
+    ASSERT_TRUE(st.layers[0].repeat_last_key);
+    anim_blend_evaluate(&st, 1.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.0f, 0.0f);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_EQ(g_evt_count, 2);
+    anim_blend_evaluate(&st, 0.25f, g_clips, 1u);
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+    ASSERT_EQ(g_evt_count, 2);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_repeat_last_key_reverse_hold_and_loop_precedence)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    anim_clip_add_event(&g_clips[0], 1.0f, "repeat_end");
+    g_evt_count = 0;
+    anim_set_event_callback(&st, test_event_cb, NULL);
+    anim_layer_play(&st, 0u, 0u, -1.0f, false);
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 0u, true));
+    st.layers[0].time = 0.25f;
+
+    anim_blend_evaluate(&st, 0.5f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 0.0f, 0.0f);
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 0.0f, 1e-6f);
+    ASSERT_EQ(g_evt_count, 0);
+
+    st.layers[0].looping = true;
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+    anim_blend_evaluate(&st, -1.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 0.0f, 0.0f);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_EQ(g_evt_count, 1);
+    ASSERT_STR_EQ(g_evt_name, "repeat_end");
+    anim_blend_evaluate(&st, 1.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 0.0f, 0.0f);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_EQ(g_evt_count, 2);
+    ASSERT_STR_EQ(g_evt_name, "repeat_end");
+    ASSERT_TRUE(st.layers[0].repeat_last_key);
+
+    anim_layer_play(&st, 0u, 0u, -1.0f, false);
+    st.layers[0].time = 0.5f;
+    g_evt_count = 0;
+    anim_blend_evaluate(&st, 0.5f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 0.0f, 0.0f);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    anim_blend_evaluate(&st, 0.25f, g_clips, 1u);
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+    ASSERT_EQ(g_evt_count, 0);
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_repeat_last_key_play_stop_crossfade_and_locomotion_reset)
+{
+    AnimBlendState st;
+
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 0u, true));
+    anim_blend_evaluate(&st, 1.25f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.0f, 0.0f);
+    st.layers[0].repeat_count = 1u;
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_TRUE(st.layers[0].repeat_last_key);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 0u, true));
+    anim_blend_evaluate(&st, 1.25f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.0f, 0.0f);
+    st.layers[0].repeat_count = 1u;
+    anim_layer_stop(&st, 0u);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_TRUE(st.layers[0].repeat_last_key);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 0, 0, 0, 20, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 0u, true));
+    anim_blend_evaluate(&st, 1.25f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.0f, 0.0f);
+    st.layers[0].repeat_count = 1u;
+    anim_crossfade(&st, 0u, 1u, 0.0f);
+    ASSERT_EQ(st.layers[0].clip_index, 1u);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_TRUE(st.layers[0].repeat_last_key);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 0, 0, 0, 20, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 0u, true));
+    anim_blend_evaluate(&st, 1.25f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.0f, 0.0f);
+    st.layers[0].repeat_count = 1u;
+    anim_crossfade(&st, 0u, 1u, 1.0f);
+    anim_blend_evaluate(&st, 0.5f, g_clips, 2u);
+    ASSERT_TRUE(st.crossfade.active);
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+    anim_blend_evaluate(&st, 0.6f, g_clips, 2u);
+    ASSERT_FALSE(st.crossfade.active);
+    ASSERT_EQ(st.layers[0].clip_index, 1u);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_TRUE(st.layers[0].repeat_last_key);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 0, 0, 0, 20, 0, 0);
+    init_translation_clip(&g_clips[2], 0u, 1.0f, 0, 0, 0, 30, 0, 0);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    anim_layer_play(&st, 1u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 0u, true));
+    ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, 1u, true));
+    anim_blend_evaluate(&st, 1.25f, g_clips, 3u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.0f, 0.0f);
+    st.layers[0].repeat_count = 1u;
+    anim_crossfade(&st, 0u, 1u, 1.0f);
+    anim_blend_evaluate(&st, 0.25f, g_clips, 3u);
+    ASSERT_TRUE(st.crossfade.active);
+    ASSERT_EQ(st.layers[0].repeat_count, 1u);
+    anim_crossfade(&st, 1u, 2u, 1.0f);
+    ASSERT_EQ(st.layers[0].clip_index, 1u);
+    ASSERT_EQ(st.layers[0].repeat_count, 0u);
+    ASSERT_TRUE(st.layers[0].repeat_last_key);
+    ASSERT_TRUE(st.layers[1].repeat_last_key);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 1.0f, 0, 0, 0, 10, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 1.0f, 0, 0, 0, 20, 0, 0);
+    AnimLocoSample samples[2] = {{0.0f, 0u}, {4.0f, 1u}};
+    AnimLoco1D loco;
+    ASSERT_TRUE(anim_loco1d_init(&loco, 0u, samples, 2u));
+    for (u32 layer = 0u; layer < 2u; ++layer) {
+        ASSERT_TRUE(anim_layer_set_repeat_last_key(&st, layer, true));
+        st.layers[layer].repeat_count = 1u;
+    }
+    anim_loco1d_apply(&loco, &st, 2.0f);
+    for (u32 layer = 0u; layer < 2u; ++layer) {
+        ASSERT_EQ(st.layers[layer].repeat_count, 0u);
+        ASSERT_TRUE(st.layers[layer].repeat_last_key);
+    }
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(animation_repeat_last_key_api_defaults_and_atomic_validation);
+    RUN_TEST(animation_repeat_last_key_forward_hold_pose_event_and_replay);
+    RUN_TEST(animation_repeat_last_key_reverse_hold_and_loop_precedence);
+    RUN_TEST(animation_repeat_last_key_play_stop_crossfade_and_locomotion_reset);
     RUN_TEST(animation_eight_active_shaping_keeps_tiny_current_weight);
     RUN_TEST(animation_eight_active_missing_eighth_uses_seeded_pose);
     RUN_TEST(animation_eight_active_missing_earlier_still_samples_eighth);

@@ -67,6 +67,8 @@ typedef struct {
     f32           queued_transition_weight;
     f32           queued_transition_time;
     bool          queued_transition_active;
+    bool          repeat_last_key;
+    u32           repeat_count;
 } AnimationLayer;
 
 typedef struct {
@@ -135,6 +137,8 @@ bool anim_layer_fade_out(AnimBlendState *state,
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight);
 bool anim_layer_set_additive_weight(AnimBlendState *state,
                                     u32 layer, f32 weight);
+bool anim_layer_set_repeat_last_key(AnimBlendState *state,
+                                    u32 layer, bool enabled);
 bool anim_layer_set_multilayer_disabled(AnimBlendState *state,
                                         u32 layer, bool disabled);
 void anim_layer_set_bone_mask(AnimBlendState *state, u32 layer, u64 mask);
