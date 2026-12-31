@@ -1,7 +1,7 @@
 # Animation Start-After 设计
 
 日期：2026-12-31
-状态：Task 1生产、Task 2定向变异与合同、Task 3本地完整门禁及whole-branch Ready Yes审查完成；archive/clean、master集成、普通推送与远端收据待执行。
+状态：Task 1生产、Task 2定向变异与合同、Task 3本地完整门禁、whole-branch Ready Yes审查、archive/clean及master首次集成推送完成；有界远端收据已记录，receipt提交后的feature/master合同复验与推送、最终Task 3独立审查待执行。
 基线：`cf6d927578c611180685d272f29b8831e749c4d5`。
 隔离树：`.worktrees/animation-start-after`，分支 `animation-start-after`。
 
@@ -215,3 +215,12 @@ Task 2完成十类共 **24** 个有效行为敏感变异轮：repeat永不/同�
 whole-branch reviewer `agent-1208` 返回 **Ready to merge: Yes**，无Critical/Important。scoped re-review的Minor只涉及上一澄清提交的正向测试时序措辞：repeat在激活后关闭以验证active-once；p=.75帧先采样7.6，再在同帧帧末经既有old-end条件提升；最后 `.25` 只求值已提升后继。本规格与plan已据此修正，不把该场景写成独立p=1 weight-zero证据；共享weight-zero机制仍由已交付 `animation_repeat_last_key_transition_end_and_zero_weight_release` 覆盖，专用start-after weight-zero覆盖继续作为明确证据限制。既有Lua `tmpnam` warning保持parked。
 
 本次仅改文档，四个受保护生产/正式测试文件与Task 1 SHA-256逐项一致，因此24轮变异及恢复hash无需刷新。Snowflake pin不变。archive/clean、master集成、普通推送、远端收据和最终Task 3独立审查仍待执行；tail/通用flags、start-at-keytime、deferred queue、动态参考差分、物理GPU/硬件、QNX、`#326` 和完整parity保持开放，长期goal不complete。
+
+
+## 12. archive/clean、集成与有界远端收据（2026-12-31）
+
+- **archive/clean**：validation HEAD为 `ea005a1a4f924e7099fdf320e2dc95326e76be4e`。无 `.git` archive configure/build identity为 `ea005a1a4f92`，configure/build **5.512/14.393秒**；compat/config注册 **Total Tests: 0，不记PASS**。独立 `--no-hardlinks` clean clone与feature完整SHA一致，nested configure/build **5.230/14.401秒**，compat/config **2/2 PASS**（wrapper **200.823秒**，CTest **200.82秒**）。证据保存在 `build-start-after-task3-logs/` 的 `step4-preflight`、`archive-create`、`archive-configure`、`archive-build`、`archive-register`、`clean-clone`、`clean-identity`、`clean-configure`、`clean-build`、`clean-contracts`、`step4-cleanup` 对应 `.log/.status` 后，仅删除三个固定临时目录。
+- **集成与首次推送**：master从 `cf6d927578c611180685d272f29b8831e749c4d5` fast-forward到 `ea005a1a4f924e7099fdf320e2dc95326e76be4e`。指定五目标构建 **3.146秒**，focused+七项合同 **12/12 PASS**（wrapper **200.974秒**，CTest **200.97秒**），直接animation **201/201（0.012秒）**、locomotion **10/10（0.001秒）**、AIM **5/5（0.001秒）**。普通 `git push origin master` 更新 `cf6d9275..ea005a1a`，`ls-remote`与本地完整SHA一致。日志为同目录 `step5-fetch`、`step5-merge`、`step5-build`、`step5-focused-contracts`、`step5-direct-animation`、`step5-direct-locomotion`、`step5-direct-aim`、`step5-push`、`step5-ls-remote` 对应 `.log/.status`。
+- **主CI单次快照**：2026-12-31T18:24:58+08:00汇总有界查询，不启动watch。主CI run **52947483772** 对上述SHA为 **queued / conclusion NONE**，17个已登记jobs为 **7 in_progress + 5 queued + 5 completed**；按conclusion为 **2 success + 3 skipped + 12 NONE/非终态**，不称PASS或FAIL。独立Windows run **52947483559**、job **163928561909** 为 **in_progress / NONE**；14个登记steps为 **6 success + 1 in_progress + 7 pending**，Build执行中，headless/contracts、WARP、Agility、artifact和Real GPU placeholder均pending。
+- **Snowflake、Proton、QUIC与GPU边界**：Snowflake job **163928562137** 为 **queued且无steps，NOT RUN**，不预写UNAVAILABLE或PASS。独立Proton查询为 `[]`，**NOT TRIGGERED / NOT RUN**；主CI Proton reference job **163928563641** 零步骤skipped。QUIC查询为 `[]`，**NOT TRIGGERED / NOT RUN**。主CI Windows D3D12 **163928563654** 与Steam Deck **163928564813** 零步骤skipped；unavailable-receipt **163928562252** 仅记录UNAVAILABLE；native Metal **163928562132** queued，Windows Real GPU placeholder仍pending。WARP/Proton/lavapipe、placeholder、pending、skipped及UNAVAILABLE均不构成物理真实GPU验收。
+- **原始收据与后续**：`step6-main-run-list.json.log`、`step6-windows-run-list.json.log`、`step6-proton-run-list.json.log`、`step6-quic-run-list.json.log`、`step6-main-jobs.json.log`、`step6-windows-jobs.json.log`、`step6-receipt-summary.log` 及对应status均保存在 `build-start-after-task3-logs/`。本receipt提交后的feature七项合同、master独立复验和普通推送随后执行；不循环等待或追加receipt提交自身CI。最终Task 3独立审查待执行，长期开放边界与Snowflake pin不变，长期goal不complete。
