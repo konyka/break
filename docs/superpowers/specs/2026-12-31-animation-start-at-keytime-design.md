@@ -1,7 +1,7 @@
 # Animation Start-At-Keytime 设计
 
 日期：2026-12-31
-状态：Task 1生产与Task 2变异、第105行合同及当前文档已交付；Task 3门禁未执行。
+状态：Task 1生产、Task 2变异与第105行合同、Task 3本地门禁及whole-branch审查已交付；archive/clean、集成、推送与远端收据待执行。
 基线：`30c487f909d28e5bb51f4c62cb9c61ccd8d50b65`。
 隔离树：`.worktrees/animation-start-at-keytime`，分支 `animation-start-at-keytime`。
 
@@ -166,4 +166,14 @@ Task 1生产提交为 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`。交付仅覆�
 
 只加入 `('b2a5a79d', 'Cry兼容动画start-at-keytime后继激活')` 后的合同-only RED实际exit 1，唯一finding为缺第105行，输出 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**。其后误选不存在的 `&&` anchor形式，两半各出现一次literal-not-found finding；根因是文档anchor选择错误，并非生产行为缺失。现统一采用实际稳定条件 `if (L->queued_start_at_keytime) {`，pickaxe仅返回Task 1 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`；更正后树半 **105 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **105 rows + 0 findings**，生产、正式测试、四文件hash和两个validators未改。
 
-当前边界仍为：**内联keytime已交付；空层首项keytime seek、tail链start-after/keytime与通用逐动画flags开放**。idle/move、deferred queue、自动flags默认策略、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake pin与QNX边界未改。Task 3完整门禁、archive/clean、集成、普通推送、CI及独立审查未执行，不预写结果。
+当前边界仍为：**内联keytime已交付；空层首项keytime seek、tail链start-after/keytime与通用逐动画flags开放**。idle/move、deferred queue、自动flags默认策略、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake pin与QNX边界未改。Task 3 Steps 1–2本地门禁及whole-branch审查已实测，见第11节；archive/clean、集成、普通推送和远端收据待执行，不预写结果。
+
+## 11. Task 3 本地门禁与 whole-branch 审查（2026-12-31）
+
+Clang **23.1.6**，默认/fuzz GCC **16.2.1**，15个记录退出状态均为0。ASan+UBSan配置/五目标构建 **6/21秒**，显式LSan focused **5/5 PASS（CTest 0.11秒）**，直接animation **207/207**、locomotion **10/10**、AIM **5/5**，无sanitizer诊断且未关闭LSan。TSan配置/三目标构建 **6/2秒**，focused **3/3 PASS（CTest 0.07秒）**，无TSan诊断。默认all构建 **80秒**；普通未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（CTest 729.56秒，wrapper 730秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计PASS。独立fuzz配置/显式目标构建 **4/28秒**，fuzz **37/37 PASS（CTest 6.93秒）**；七项合同 **7/7 PASS（CTest 184.51秒）**。
+
+原始日志和退出状态在 `build-keytime-task3-logs/`。关键文件为 `03-asan-ctest.log`、`04-asan-direct-animation.log`、`05-asan-direct-locomotion.log`、`06-asan-direct-aim.log`、`09-tsan-ctest.log`、`10-default-all-build.log`、`11-default-ctest.log`、`14-fuzz-ctest.log`、`15-contracts-ctest.log`；`16-validation-summary.log` 独立复算CTest状态行、direct计数和warning contexts。既有第三方Lua `tmpnam` linker warning为默认all **17行**、fuzz **1行**，不属于新增animation回归。
+
+whole-branch reviewer `agent-1215` 对 `1502be96b4c4bd67357e4e10396affdca01fe52e` 返回 **Ready to merge: Yes**，无Critical/Important；严格反向fixture与更正后的第105行anchor均获接受。唯一Minor为已确认pre-existing的Lua `tmpnam` warning，继续作为third-party cleanup parked。完整审查保存在 `.superpowers/sdd/2026-12-31-animation-start-at-keytime/whole-branch-review.md`。
+
+archive/clean、master集成、普通推送、远端收据和最终Task 3独立审查待执行。空层首项keytime seek、tail/通用flags、idle/move、deferred queue、动态参考差分、物理GPU/硬件、QNX、`#326` 和完整parity继续开放，Snowflake pin不变，长期goal不complete。
