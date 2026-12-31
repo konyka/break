@@ -210,3 +210,14 @@ Clang **23.1.6** 上实际完成：ASan+UBSan配置/构建 **5/23秒**，显式L
 独立whole-branch reviewer `agent-1201` 初审 verdict 为 **With fixes**：没有生产代码正确性问题，唯一Important是Task 1–3持久独立审查记录缺失。controller已保存 `task-1-independent-review.md`、`task-2-independent-review.md`、`task-3-independent-review.md`，并向三份implementer报告追加匹配addenda。SDD ledger记录实际独立门禁为controller-dispatched `agent-1195`（Task 1）、`agent-1197`（Task 2）、`agent-1199`（Task 3），均spec compliant / Approved；implementer-session self-review不构成这些独立门禁。同一 `agent-1201` scoped re-review确认所有findings已解决、无新增破坏，ledger记录无剩余Critical/Important/Minor产品finding；修正未改生产或正式测试。
 
 本提交只记录本地门禁与审查结论；archive/clean、master集成、普通推送和远端收据尚待实际执行，不作预先通过声明。**repeat-last-key已交付；start-after仍开放**。自动flags默认策略、独立per-animation flags、deferred queue、动态Cry参考差分、物理真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，长期goal不complete。
+
+
+## 12. archive/clean、集成与远端实际收据（2026-12-31）
+
+validation/功能HEAD `713a785444857eeb9a6100f498293f54cfc2639c` 的无 `.git` archive configure/build identity为 `713a78544485`，compat/config注册 **Total Tests: 0，不记PASS**；独立 `--no-hardlinks` clean clone完整SHA一致，nested-`r` identity相同，compat/config **2/2 PASS（CTest 199.59秒）**。目录创建证明与日志保存后仅删除三个固定临时目录。master从 `048c6571f506c1c9d17fe0550c0a764b06cafb52` fast-forward到该HEAD，指定目标构建 **3秒**，focused+七项合同 **12/12 PASS（CTest 200.66秒）**，直接animation **195/195**、locomotion **10/10**、AIM **5/5**。普通 `git push origin master` 更新 `048c6571..713a7854`，`ls-remote`完整SHA与本地一致，未rebase或强推。证据在 `build-rlk-task4-logs/19-step4-preflight.log` 至 `41-master-ls-remote.log`。
+
+2026-12-31T15:59:31+08:00只汇总一次有界远端快照，不启动watch。主CI run `52927365764` 为 **queued / conclusion空**；28 jobs精确 **7 completed + 19 in_progress + 2 queued**，按conclusion为 **4 success + 3 skipped + 21空/非终态**，不称全绿。独立Windows run `52927365673`、job `163861599120` 为 **in_progress / conclusion空**；14个已登记steps为 **6 success + 1 in_progress + 7 pending**，Build正在执行，headless/contracts、WARP、Agility、artifact及Real GPU placeholder均pending，未记PASS。
+
+Proton对本SHA查询为 `[]`，**NOT TRIGGERED / NOT RUN**；主CI Proton reference `163861601756` 零步骤skipped。Snowflake job `163861599650` 虽completed/success，实质Snowflake checkout、依赖、configure/build、测试和fuzz全skipped，仅UNAVAILABLE boundary成功，**UNAVAILABLE / NOT RUN**。QUIC查询 `[]`，**NOT TRIGGERED / NOT RUN**。主CI Windows D3D12 `163861601556` 与Steam Deck `163861602051` 零步骤skipped；unavailable-receipt `163861599675` 只记录UNAVAILABLE。native Metal `163861599688` 仍in_progress且device contract pending；lavapipe `163861947604` 和benchmark `163861947660` 仍in_progress且属软件渲染。WARP/Proton/lavapipe、placeholder和pending均不构成物理真实GPU验收。原始JSON及汇总为 `42-remote-run-list.json.log` 至 `47-remote-receipt-summary.log`。
+
+本纯收据提交自身CI不循环追加。**repeat-last-key已交付；start-after仍开放**。自动flags默认策略、独立per-animation flags、deferred queue、动态Cry参考差分、物理真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，Snowflake pin不变，长期goal不complete。
