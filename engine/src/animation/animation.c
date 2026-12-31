@@ -144,6 +144,8 @@ static void clear_queued(AnimationLayer *L) {
     L->queued_transition_time = 0.0f;
     L->queued_transition_active = false;
     L->queued_start_after = false;
+    L->queued_start_at_keytime = false;
+    L->queued_keytime = 0.0f;
 }
 
 static bool grow_queued_tail(AnimationLayer *L) {
@@ -170,7 +172,8 @@ static bool layer_has_current(const AnimationLayer *L) {
 }
 
 static bool layer_has_transition(const AnimationLayer *L) {
-    return L->queued_transition_active || L->queued_start_after;
+    return L->queued_transition_active || L->queued_start_after ||
+           L->queued_start_at_keytime;
 }
 
 static bool layer_has_queued(const AnimationLayer *L) {
@@ -271,11 +274,15 @@ u32 anim_layer_queue_active_count(const AnimBlendState *state, u32 layer) {
 
 static bool queue_transition_impl(AnimBlendState *state, u32 layer,
                                   u32 clip_index, f32 speed, bool loop,
-                                  f32 transition_time, bool start_after) {
-    if (!state || layer >= ANIM_MAX_LAYERS || !isfinite(transition_time))
+                                  f32 transition_time, bool start_after,
+                                  bool start_at_keytime, f32 key_time) {
+    if (!state || layer >= ANIM_MAX_LAYERS || !isfinite(transition_time) ||
+        !isfinite(key_time) || key_time < 0.0f || key_time > 1.0f)
         return false;
     AnimationLayer *L = &state->layers[layer];
-    if (start_after && L->queued_transition_active) return false;
+    if (start_at_keytime && !layer_has_current(L)) return false;
+    if ((start_after || start_at_keytime) && L->queued_transition_active)
+        return false;
     if (L->queued_transition_active) {
         if (L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count > 5u) return false;
         if (L->queued_tail_count > 5u ||
@@ -325,7 +332,9 @@ static bool queue_transition_impl(AnimBlendState *state, u32 layer,
     L->queued_transition_weight = 0.0f;
     L->queued_transition_time = transition_time;
     L->queued_start_after = start_after;
-    L->queued_transition_active = !start_after;
+    L->queued_start_at_keytime = start_at_keytime;
+    L->queued_keytime = key_time;
+    L->queued_transition_active = !(start_after || start_at_keytime);
     L->transition_weight = 1.0f;
     return true;
 }
@@ -334,14 +343,21 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
                                  u32 clip_index, f32 speed, bool loop,
                                  f32 transition_time) {
     return queue_transition_impl(state, layer, clip_index, speed, loop,
-                                 transition_time, false);
+                                 transition_time, false, false, 0.0f);
 }
 
 bool anim_layer_queue_start_after(AnimBlendState *state, u32 layer,
                                   u32 clip_index, f32 speed, bool loop,
                                   f32 transition_time) {
     return queue_transition_impl(state, layer, clip_index, speed, loop,
-                                 transition_time, true);
+                                 transition_time, true, false, 0.0f);
+}
+
+bool anim_layer_queue_start_at_keytime(AnimBlendState *state, u32 layer,
+                                       u32 clip_index, f32 speed, bool loop,
+                                       f32 transition_time, f32 key_time) {
+    return queue_transition_impl(state, layer, clip_index, speed, loop,
+                                 transition_time, false, true, key_time);
 }
 
 bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
@@ -380,6 +396,8 @@ static void promote_queued(AnimBlendState *state, u32 layer) {
     u32 clip = L->queued_clip_index;
     f32 speed = L->queued_speed;
     bool loop = L->queued_looping;
+    bool start_at_keytime = L->queued_start_at_keytime;
+    f32 start_time = L->queued_time;
     if (L->queued_transition_active && L->queued_tail_count > 0u &&
         L->queued_tail[0].transition_active) {
         AnimQueuedClip third = L->queued_tail[0];
@@ -490,6 +508,7 @@ static void promote_queued(AnimBlendState *state, u32 layer) {
         clear_queued(L);
     }
     play_current(state, layer, clip, speed, loop);
+    if (start_at_keytime) L->time = start_time;
 }
 
 void anim_layer_set_weight(AnimBlendState *state, u32 layer, f32 weight) {
@@ -1043,6 +1062,20 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
 
     for (u32 li = 0; li < state->layer_count && li < ANIM_MAX_LAYERS; li++) {
         AnimationLayer *L = &state->layers[li];
+        if (L->queued_start_at_keytime) {
+            const AnimClip *queued = clip_at(clips, clip_count, L->queued_clip_index);
+            if (queued && queued->duration > 0.0f)
+                L->queued_time = L->queued_keytime * queued->duration;
+            const AnimClip *current = clip_at(clips, clip_count, L->clip_index);
+            if (current && current->duration > 0.0f) {
+                f32 atnew = L->time / current->duration;
+                f32 atold = atnew - 0.000001f;
+                if (atold < L->queued_keytime && atnew > L->queued_keytime) {
+                    L->queued_start_at_keytime = false;
+                    L->queued_transition_active = true;
+                }
+            }
+        }
         if (L->queued_start_after && (L->looping || L->repeat_count != 0u)) {
             L->queued_start_after = false;
             L->queued_transition_active = true;
