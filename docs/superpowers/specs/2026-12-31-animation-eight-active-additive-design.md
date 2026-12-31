@@ -147,3 +147,12 @@ bone1使用位置6、scale2、90°Z基层姿态，而八个 additive clip 均只
 新交付行使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `fill_bind_pose(eighth_pos, eighth_rot, eighth_scl, bc);` 作为当前源锚点，避免后续修改激活上限时失效。既有两至七项 additive 行继续使用当前稳定anchor，不再修改激活上限相关历史字面量。合同-only RED必须只有缺失第102行，不得修改验证器或借用历史提交。
 
 仍开放：复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+
+## 9. 本地实施验证与审查记录（2026-12-31）
+
+本切片已完成本地Phase A及所指派审查修正：ASan+UBSan+显式LSan **5/5**、TSan **3/3**、直接animation/locomotion/AIM **187/10/5**；默认all成功，普通CTest **704 = 700 PASS + 4 SKIP + 0 FAIL**，fuzz **37/37**、七项合同 **7/7**。whole-branch初审为 **With fixes**；测试fixture容量提交 `9f17d121b2a97fc49f5d35f0aca690bd1ff2e606` 与证据再生成提交 `f24b32898c0125ca66b7954396881914ae609e54` 均经scoped review接受，最终无Critical/Important。
+
+原始证据历史保留在 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`，并保留其 **19 stale-hash findings** RED。修正基线的两文件SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`（`animation.c`）和 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`（`test_animation.c`）。全部19轮已在该基线重新执行，hardened validator实测 **13 classes + 19 rounds + 9 exclusions + 0 findings**，34项测试全部通过。class 12的PASS仅限bone1 position/scale；c04只保留setup-failure而非虚构restoration record；class 8要求scale/time RED、missing-position为PASS并继续由class 2独立举证。
+
+既有第三方Lua `tmpnam` linker warning清单为默认all **17行**、fuzz **1行**。本节只记录已执行的本地与独立审查证据；archive/clean、main集成、普通推送和实际远端收据按后续实测追加，不据此关闭复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、物理真实GPU、多平台实体机、QNX、`#326` 或完整CryAnimation/CryENGINE parity。
