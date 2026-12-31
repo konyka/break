@@ -1,7 +1,7 @@
 # Animation 七项活动 Additive Transition 设计
 
 日期：2026-12-31
-状态：设计已收敛，按既定增量路线进入 TDD 计划；实施与交付状态由后续实测更新。
+状态：已实施；独立whole-branch审查为 Ready to merge Yes、无Critical/Important；本地Phase A与强化证据验证完成，archive/clean、合并及远端收据按后续实测更新。
 基线：`2c1a67bc9c7e8c8eb702a97c5857fc711bd653ae`。
 
 ## 1. 目标与参考证据
@@ -124,7 +124,7 @@ bone1使用位置6、scale2、90°Z基层姿态，而七个 additive clip 均只
 5. 漏第七项事件。
 6. 一帧连续提升两项或 p1<1 提前提升；中间各阶段active_count/current clip必须RED，最终收敛到第七项单独活动时active_count=1、当前clip=7显式记录为PASS不变量，不要求无区分度的终态RED。
 7. 提升或左移丢第七项 time/speed/loop/priority/weight/trans_time，同时验证override清零不变。
-8. 第七项 clip 缺失时跳过 neutral seed/weight；使用能使position/scale/time区分的transition-drop变异，弱变异的不敏感PASS不冒充RED。
+8. 第七项 clip 缺失时跳过 neutral seed/weight；使用能使position/scale/time区分的transition-drop变异，弱变异的不敏感PASS不冒充RED。单独命名的position-only PASS exclusion保持；zero-weight-only试跑必须如实记录position PASS、scale RED（`diff=0.399382`）和seventh_time RED，不得称为position/scale-insensitive，且不另计有效轮。
 9. no-pose 第七项停止或复活。
 10. 接受第八项 additive；完整state/count/deep-tail必须RED，pointer/capacity等天然不敏感字段单列PASS不变量，强制扩容时以realloc调用和capacity补证。
 11. 第七项扩容 OOM 预提交状态；完整state和独立count/retry子变异取得RED，未触及字段不要求在同一变异中失败。
@@ -133,7 +133,7 @@ bone1使用位置6、scale2、90°Z基层姿态，而七个 additive clip 均只
 
 每次只改一个概念性缺陷，先取得目标RED再精确恢复；早期断言短路时增加不中断探针。对当前变异数学或实现上不敏感的断言明确记录为PASS不变量，不能计入RED，也不得为追求全字段失败引入无效setup或危险探针。逐轮日志保留到独立审查完成，无效探针不计证据。
 
-验证器必须显式声明预期的十三类与每轮唯一名称，按实际集合计算类数和轮数；缺失、重复或未知round均失败。排除探针使用独立名称清单，不能拿硬编码的13或任意round总数代替证据审查。每轮还要求精确CTest状态8、manifest对应的animation计数、locomotion/AIM PASS、精确两文件hash集合以及PASS-control恢复/hash一致性，并为这些条件编写负向自测。
+验证器必须显式声明预期的十三类与每轮唯一名称，按实际集合计算类数和轮数；缺失、重复或未知round均失败。排除探针使用独立名称清单，不能拿硬编码的13或任意round总数代替证据审查。每轮还要求精确CTest状态8、manifest对应的animation计数、locomotion/AIM PASS、精确两文件hash集合以及PASS-control恢复/hash一致性，并为这些条件编写负向自测。每个RED round的 `target_patterns` 必须是非空list且每项为非空string，每个PASS invariant的 `patterns` 同样有效；每份build/direct/CTest/PASS-control原始日志必须恰好含一个 `EXIT_STATUS` 并与对应status.json字段一致。空/错误类型list、空字符串、缺失/重复raw status及raw/status mismatch必须有负向自测。
 
 ## 8. 合同、文档与开放边界
 
@@ -144,3 +144,12 @@ bone1使用位置6、scale2、90°Z基层姿态，而七个 additive clip 均只
 新交付行使用生产提交首次引入的 `engine/src/animation/animation.c` 中 `fill_bind_pose(seventh_pos, seventh_rot, seventh_scl, bc);` 作为当前源锚点，避免下一切片修改激活上限时失效。既有两至六项 additive 行继续使用当前稳定anchor，不再修改激活上限相关历史字面量。合同-only RED必须只有缺失第101行，不得修改验证器或借用历史提交。
 
 仍开放：八项 additive 活动、复杂 flags、fade/crossfade 完整组合、deferred queue、repeat/start-after、动态参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity。网络与 Snowflake pin 不修改，QNX 暂停且不读取连接凭据，长期 goal 不因此 complete。
+
+
+## 9. 实施、独立审查与本地验证收据
+
+实际Phase A在 `2e917cbed8b0ae3452c68853c68770fddde19317` 完成：Clang **23.1.6**，ASan+UBSan+显式LSan **5/5**、TSan **3/3**，直接animation/locomotion/AIM **180/180、10/10、5/5**，无sanitizer诊断；默认all构建成功，完整 **704 = 700 PASS + 4 SKIP + 0 FAIL**，fuzz **37/37**，七项合同 **7/7**。精确配置、构建和测试耗时见 `.superpowers/sdd/2026-12-31-animation-seven-active-additive/task-3-report.md` 与 `build-a7additive-task3-logs/phase-a/`。
+
+独立whole-branch审查在同一HEAD给出 **Ready to merge Yes**、无Critical/Important。非阻塞建议已落地：zero-weight-only如实记录position PASS、scale RED（`diff=0.399382`）和seventh_time RED，position-only PASS exclusion及有效transition-drop RED轮保持；强化验证器实测 **13 classes + 23 rounds + 1 exclusion + 8 PASS-invariant groups、0 findings**，新12项自测先RED，最终 **36个负向自测PASS**，24个条目的240份原始exit status均与status.json一致。既有Lua `tmpnam` warning为默认all **17行**、fuzz **1行**；新增compiler诊断 **0**、sanitizer诊断 **0**。
+
+本节只记录已执行的本地与审查证据。精确validation HEAD、archive/clean、主工作树集成、普通推送及远端run/job/step状态由后续实测追加；§8全部开放边界继续保持。
