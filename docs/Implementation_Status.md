@@ -19296,3 +19296,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **runner修正**：`finally` 恢复两文件后实测SHA-256，将实测值写入独立 `restoration.json`，再同步到本轮 `status.json`；既有19轮也按当前受保护文件实测hash同步，不再以赋值代替测量。
 - **validator修正**：每轮必须存在实际 `restoration.json`；顶层仅允许name/restored_hashes/matches_baseline，name必须对应当前轮，flag必须为 `true`。restored_hashes必须精确包含两个受保护文件、逐项等于baseline及status，并由validator重新计算当前两文件hash进行比对。缺失、损坏、部分键、额外键、错误轮名、错误hash、false和当前文件漂移均产生finding。
 - **TDD与实测**：先新增8个直接删除/破坏实际记录且保持 `status.json` 字节不变的负向用例，旧validator返回空findings而全部失败；实现后自测 **33/33 PASS（32负向+1有效fixture）**。既有19轮actual/status/current三方hash一致，真实validator输出 **validated_classes=13 validated_rounds=19 exclusions=9 findings=0**。生产与Task 1正式测试未修改，focused/direct/registration、102行树半/Git半及 `git diff --check` 均复验通过。
+
+
+## 八项活动additive空恢复记录拒绝修正（2026-12-31，fix 2/5）
+
+- **问题**：fix 1/5的 `_validate_restoration` 在 `_read_json` 返回空对象时提前return，因此字面 `{}` 能在status和当前文件不变时绕过全部必需键与hash检查。
+- **TDD**：新增 `test_empty_actual_restoration_record`，仅把实际 `restoration.json` 写成 `{}` 并保持 `status.json` 字节不变。修正前该用例得到空findings并失败，其余33项保持通过。
+- **修正**：`_read_json` 对空JSON对象显式记finding；`_validate_restoration` 不再提前return，空对象、缺文件和缺少精确两文件键的记录继续进入顶层键、轮名、flag、hash和当前文件检查，确保fail closed。
+- **结果**：保留原33项自测并新增空对象用例，最终 **34/34 PASS（33负向+1有效fixture）**；19个真实记录及当前两文件hash复验 **validated_classes=13 validated_rounds=19 exclusions=9 findings=0**。生产和Task 1正式测试未改，102行树半/Git半均0 findings，`git diff --check` 通过。
