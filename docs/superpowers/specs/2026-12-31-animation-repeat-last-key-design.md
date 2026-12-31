@@ -199,3 +199,14 @@ Task 3 完成八类共 **18** 个有效行为敏感变异轮：正向、反向�
 最终 protected diff 为 0；重新构建后 animation **195/195**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**。稳定 anchor 的 `git log --reverse -S'!L->repeat_last_key &&'` 仅返回 Task 2 生产提交。只加入合同 tuple 后实际 exit 1，唯一 finding 为缺第 103 行，输出 **102 delivered + 14 open + 32 kept + 9 documents + 1 finding**；文档同步后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git 半 **103 rows + 0 findings**，`git diff --check` 通过。
 
 本切片证据仅为 source-derived 与 unit/CTest；未运行完整 CTest、sanitizer、fuzz、archive、Task 4 或远端门禁。**repeat-last-key 已交付；start-after 仍开放**。自动 flags 默认策略、独立 per-animation flags、deferred queue、动态 Cry 参考差分、真实 GPU、多平台实体机、QNX、`#326` 和完整 CryAnimation/CryENGINE parity 保持开放。
+
+
+## 11. Task 4本地门禁与whole-branch审查记录（2026-12-31）
+
+Clang **23.1.6** 上实际完成：ASan+UBSan配置/构建 **5/23秒**，显式LSan focused **5/5 PASS（CTest 0.12秒）**，直接animation **195/195**、locomotion **10/10**、AIM **5/5**；TSan配置/构建 **5/1秒**，focused **3/3 PASS（CTest 0.07秒）**，均无sanitizer诊断且未关闭LSan。默认all构建 **83秒**；普通未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL（CTest 722.02秒）**。独立fuzz配置/显式目标构建 **5/28秒**，fuzz **37/37 PASS（CTest 6.62秒）**；七项合同 **7/7 PASS（CTest 202.77秒）**。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，未计PASS。
+
+原始日志在 `build-rlk-task4-logs/`。focused/direct证据为 `03-asan-focused-ctest.log`、`04-asan-direct-animation.log`、`05-asan-direct-locomotion.log`、`06-asan-direct-aim.log`、`09-tsan-focused-ctest.log`；默认all、未过滤CTest、fuzz及七项合同分别为 `10-default-all-build.log`、`11-default-unfiltered-ctest.log`、`14-fuzz-ctest.log`、`15-contracts-ctest.log`。configure/build、精确命令、起止时间及退出状态保存在同目录其余编号日志。
+
+独立whole-branch reviewer `agent-1201` 初审 verdict 为 **With fixes**：没有生产代码正确性问题，唯一Important是Task 1–3持久独立审查记录缺失。controller已保存 `task-1-independent-review.md`、`task-2-independent-review.md`、`task-3-independent-review.md`，并向三份implementer报告追加匹配addenda。SDD ledger记录实际独立门禁为controller-dispatched `agent-1195`（Task 1）、`agent-1197`（Task 2）、`agent-1199`（Task 3），均spec compliant / Approved；implementer-session self-review不构成这些独立门禁。同一 `agent-1201` scoped re-review确认所有findings已解决、无新增破坏，ledger记录无剩余Critical/Important/Minor产品finding；修正未改生产或正式测试。
+
+本提交只记录本地门禁与审查结论；archive/clean、master集成、普通推送和远端收据尚待实际执行，不作预先通过声明。**repeat-last-key已交付；start-after仍开放**。自动flags默认策略、独立per-animation flags、deferred queue、动态Cry参考差分、物理真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，长期goal不complete。
