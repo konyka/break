@@ -1,7 +1,7 @@
 # Animation Start-After 设计
 
 日期：2026-12-31
-状态：Task 1生产与Task 2定向变异、合同及当前文档实测完成；Task 3完整门禁与远端交付待执行。
+状态：Task 1生产、Task 2定向变异与合同、Task 3本地完整门禁及whole-branch Ready Yes审查完成；archive/clean、master集成、普通推送与远端收据待执行。
 基线：`cf6d927578c611180685d272f29b8831e749c4d5`。
 隔离树：`.worktrees/animation-start-after`，分支 `animation-start-after`。
 
@@ -140,7 +140,7 @@ static bool layer_has_transition(const AnimationLayer *L) {
 先修改现有 `test_animation`，取得缺 API/字段的编译 RED，再逐组取得行为 RED 后实现最小代码。新增六项测试并加入现有可执行体，CTest 注册不变；若无其他变化，直接 animation 预期 **201/201**，只记录实际结果。
 
 1. **API、默认、空层首项和原子拒绝**：全部层默认 pending=false；空层首项立即 play。NULL/16/17/UINT32_MAX、NaN/±Inf、活动 transition、普通 FIFO/tail、重复 pending 原子拒绝。pending 与普通 FIFO、即时 transition、fade、mode、crossfade 的冲突及完整 state 不变。
-2. **正向 repeat 激活、冻结 clock、手算混合、active-once 与 old-end 完成**：duration1、当前位置4、后继8，repeat=true、trans_time=1。前项越界当帧 count=1但后继仍 pending/time0；下一帧 dt=.25 激活，p=.25、旧/新weight=.9/.1、输出4.4。激活后关闭 repeat 以验证 active-once（清 count 后仍 active 且不退回 pending）；p=.75 帧采样输出7.6，最后 .25 步经既有 old-end 条件提升，最终 `clip_index=1`、输出8、`repeat_count=0`。该场景不独立证明 p=1 weight-zero 提升；共享 weight-zero 机制由已交付的 `animation_repeat_last_key_transition_end_and_zero_weight_release` 覆盖，专用 start-after weight-zero 覆盖仍是明确的证据限制。
+2. **正向 repeat 激活、冻结 clock、手算混合、active-once 与 old-end 完成**：duration1、当前位置4、后继8，repeat=true、trans_time=1。前项越界当帧 count=1但后继仍 pending/time0；下一帧 dt=.25 激活，p=.25、旧/新weight=.9/.1、输出4.4。激活后关闭 repeat 以验证 active-once（清 count 后仍 active 且不退回 pending）；p=.75 帧先采样输出7.6，随后在同一帧帧末经既有 old-end 条件提升，最终 `clip_index=1`、输出8、`repeat_count=0`；最后 .25 步只求值已提升的后继。该场景不独立证明 p=1 weight-zero 提升；共享 weight-zero 机制由已交付的 `animation_repeat_last_key_transition_end_and_zero_weight_release` 覆盖，专用 start-after weight-zero 覆盖仍是明确的证据限制。
 3. **反向 repeat 激活**：负 speed 从 time=.25 越过首端，当帧仍 pending；下一次 dt=0 激活，active_count=2、queued time/priority=0、pending=false，保持首 key 和既有事件规则。
 4. **loop 防卡死与无 delay 对照**：loop 前项的 start-after 入队先为 pending/active_count1，第一次 evaluate 即激活并推进两项；repeat_count保持0。既有无 delay API 仍在入队时立即 active_count2。
 5. **无 repeat 的非循环回退**：当前 repeat=false，pending 不阻止既有结束提升；后继成为新当前，pending=false、time=0/count=0、active_count=1。零 speed 且 repeat=true 的独立对照持续等待且不伪造激活。
@@ -199,3 +199,19 @@ Task 2完成十类共 **24** 个有效行为敏感变异轮：repeat永不/同�
 独立复算为 **10 classes + 24 rounds + 0 findings**。最终protected diff为0；重新构建五个focused消费目标后animation **201/201**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**。稳定anchor的 `git log --reverse -S'L->queued_start_after &&'` 仅返回Task 1生产提交。只加入合同tuple后实际exit 1，唯一finding为缺第104行，输出 **103 delivered + 14 open + 32 kept + 9 documents + 1 finding**；文档同步后树半 **104 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **104 rows + 0 findings**，`git diff --check`通过。
 
 本切片证据仅为source-derived与unit/CTest；未运行完整CTest、sanitizer、fuzz、archive、Task 3完整门禁、动态Cry参考差分或远端验收。**内联start-after后继已交付；tail链start-after与通用逐动画flags仍开放**。start-at-keytime、idle/move flags、deferred queue、Cry自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，长期goal不complete。
+
+
+## 11. Task 3 本地门禁与 whole-branch 审查（2026-12-31）
+
+本地门禁在 `5dc2c287f1eb5a1938a75e794972e452e03c58ba` 上实际执行，Clang **23.1.6**，默认/fuzz GCC **16.2.1**，15个记录退出状态均为0：
+
+- ASan+UBSan配置/五目标构建 **5.880/20.963秒**；显式LSan focused **5/5 PASS**（wrapper **0.117秒**，CTest **0.11秒**），未关闭LSan。直接animation **201/201（0.032秒）**、locomotion **10/10（0.006秒）**、AIM **5/5（0.005秒）**。ASan/UBSan/LSan诊断为0。
+- TSan配置/三目标构建 **5.583/1.705秒**，focused **3/3 PASS**（wrapper **0.074秒**，CTest **0.07秒**），TSan诊断为0。
+- 默认all构建 **79.660秒**；普通未过滤CTest **704 = 700 PASS + 4 SKIP + 0 FAIL**（wrapper **728.277秒**，CTest **728.27秒**）。四个SKIP为 `test_d3d12_dependency_gate`、`test_core_app_nm_missing`、`test_core_app_nm_unsupported`、`test_core_app_nm_symbol_missing_unsupported`，不计PASS。
+- 独立fuzz配置/显式目标构建 **5.306/27.902秒**，fuzz **37/37 PASS**（wrapper **6.914秒**，CTest **6.91秒**）；七项合同 **7/7 PASS**（wrapper **204.423秒**，CTest **204.42秒**）。
+
+原始日志在 `build-start-after-task3-logs/`：`asan-configure.log`、`asan-build.log`、`asan-focused-ctest.log`、`asan-direct-animation.log`、`asan-direct-locomotion.log`、`asan-direct-aim.log`、`tsan-configure.log`、`tsan-build.log`、`tsan-focused-ctest.log`、`default-all-build.log`、`default-unfiltered-ctest.log`、`fuzz-configure.log`、`fuzz-build.log`、`fuzz-ctest.log`、`contracts-ctest.log`；对应同名 `.status` 保存退出状态，`environment-start.log` 与 `final-repository-state.log` 保存工具链和最终状态。
+
+whole-branch reviewer `agent-1208` 返回 **Ready to merge: Yes**，无Critical/Important。scoped re-review的Minor只涉及上一澄清提交的正向测试时序措辞：repeat在激活后关闭以验证active-once；p=.75帧先采样7.6，再在同帧帧末经既有old-end条件提升；最后 `.25` 只求值已提升后继。本规格与plan已据此修正，不把该场景写成独立p=1 weight-zero证据；共享weight-zero机制仍由已交付 `animation_repeat_last_key_transition_end_and_zero_weight_release` 覆盖，专用start-after weight-zero覆盖继续作为明确证据限制。既有Lua `tmpnam` warning保持parked。
+
+本次仅改文档，四个受保护生产/正式测试文件与Task 1 SHA-256逐项一致，因此24轮变异及恢复hash无需刷新。Snowflake pin不变。archive/clean、master集成、普通推送、远端收据和最终Task 3独立审查仍待执行；tail/通用flags、start-at-keytime、deferred queue、动态参考差分、物理GPU/硬件、QNX、`#326` 和完整parity保持开放，长期goal不complete。
