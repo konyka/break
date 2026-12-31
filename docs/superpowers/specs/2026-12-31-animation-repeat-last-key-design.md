@@ -70,16 +70,16 @@ flowchart TB
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Playing: play / promote / crossfade commit\ncount=0
-    Playing --> Playing: loop 正反向绕回\ncount=0
-    Playing --> HeldLast: 非循环正向越过尾端\ntime=duration, count=1
-    Playing --> HeldFirst: 非循环反向越过首端\ntime=0, count=1
-    HeldLast --> HeldLast: 同向继续推进\n保持尾 key 与 count=1
-    HeldFirst --> HeldFirst: 同向继续推进\n保持首 key 与 count=1
-    HeldLast --> Playing: 新 play / 提升 / crossfade\ncount=0
-    HeldFirst --> Playing: 新 play / 提升 / crossfade\ncount=0
-    HeldLast --> Removed: fade 到零 / stop / 无后继移除\ncount=0
-    HeldFirst --> Removed: fade 到零 / stop / 无后继移除\ncount=0
+    [*] --> Playing: play / promote / crossfade commit<br/>count=0
+    Playing --> Playing: loop 正反向绕回<br/>count=0
+    Playing --> HeldLast: 非循环正向越过尾端<br/>time=duration, count=1
+    Playing --> HeldFirst: 非循环反向越过首端<br/>time=0, count=1
+    HeldLast --> HeldLast: 同向继续推进<br/>保持尾 key 与 count=1
+    HeldFirst --> HeldFirst: 同向继续推进<br/>保持首 key 与 count=1
+    HeldLast --> Playing: 新 play / 提升 / crossfade<br/>count=0
+    HeldFirst --> Playing: 新 play / 提升 / crossfade<br/>count=0
+    HeldLast --> Removed: fade 到零 / stop / 无后继移除<br/>count=0
+    HeldFirst --> Removed: fade 到零 / stop / 无后继移除<br/>count=0
 ```
 
 ```mermaid
@@ -109,7 +109,7 @@ sequenceDiagram
 - `looping=true` 时完全复用既有正反向 modulo、事件和绕回逻辑，求值后 `repeat_count=0`；repeat 配置只保留，不覆盖 loop。
 - 非循环且 `duration>0` 时沿用现有 clamp。正向位移使未钳制时间**严格大于** duration，则保持 `time=duration`、置 count 1；反向位移使未钳制时间**严格小于** 0，则保持 `time=0`、置 count 1。
 - 恰好到达 duration 或 0 时先钳制，但对应 Cry 的 `>1` / `<0` 分支尚未发生，count 保持 0；下一次同向推进才锁存 1。测试必须分别覆盖恰好到端点和真实越界，不能用 `>=` / `<=` 偷换参考语义。
-- count 一旦为 1，在当前项后续内部播放和 clamp 中保持；不是每帧重新模拟一次完成。只有本切片明确的新动画、替换、移除或 setter 重置路径清零。
+- count 一旦为 1，在非循环当前项的后续内部播放和 clamp 中保持；不是每帧重新模拟一次完成。只有本切片明确的 loop、新动画、替换、移除或 setter 重置路径清零。
 - `duration<=0`、缺失 clip、零 speed 或零 dt 不虚构 repeat 完成；既有时间、事件和数值行为不改。非有限输入不在本切片新增标准化规则。
 - 首/尾 key 的采样复用当前 `clip_sample`。边界事件沿用 `fire_clip_events` 已有的非循环闭端点规则；越界后重复 clamp 不重复制造新时间区间或端点事件。
 
