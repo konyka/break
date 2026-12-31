@@ -102,7 +102,7 @@ bool key_hit = atold < L->queued_keytime &&
 3. `key_hit=true` 时清 `queued_start_at_keytime`、设 `queued_transition_active=true`，随后在本帧进入既有两项 time/event/priority/shaping/TRS路径。否则保持pending。
 4. 比较使用帧首已经保存的前项位置，与本切片其他 delay 激活顺序一致。`atnew==key` 不命中；下一小步使 `atnew>key` 且仍在归一化 `0.000001` 窗口内时，下一次evaluate才命中。
 5. 这是 Cry 的严格近端比较，不是通用 `previous<key && now>=key` 区间 crossing。若大步进已使 `atold>key`，即使更早一帧曾跨过keytime也不命中；反向经过keytime同样不满足 `atnew>key`。这些源码边界必须有直接测试，不得“修正”为更符合直觉但不同的行为。
-6. keytime不依赖repeat_count，也没有start-after的loop清除特例。前项loop可继续绕回直到近端命中；非loop/repeat组合无法命中时保持pending，不增加人工超时。
+6. keytime不依赖repeat_count，也没有start-after的loop清除特例。前项loop可继续绕回直到近端命中；`repeat_last_key=true` 的非循环组合无法命中时保持pending，不增加人工超时；repeat=false的非循环前项按第6节走既有FIFO回退。
 7. 激活后keytime flag已清，后续repeat/count变化不会重新pending。weight=0仍按既有路径提升，后继从keytime位置继续成为当前项。
 
 ## 6. 无repeat回退、冲突与清理
