@@ -156,3 +156,10 @@ bone1使用位置6、scale2、90°Z基层姿态，而八个 additive clip 均只
 原始证据历史保留在 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`，并保留其 **19 stale-hash findings** RED。修正基线的两文件SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`（`animation.c`）和 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`（`test_animation.c`）。全部19轮已在该基线重新执行，hardened validator实测 **13 classes + 19 rounds + 9 exclusions + 0 findings**，34项测试全部通过。class 12的PASS仅限bone1 position/scale；c04只保留setup-failure而非虚构restoration record；class 8要求scale/time RED、missing-position为PASS并继续由class 2独立举证。
 
 既有第三方Lua `tmpnam` linker warning清单为默认all **17行**、fuzz **1行**。本节只记录已执行的本地与独立审查证据；archive/clean、main集成、普通推送和实际远端收据按后续实测追加，不据此关闭复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、物理真实GPU、多平台实体机、QNX、`#326` 或完整CryAnimation/CryENGINE parity。
+
+
+## 10. 实施、集成与远端收据状态（2026-12-31）
+
+状态：**已实施、独立审查并普通推送**。功能/validation HEAD为 `d113dae0ba7c8caf0f74c409b2b4ef09fa15fe63`；最终ordinary merge/production HEAD为 `eac9ddc919ef761e91f7e7eab521a19631525e66`，同时保留 `5dbae8063a77156efaec5100d7f4e0881e889a88` 的独立Aggregate修复。archive注册 **0未计PASS**，clean nested-`r` **2/2**；merged-main focused+七项合同 **12/12**、直接 **188/10/5**，普通推送后 `ls-remote`一致。
+
+实际远端快照不代表全绿：主CI `52906597318` 为 **queued**，Windows `52906597253` 为 **in_progress**；Proton和QUIC对production SHA **NOT TRIGGERED / NOT RUN**，Snowflake实质测试pending。真机D3D12和Steam Deck jobs为 **skipped**，UNAVAILABLE receipt、WARP、Proton、lavapipe、iOS compile-only和pending Real GPU均不记physical real-GPU PASS。完整run/job/step状态见 `build-a8additive-task3-logs/steps-4-6/`。本收据提交自身CI不循环等待或追加；复杂flags、完整fade/crossfade、deferred queue、repeat/start-after、动态参考差分、物理真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放。
