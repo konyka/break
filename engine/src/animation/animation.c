@@ -1140,6 +1140,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                 promote_mask |= 1u << li;
             } else if (li > 0u && !L->active && L->layer_blend <= 0.0f) {
                 L->weight = 0.0f;
+                L->repeat_count = 0u;
             }
             continue;
         }
@@ -1283,12 +1284,13 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
         }
         bool transition_done = two_active &&
             (L->transition_weight <= 0.0f ||
-             (L->active && !L->looping && dur > 0.0f && L->time >= dur));
+             (L->active && !L->looping && !L->repeat_last_key &&
+              dur > 0.0f && L->time >= dur));
 
         if (L->weight <= 0.0f) {
             if (transition_done) promote_mask |= 1u << li;
             if (!two_active && layer_has_queued(L) && L->active && !L->looping &&
-                dur > 0.0f && L->time >= dur) {
+                !L->repeat_last_key && dur > 0.0f && L->time >= dur) {
                 promote_mask |= 1u << li;
             }
             if (!two_active && layer_has_queued(L) && li > 0u && !L->active &&
@@ -1608,7 +1610,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
 
         if (transition_done) promote_mask |= 1u << li;
         if (!two_active && layer_has_queued(L) && L->active && !L->looping &&
-            dur > 0.0f && L->time >= dur) {
+            !L->repeat_last_key && dur > 0.0f && L->time >= dur) {
             promote_mask |= 1u << li;
         }
         if (!two_active && li > 0u && !L->active && L->layer_blend <= 0.0f) {
@@ -1616,6 +1618,7 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                 promote_mask |= 1u << li;
             } else {
                 L->weight = 0.0f;
+                L->repeat_count = 0u;
             }
         }
     }
