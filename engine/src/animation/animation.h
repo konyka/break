@@ -72,6 +72,8 @@ typedef struct {
     bool          queued_start_after;
     bool          queued_start_at_keytime;
     f32           queued_keytime;
+    bool          initial_keytime_pending;
+    f32           initial_keytime;
 } AnimationLayer;
 
 typedef struct {

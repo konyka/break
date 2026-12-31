@@ -76,6 +76,8 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     primary->queued_start_after = false;
     primary->queued_start_at_keytime = false;
     primary->queued_keytime = 0.0f;
+    primary->initial_keytime_pending = false;
+    primary->initial_keytime = 0.0f;
     secondary->queued_clip_index = 0u;
     secondary->queued_speed = 0.0f;
     secondary->queued_looping = false;
@@ -89,6 +91,8 @@ void anim_loco1d_apply(const AnimLoco1D *loco, AnimBlendState *state, f32 speed)
     secondary->queued_start_after = false;
     secondary->queued_start_at_keytime = false;
     secondary->queued_keytime = 0.0f;
+    secondary->initial_keytime_pending = false;
+    secondary->initial_keytime = 0.0f;
     primary->clip_index = loco->samples[high].clip_index;
     primary->repeat_count = 0u;
     primary->weight = high_w;
