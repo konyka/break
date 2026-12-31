@@ -140,7 +140,7 @@ static bool layer_has_transition(const AnimationLayer *L) {
 先修改现有 `test_animation`，取得缺 API/字段的编译 RED，再逐组取得行为 RED 后实现最小代码。新增六项测试并加入现有可执行体，CTest 注册不变；若无其他变化，直接 animation 预期 **201/201**，只记录实际结果。
 
 1. **API、默认、空层首项和原子拒绝**：全部层默认 pending=false；空层首项立即 play。NULL/16/17/UINT32_MAX、NaN/±Inf、活动 transition、普通 FIFO/tail、重复 pending 原子拒绝。pending 与普通 FIFO、即时 transition、fade、mode、crossfade 的冲突及完整 state 不变。
-2. **正向 repeat 激活、冻结 clock、手算混合和完成**：duration1、当前位置4、后继8，repeat=true、trans_time=1。前项越界当帧 count=1但后继仍 pending/time0；下一帧 dt=.25 激活，p=.25、旧/新weight=.9/.1、输出4.4。随后 p=.75 时输出7.6，p=1提升为8且新当前count=0。激活后关闭 repeat 不清 active 或重新等待。
+2. **正向 repeat 激活、冻结 clock、手算混合、active-once 与 old-end 完成**：duration1、当前位置4、后继8，repeat=true、trans_time=1。前项越界当帧 count=1但后继仍 pending/time0；下一帧 dt=.25 激活，p=.25、旧/新weight=.9/.1、输出4.4。激活后关闭 repeat 以验证 active-once（清 count 后仍 active 且不退回 pending）；p=.75 帧采样输出7.6，最后 .25 步经既有 old-end 条件提升，最终 `clip_index=1`、输出8、`repeat_count=0`。该场景不独立证明 p=1 weight-zero 提升；共享 weight-zero 机制由已交付的 `animation_repeat_last_key_transition_end_and_zero_weight_release` 覆盖，专用 start-after weight-zero 覆盖仍是明确的证据限制。
 3. **反向 repeat 激活**：负 speed 从 time=.25 越过首端，当帧仍 pending；下一次 dt=0 激活，active_count=2、queued time/priority=0、pending=false，保持首 key 和既有事件规则。
 4. **loop 防卡死与无 delay 对照**：loop 前项的 start-after 入队先为 pending/active_count1，第一次 evaluate 即激活并推进两项；repeat_count保持0。既有无 delay API 仍在入队时立即 active_count2。
 5. **无 repeat 的非循环回退**：当前 repeat=false，pending 不阻止既有结束提升；后继成为新当前，pending=false、time=0/count=0、active_count=1。零 speed 且 repeat=true 的独立对照持续等待且不伪造激活。

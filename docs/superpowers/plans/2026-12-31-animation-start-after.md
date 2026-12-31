@@ -105,12 +105,14 @@ pending冲突测试先保存state：普通 `anim_layer_queue_clip`、即时 `ani
 /* .5：p=.75 */ anim_blend_evaluate(&st, .5f, g_clips, 2u);
          ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 7.6f, 1e-5f);
          ASSERT_EQ(g_evt_count, 1);
-/* .25：weight0提升 */ anim_blend_evaluate(&st, .25f, g_clips, 2u);
+/* .25：旧当前到尾，经既有old-end条件提升 */ anim_blend_evaluate(&st, .25f, g_clips, 2u);
          ASSERT_EQ(st.layers[0].clip_index, 1u);
          ASSERT_EQ(st.layers[0].repeat_count, 0u);
          ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 1u);
          ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 8.0f, 1e-6f);
 ```
+
+正向场景在激活后关闭 repeat，验证 active-once，即清 count 后仍保持 active、不退回 pending。p=.75 帧采样输出7.6；最后 .25 步的旧当前到达尾端，经既有 old-end 条件完成提升，最终 `clip_index=1`、输出8、`repeat_count=0`。该场景不独立证明 p=1 weight-zero 提升；共享 weight-zero 机制由已交付的 `animation_repeat_last_key_transition_end_and_zero_weight_release` 覆盖，专用 start-after weight-zero 覆盖仍是明确的证据限制。
 
 反向测试从time=.25、speed=-1、repeat=true开始：dt=.5后count=1但pending/time0保持；下一次dt=0激活，active_count=2、queued time/priority=0。随后有效repeat setter(false)清count，但必须保持active_count=2、pending=false，证明已激活不退回。
 
