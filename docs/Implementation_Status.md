@@ -19233,10 +19233,11 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 
 - **同步与审查**：从 `87166c12a198d2100368fb38632be567e54d1a34` fast-forward 61个上游提交到 `2c1a67bc9c7e8c8eb702a97c5857fc711bd653ae`，无冲突。分组审查八项override和二至六项additive，发现八项 shaping 在 `raw0=2^-28` 时把非零首项权重消减为零并提前出队；其余additive未发现新阻断问题。生产修正提交为 `de8d2366b4c3136512ed48fd1e66801f2e780d15`。
 - **修正与独立复审**：两个 shaping 入口统一使用数学等价的 `w²/(2w²-2w+1)`，分母至少0.5，避免0.5附近消减。新增普通及no-pose的 `15/16` 回归，要求权重非零且active_count保持8；旧实现实际 **173 PASS + 1 FAIL / 174**，修复后直接 **174/174**、locomotion **10/10**、AIM **5/5**，既有golden哈希通过。原审查者给出scoped ready，无新增finding。
-- **Sanitizer与完整macOS**：普通及ASan/UBSan三项focused均 **3/3 PASS**，Apple使用 `detect_leaks=0`，没有LSan证据。修复后Metal `engine/build-macos-current` **562 = 557 PASS + 5条件SKIP + 0 FAIL（461.71秒）**；auto/Vulkan `engine/build-macos` **569 = 563 PASS + 6条件SKIP + 0 FAIL（282.60秒）**。条件SKIP不计执行PASS。
-- **真实网络**：固定Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 源树干净，workflow精确选择器注册85项，实际 **85/85 PASS（525.90秒）**，共享PSK、载具、Aspect换级和combat换代均实际执行。
+- **Sanitizer与完整macOS**：普通及ASan/UBSan三项focused均 **3/3 PASS**，Apple使用 `detect_leaks=0`，没有LSan证据。最终合并后Metal `engine/build-macos-current` **562 = 557 PASS + 5条件SKIP + 0 FAIL（457.73秒）**；auto/Vulkan `engine/build-macos` **569 = 563 PASS + 6条件SKIP + 0 FAIL（280.24秒）**。条件SKIP不计执行PASS。
+- **真实网络**：固定Snowflake `c72c6285fac34bd0e0f5c5086a1eb0468156d53d` 源树干净，workflow精确选择器注册85项，最终合并后实际 **85/85 PASS（526.95秒）**，共享PSK、载具、Aspect换级和combat换代均实际执行。
+- **后续上游合并**：推送前上游新增8个七项ADDITIVE提交至 `410c3f5fd4a489773c52feaa381f5c0279dd0d6e`，普通merge为 `f28f2ae76a7e5a9b80d0acfa7e917f94b69ef26b`。只有状态文档追加冲突，双方完整章节均保留；七项tail guard、neutral seed和shaping公式及两项回归全部保留。合并后直接animation **181/181**，独立复审无新增finding。
 - **上游基线远端收据**：`2c1a67bc` 的主CI run `52846859903` 为 `completed/failure`，28 jobs精确 **24 success + 3 skipped + 1 cancelled + 0 failed job**；macOS Redis `163594306173` 为0 steps cancelled，不记产品失败。Linux validation `163594799547` 为completed/success。macOS Snowflake `163594306621` 虽success，但checkout/build/test/fuzz步骤全部skipped，远端Snowflake NOT RUN。Windows D3D12 run `52846860005` 与Proton run `52850040342` 均completed/success。
-- **持续边界**：树半保持 **100 delivered + 14 open + 32 kept，9 documents，0 findings**，本次为缺陷修正不新增能力行。七至八项ADDITIVE、真实TDR、真实AS硬件、连续多层OOM、匿名正式remote、同值重连专门生产验收及其它既有开放项不冒充已交付；本SHA未触发QUIC，QUIC NOT RUN。
+- **持续边界**：树半保持 **101 delivered + 14 open + 32 kept，9 documents，0 findings**，本次为缺陷修正不新增能力行。八项ADDITIVE、真实TDR、真实AS硬件、连续多层OOM、匿名正式remote、同值重连专门生产验收及其它既有开放项不冒充已交付；本SHA未触发QUIC，QUIC NOT RUN。
 
 ## Cry兼容七项活动additive transition（2026-12-31）
 

@@ -211,4 +211,4 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 
 新增 `animation_eight_active_shaping_keeps_tiny_current_weight`，分别以八个有效 looping clip、`transition_time=16`、`dt=15` 覆盖普通路径，并以 `fade_out(1s)` 后 `dt=1`、`dt=14` 覆盖 no-pose。两者都要求首项权重非零且 `active_count==8`，防止提升后权重被重置为1造成假阳性。修改前实际 **173 PASS + 1 FAIL / 174**；修改后普通和ASan/UBSan三项focused均 **3/3 PASS**，现有两个golden哈希继续通过。原审查者复核公式、端点及两条路径后给出scoped ready，无新增finding。
 
-直接animation总数现为 **174**。完整macOS、Snowflake、远端结果和Apple `detect_leaks=0` 的无LSan边界按 `docs/Implementation_Status.md` 的当日实际记录，不预写；§9的开放边界不因此改变。
+该修正提交时直接animation为 **174**；随后普通merge七项ADDITIVE后为 **181**，shaping公式和上述两项回归均保留。合并 `f28f2ae76a7e5a9b80d0acfa7e917f94b69ef26b` 经独立复审无新增finding。完整macOS、Snowflake、远端结果和Apple `detect_leaks=0` 的无LSan边界按 `docs/Implementation_Status.md` 的当日实际记录，不预写；§9的开放边界不因此改变。
