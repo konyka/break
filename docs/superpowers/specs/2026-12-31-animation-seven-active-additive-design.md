@@ -1,7 +1,7 @@
 # Animation 七项活动 Additive Transition 设计
 
 日期：2026-12-31
-状态：已实施；独立whole-branch审查为 Ready to merge Yes、无Critical/Important；本地Phase A与强化证据验证完成，archive/clean、合并及远端收据按后续实测更新。
+状态：已实施、独立whole-branch审查通过并普通推送；最终集成与实际远端收据见第10节。
 基线：`2c1a67bc9c7e8c8eb702a97c5857fc711bd653ae`。
 
 ## 1. 目标与参考证据
@@ -153,3 +153,12 @@ bone1使用位置6、scale2、90°Z基层姿态，而七个 additive clip 均只
 独立whole-branch审查在同一HEAD给出 **Ready to merge Yes**、无Critical/Important。非阻塞建议已落地：zero-weight-only如实记录position PASS、scale RED（`diff=0.399382`）和seventh_time RED，position-only PASS exclusion及有效transition-drop RED轮保持；强化验证器实测 **13 classes + 23 rounds + 1 exclusion + 8 PASS-invariant groups、0 findings**，新12项自测先RED，最终 **36个负向自测PASS**，24个条目的240份原始exit status均与status.json一致。既有Lua `tmpnam` warning为默认all **17行**、fuzz **1行**；新增compiler诊断 **0**、sanitizer诊断 **0**。
 
 本节只记录已执行的本地与审查证据。精确validation HEAD、archive/clean、主工作树集成、普通推送及远端run/job/step状态由后续实测追加；§8全部开放边界继续保持。
+
+
+## 10. 最终集成与远端收据
+
+最终生产SHA为 `ea2c5654ef701f2a18618286c3d2fd9233b5952b`；独立whole-branch审查 `2e917cbed8b0ae3452c68853c68770fddde19317` 为 **Ready to merge Yes**、无Critical/Important；validation/production HEAD为 `410c3f5fd4a489773c52feaa381f5c0279dd0d6e`。validation后七项合同 **7/7**；archive compat/config注册 **0，不记PASS**，identity `410c3f5fd4a4`；clean nested-`r` compat/config **2/2 PASS**，完整SHA和identity一致，日志保存后仅删除三个固定临时目录。main ordinary fast-forward后focused+七项合同 **12/12**，直接 **180/180、10/10、5/5**；普通推送成功且 `ls-remote` 与 `410c3f5f` 一致，未rebase或强推。本地及review/archive/clean/integration原始日志均在 `build-a7additive-task3-logs/`。
+
+主CI run `52876382745` 为 **completed/failure**，28 jobs精确 **23 success + 2 cancelled + 3 skipped + 0 failed jobs + 0 pending**，不称全绿。Cocoa `163694115607` 和iOS `163694115628` 零步骤cancelled；Snowflake `163694115740` 仅UNAVAILABLE boundary成功，实质测试全skipped，**NOT RUN**；QUIC查询 `[]`，**NOT TRIGGERED / NOT RUN**。独立Windows run `52876382699`、job `163694114445` 为 **completed/success**，15个记录步骤全success；独立Proton run `52878879244`、job `163702443872` 为 **completed/success**，9个记录步骤全success。Windows MSVC与macOS native Metal实际成功；Steam Deck、Windows D3D12 runtime和主CI Proton reference均为零步骤skipped，unavailable-receipt只记UNAVAILABLE，lavapipe为软件渲染。WARP/Proton/lavapipe及上述单一lane不冒充完整physical real-GPU验收。
+
+§8开放边界全部保持。最终纯收据提交自身CI不循环等待或追加；精确run/job/step状态见 `build-a7additive-task3-logs/steps-4-6/` 的final JSON和summary日志。
