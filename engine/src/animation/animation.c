@@ -726,16 +726,15 @@ static void fire_clip_events(const AnimClip *clip, f32 prev, f32 now,
 }
 
 static f32 transition_shape(f32 w) {
-    f32 x = clampf(w, 0.0f, 1.0f) - 0.5f;
-    return x / (0.5f + 2.0f * x * x) + 0.5f;
+    f32 clamped = clampf(w, 0.0f, 1.0f);
+    return clamped * clamped / (2.0f * clamped * clamped - 2.0f * clamped + 1.0f);
 }
 
 static double transition_shape_f64(double w) {
     double clamped = w;
     if (clamped < 0.0) clamped = 0.0;
     else if (clamped > 1.0) clamped = 1.0;
-    double x = clamped - 0.5;
-    return x / (0.5 + 2.0 * x * x) + 0.5;
+    return clamped * clamped / (2.0 * clamped * clamped - 2.0 * clamped + 1.0);
 }
 
 static f32 advance_transition_priority(f32 *priority, f32 trans_time, f32 dt) {

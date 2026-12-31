@@ -204,3 +204,11 @@ play/stop/locomotion 通过现有 `queued_tail_count=0` 和内联清理同时清
 - 独立Windows：run `52676531209`、job `163020071843` 均为 **completed/success**；headless/合同、WARP、push-constant、Agility和artifact上传实际成功，Real GPU仅为placeholder。原始收据为 `build-a8active-task3-logs/remote-windows-final.json`。
 - 独立Proton及未执行边界：run `52679316455`、job `163029306014` 均为 **completed/success**；安装、Proton/vkd3d合同和收据实际成功，不冒充真实GPU或多平台实体机，原始收据为 `build-a8active-task3-logs/remote-proton-final.json`。macOS Snowflake零步骤cancelled，Snowflake **NOT RUN**；`a0b74ef4` 未触发QUIC，QUIC **NOT RUN**。
 - **additive活动混合、复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取连接凭据，长期goal不complete。本收据提交自身的CI不循环追加。
+
+## 12. 后续 shaping 消减修正（2026-12-31）
+
+后续独立审查补充发现：七个 priority 均为 `15/16` 时，`raw0=2^-28`，旧 `x/(0.5+2x²)+0.5` 会在 `x≈-0.5` 附近消减，使首项非零权重错误变成零并提前出队。前述 `.25^7` 用例覆盖不到这一边界。`transition_shape` 与 double 版本现统一使用数学等价的 `w²/(2w²-2w+1)`；分母 `2(w-0.5)²+0.5>=0.5`，端点0/1及单调性不变。
+
+新增 `animation_eight_active_shaping_keeps_tiny_current_weight`，分别以八个有效 looping clip、`transition_time=16`、`dt=15` 覆盖普通路径，并以 `fade_out(1s)` 后 `dt=1`、`dt=14` 覆盖 no-pose。两者都要求首项权重非零且 `active_count==8`，防止提升后权重被重置为1造成假阳性。修改前实际 **173 PASS + 1 FAIL / 174**；修改后普通和ASan/UBSan三项focused均 **3/3 PASS**，现有两个golden哈希继续通过。原审查者复核公式、端点及两条路径后给出scoped ready，无新增finding。
+
+直接animation总数现为 **174**。完整macOS、Snowflake、远端结果和Apple `detect_leaks=0` 的无LSan边界按 `docs/Implementation_Status.md` 的当日实际记录，不预写；§9的开放边界不因此改变。

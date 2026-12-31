@@ -8843,7 +8843,40 @@ TEST(animation_seven_active_missing_seventh_uses_seeded_pose)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_eight_active_shaping_keeps_tiny_current_weight)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 4.0f, x, 0, 0, x, 0, 0);
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, true, 16.0f));
+    }
+    anim_blend_evaluate(&st, 15.0f, g_clips, 8u);
+    ASSERT_TRUE(st.layers[1].transition_weight > 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    for (u32 i = 0; i < 8u; ++i) {
+        f32 x = 4.0f * (f32)(i + 1u);
+        init_translation_clip(&g_clips[i], 0u, 4.0f, x, 0, 0, x, 0, 0);
+    }
+    anim_layer_play(&st, 1u, 0u, 1.0f, true);
+    ASSERT_TRUE(anim_layer_fade_out(&st, 1u, 1.0f));
+    for (u32 i = 1u; i < 8u; ++i)
+        ASSERT_TRUE(anim_layer_queue_transition(&st, 1u, i, 1.0f, true, 16.0f));
+    anim_blend_evaluate(&st, 1.0f, g_clips, 8u);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    anim_blend_evaluate(&st, 14.0f, g_clips, 8u);
+    ASSERT_TRUE(st.layers[1].transition_weight > 0.0f);
+    ASSERT_FLOAT_EQ(st.layers[1].layer_blend, 0.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 1u), 8u);
+    anim_blend_state_destroy(&st);
+}
+
 TEST_MAIN_BEGIN()
+    RUN_TEST(animation_eight_active_shaping_keeps_tiny_current_weight);
     RUN_TEST(animation_eight_active_missing_eighth_uses_seeded_pose);
     RUN_TEST(animation_eight_active_missing_earlier_still_samples_eighth);
     RUN_TEST(animation_eight_active_weights_times_and_seven_step_removal);
