@@ -143,6 +143,7 @@ static void clear_queued(AnimationLayer *L) {
     L->queued_transition_weight = 0.0f;
     L->queued_transition_time = 0.0f;
     L->queued_transition_active = false;
+    L->queued_start_after = false;
 }
 
 static bool grow_queued_tail(AnimationLayer *L) {
@@ -166,6 +167,10 @@ static bool grow_queued_tail(AnimationLayer *L) {
 
 static bool layer_has_current(const AnimationLayer *L) {
     return L->active || L->weight > 0.0f;
+}
+
+static bool layer_has_transition(const AnimationLayer *L) {
+    return L->queued_transition_active || L->queued_start_after;
 }
 
 static bool layer_has_queued(const AnimationLayer *L) {
@@ -264,12 +269,13 @@ u32 anim_layer_queue_active_count(const AnimBlendState *state, u32 layer) {
            third + fourth + fifth + sixth + seventh + eighth;
 }
 
-bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
-                                 u32 clip_index, f32 speed, bool loop,
-                                 f32 transition_time) {
+static bool queue_transition_impl(AnimBlendState *state, u32 layer,
+                                  u32 clip_index, f32 speed, bool loop,
+                                  f32 transition_time, bool start_after) {
     if (!state || layer >= ANIM_MAX_LAYERS || !isfinite(transition_time))
         return false;
     AnimationLayer *L = &state->layers[layer];
+    if (start_after && L->queued_transition_active) return false;
     if (L->queued_transition_active) {
         if (L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count > 5u) return false;
         if (L->queued_tail_count > 5u ||
@@ -318,16 +324,31 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
     L->queued_transition_priority = 0.0f;
     L->queued_transition_weight = 0.0f;
     L->queued_transition_time = transition_time;
-    L->queued_transition_active = true;
+    L->queued_start_after = start_after;
+    L->queued_transition_active = !start_after;
     L->transition_weight = 1.0f;
     return true;
+}
+
+bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
+                                 u32 clip_index, f32 speed, bool loop,
+                                 f32 transition_time) {
+    return queue_transition_impl(state, layer, clip_index, speed, loop,
+                                 transition_time, false);
+}
+
+bool anim_layer_queue_start_after(AnimBlendState *state, u32 layer,
+                                  u32 clip_index, f32 speed, bool loop,
+                                  f32 transition_time) {
+    return queue_transition_impl(state, layer, clip_index, speed, loop,
+                                 transition_time, true);
 }
 
 bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
                            u32 clip_index, f32 speed, bool loop) {
     if (!state || layer >= ANIM_MAX_LAYERS) return false;
     AnimationLayer *L = &state->layers[layer];
-    if (L->queued_transition_active) return false;
+    if (layer_has_transition(L)) return false;
     if (!layer_has_current(L) && !layer_has_queued(L)) {
         anim_layer_play(state, layer, clip_index, speed, loop);
         return true;
@@ -524,7 +545,7 @@ bool anim_layer_joint_enabled(const AnimBlendState *state,
 
 void anim_layer_set_mode(AnimBlendState *state, u32 layer, AnimBlendMode mode) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
-    if (state->layers[layer].queued_transition_active &&
+    if (layer_has_transition(&state->layers[layer]) &&
         state->layers[layer].mode != mode) return;
     state->layers[layer].mode = mode;
 }
@@ -563,7 +584,7 @@ bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
                         f32 duration) {
     if (!layer_fade_valid(state, layer, duration)) return false;
     AnimationLayer *L = &state->layers[layer];
-    if (L->queued_transition_active) return false;
+    if (layer_has_transition(L)) return false;
     u32 qclip = L->queued_clip_index;
     f32 qspeed = L->queued_speed;
     bool qloop = L->queued_looping;
@@ -585,7 +606,7 @@ bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
 bool anim_layer_fade_out(AnimBlendState *state,
                          u32 layer, f32 duration) {
     if (!layer_fade_valid(state, layer, duration)) return false;
-    if (state->layers[layer].queued_transition_active) return false;
+    if (layer_has_transition(&state->layers[layer])) return false;
     state->layers[layer].active = false;
     state->layers[layer].layer_blend_time = duration;
     return true;
@@ -597,7 +618,7 @@ bool anim_layer_fade_out(AnimBlendState *state,
 
 void anim_crossfade(AnimBlendState *state, u32 layer, u32 new_clip, f32 duration) {
     if (!state || layer >= ANIM_MAX_LAYERS) return;
-    if (state->layers[layer].queued_transition_active) return;
+    if (layer_has_transition(&state->layers[layer])) return;
     /* R352: one global crossfade slot — commit any in-flight fade on another
      * layer before overwrite, else that layer stays mid-transition forever. */
     if (state->crossfade.active && state->crossfade.layer_index != layer) {
@@ -1022,6 +1043,10 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
 
     for (u32 li = 0; li < state->layer_count && li < ANIM_MAX_LAYERS; li++) {
         AnimationLayer *L = &state->layers[li];
+        if (L->queued_start_after && (L->looping || L->repeat_count != 0u)) {
+            L->queued_start_after = false;
+            L->queued_transition_active = true;
+        }
         bool had_pose = (li == 0u) ? L->active
                                    : (L->active || L->layer_blend > 0.0f);
         if (li > 0u && had_pose) {

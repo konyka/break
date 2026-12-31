@@ -69,6 +69,7 @@ typedef struct {
     bool          queued_transition_active;
     bool          repeat_last_key;
     u32           repeat_count;
+    bool          queued_start_after;
 } AnimationLayer;
 
 typedef struct {
@@ -126,6 +127,9 @@ u32 anim_layer_queue_active_count(const AnimBlendState *state, u32 layer);
 bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
                                  u32 clip_index, f32 speed, bool loop,
                                  f32 transition_time);
+bool anim_layer_queue_start_after(AnimBlendState *state, u32 layer,
+                                  u32 clip_index, f32 speed, bool loop,
+                                  f32 transition_time);
 bool anim_layer_queue_clip(AnimBlendState *state, u32 layer,
                            u32 clip_index, f32 speed, bool loop);
 bool anim_layer_fade_in(AnimBlendState *state, u32 layer,
