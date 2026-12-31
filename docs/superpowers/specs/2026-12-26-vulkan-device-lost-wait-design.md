@@ -91,3 +91,11 @@ CI run `52524945793` 的 validation job `162503979605` 在真实 Linux lavapipe 
 回归测试仍精确要求 begin 回收 staging buffer/memory 各一次、真实 driver fence wait 增加且 pending=0；texture destroy 后 staging buffer 不得再次释放、pending 仍为零。纹理自己的 memory 只允许不变或增加一次，设备终局仍要求所有资源归零。原有 fence 注入、提前释放、替换 pending 和最终资源检查均未放宽。独立 scoped 审查确认在当前重复回收必然同时触碰 staging buffer 的路径上没有漏检。
 
 修正后本机普通 focused **9/9 PASS**、RelWithDebInfo+ASan **28/28**；Linux 远端结果以 `docs/Implementation_Status.md` 的最终收据为准。前文“未做全量构建”等语句描述各子任务阶段；本轮随后完成的两个完整 macOS 构建树与 Snowflake 85 项也记录在该状态文档，不回写子任务历史。
+
+## Aggregate attachment 先销毁的别名修正（2026-12-31）
+
+后续审查发现另一类独立于 pending commit 的所有权错误：调用方先通过公开 `rhi_texture_destroy` 销毁 attachment，再销毁 shadow/offscreen/MRT/cubemap-depth 聚合对象，聚合中保存的同一 view/image/memory 会被第二次销毁。typed-handle 查询失败只能防止 wrapper 的堆 double-free，不能阻止 Vulkan 句柄 double-destroy。新增四条真实顺序用例在旧实现均取得失效句柄 validation 和计数 RED。
+
+修复后，各聚合析构在对应 attachment typed slot 已失效时将该别名置为 `VK_NULL_HANDLE`。其它仍存活 slot、未包装/MSAA 资源、framebuffer/render pass、创建失败路径及非 lost 重试保持原语义。slot 换代由带 generation 的 typed lookup 区分，不能把新资源误判为已释放别名。
+
+四条用例以真实 compute dispatch + present 推进回收：shadow 为 **1 view/1 memory**，offscreen 为 **2/2**（color+depth），MRT 为 **3/3**（两 color+depth），cubemap-depth 为 **7 view/1 memory**（六 face view 加共享 depth view）。普通及 ASan/UBSan **32/32 PASS**，validation 为 **0 条诊断**，相关 RHI focused **9/9 PASS**。这里验证的是 attachment/aggregate 销毁顺序，不宣称此前28个正常场景都经过该顺序，也不将其夸大为真实 TDR 或其它平台覆盖。

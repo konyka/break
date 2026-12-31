@@ -165,3 +165,9 @@ Vulkan 的 acquire（含重试）、所有 command-buffer end、frame reset/begi
 `test_rhi_vk_device_lost` 现有 28 个独立场景。前四轮 26 项均有 RED/GREEN；第五轮 offscreen/MRT 两项旧实现均 RED，RelWithDebInfo+ASan 实际捕获 commit 对已释放 wrapper 的写入，修复后普通与 ASan 全套均通过。`detect_leaks=0` 只关闭 LSan，不作为无泄漏证据。AS 两条路径完成接线，但本机 `accelerationStructure=0`，不宣称真实 AS submit 覆盖。
 
 本机 Apple M2 MoltenVK GREEN：**28/28 场景通过**；device_lost、alloc_fault、present_recovery_logic、error_contract、wsi_attach、frame_lifecycle_contract、capabilities、static_call_order、完整 test_vulkan 合计 **9/9 PASS**，真实图形 3/3，test_vulkan validation gate=0，golden MAE=0.33/0.64。该证据是真实设备上的 API 故障注入，不是真实 GPU/TDR 丢失；本轮未做全量构建，也未取得 Windows、QNX 或其它驱动运行证据。
+
+## 补充（2026-12-31）：attachment 与聚合对象的别名销毁
+
+公开 `RHITexture` attachment 可以独立销毁，也可以随 shadow/offscreen/MRT/cubemap-depth 聚合对象销毁。它们共享 Vulkan view/image/memory；通用 `rhi_texture_destroy` 成功释放 slot 后，聚合析构中的 typed-handle 查询会失败，此时必须把聚合保存的对应别名置为 `VK_NULL_HANDLE`，不得再次销毁。未失效的 slot、slot 换代、MSAA/未包装资源、framebuffer/render pass 以及既有非 lost 重试仍走原路径，不能因防止重复释放而跳过其它资源。
+
+新增 shadow、offscreen、MRT、cubemap-depth 四条 attachment-first 回归。旧实现实际对相同 image view/image/memory 产生第二次销毁，validation 明确报告失效句柄；修复后真实 compute dispatch + present 驱动回收，分别验证 shadow **1 view/1 memory**、offscreen **2/2**、MRT **3/3**、cubemap-depth **7 view/1 memory**，且终局资源归零。普通与 ASan/UBSan 全部 **32/32 场景通过**，validation 为 **0 条诊断**，相关 RHI focused **9/9 PASS**。该修复覆盖可导致驱动崩溃的销毁顺序，不把它冒充为所有既有28场景曾经崩溃的证据；真实 TDR、AS 硬件和其它平台仍需各自验证。

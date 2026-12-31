@@ -9789,6 +9789,12 @@ void rhi_shadow_map_destroy(RHIDevice *dev, RHIShadowMap *sm) {
         vk->shadow_render_pass = VK_NULL_HANDLE;
     vkDestroyRenderPass(vk->device, sd->render_pass, NULL);
     if (sd->render_pass_load) vkDestroyRenderPass(vk->device, sd->render_pass_load, NULL);
+    if (rhi_handle_valid(sm->depth_tex) &&
+        !rhi_get_resource_typed(dev, sm->depth_tex, RHI_RES_TEXTURE)) {
+        sd->depth_view = VK_NULL_HANDLE;
+        sd->depth_image = VK_NULL_HANDLE;
+        sd->depth_memory = VK_NULL_HANDLE;
+    }
     vkDestroyImageView(vk->device, sd->depth_view, NULL);
     vkDestroyImage(vk->device, sd->depth_image, NULL);
     vkFreeMemory(vk->device, sd->depth_memory, NULL);
@@ -11168,6 +11174,17 @@ void rhi_offscreen_fbo_destroy(RHIDevice *dev, RHIOffscreenFBO *fbo) {
             dev, fbo->color_tex, RHI_RES_TEXTURE);
         if (ctd && vk->shadow_tex_view == ctd->view)
             vk->shadow_tex_view = VK_NULL_HANDLE;
+        if (!ctd) {
+            fd->color_view = VK_NULL_HANDLE;
+            fd->color_image = VK_NULL_HANDLE;
+            fd->color_memory = VK_NULL_HANDLE;
+        }
+    }
+    if (rhi_handle_valid(fbo->depth_tex) &&
+        !rhi_get_resource_typed(dev, fbo->depth_tex, RHI_RES_TEXTURE)) {
+        fd->depth_view = VK_NULL_HANDLE;
+        fd->depth_image = VK_NULL_HANDLE;
+        fd->depth_memory = VK_NULL_HANDLE;
     }
     vk_offscreen_fbo_release(vk, fd);
     /* R425: free the VKTextureData structs behind the color/depth texture
@@ -11711,6 +11728,12 @@ void rhi_mrt_fbo_destroy(RHIDevice *dev, RHIMRTFBO *fbo) {
     VK_RETIRE(vk, VK_OBJECT_TYPE_RENDER_PASS, md->render_pass);
     VK_RETIRE(vk, VK_OBJECT_TYPE_RENDER_PASS, md->render_pass_load);
     for (u32 i = 0; i < md->attachment_count; i++) {
+        if (rhi_handle_valid(fbo->color_tex[i]) &&
+            !rhi_get_resource_typed(dev, fbo->color_tex[i], RHI_RES_TEXTURE)) {
+            md->color_views[i] = VK_NULL_HANDLE;
+            md->color_images[i] = VK_NULL_HANDLE;
+            md->color_memories[i] = VK_NULL_HANDLE;
+        }
         VK_RETIRE(vk, VK_OBJECT_TYPE_IMAGE_VIEW, md->color_views[i]);
         VK_RETIRE(vk, VK_OBJECT_TYPE_IMAGE, md->color_images[i]);
         VK_RETIRE(vk, VK_OBJECT_TYPE_DEVICE_MEMORY, md->color_memories[i]);
@@ -11725,6 +11748,12 @@ void rhi_mrt_fbo_destroy(RHIDevice *dev, RHIMRTFBO *fbo) {
                 dev->slots[fbo->color_tex[i].index].ptr = NULL;
             rhi_free_slot(dev, fbo->color_tex[i]);
         }
+    }
+    if (rhi_handle_valid(fbo->depth_tex) &&
+        !rhi_get_resource_typed(dev, fbo->depth_tex, RHI_RES_TEXTURE)) {
+        md->depth_view = VK_NULL_HANDLE;
+        md->depth_image = VK_NULL_HANDLE;
+        md->depth_memory = VK_NULL_HANDLE;
     }
     VK_RETIRE(vk, VK_OBJECT_TYPE_IMAGE_VIEW, md->depth_view);
     VK_RETIRE(vk, VK_OBJECT_TYPE_IMAGE, md->depth_image);
@@ -12082,6 +12111,12 @@ void rhi_cubemap_depth_fbo_destroy(RHIDevice *dev, RHICubemapDepthFBO *fbo) {
     vkDestroyRenderPass(vk->device, cd->render_pass, NULL);
     if (cd->render_pass_load)
         vkDestroyRenderPass(vk->device, cd->render_pass_load, NULL);
+    if (rhi_handle_valid(fbo->depth_tex) &&
+        !rhi_get_resource_typed(dev, fbo->depth_tex, RHI_RES_TEXTURE)) {
+        cd->depth_view = VK_NULL_HANDLE;
+        cd->depth_image = VK_NULL_HANDLE;
+        cd->depth_memory = VK_NULL_HANDLE;
+    }
     vkDestroyImageView(vk->device, cd->depth_view, NULL);
     vkDestroyImage(vk->device, cd->depth_image, NULL);
     vkFreeMemory(vk->device, cd->depth_memory, NULL);

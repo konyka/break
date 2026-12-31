@@ -36,6 +36,8 @@
 
 2026-12-29 Apple M2 MoltenVK 聚焦证据：device-lost **28/28 场景**通过（前四轮 26 + 聚合 offscreen/MRT 2），连同 alloc-fault、present-recovery、error-contract、wsi-attach、frame-lifecycle、capabilities、static-call-order 和完整 test_vulkan 为 **9/9 PASS**；真实图形 3/3，test_vulkan validation gate=0。聚合用例覆盖非 lost 回收失败、同句柄重试、commit 一次及 destroy 后 idle；ASan 修复前实际捕获两类 UAF，修复后完整 28 场景通过。`detect_leaks=0` 仅关闭 LSan，不当作无泄漏证明。AS 仅完成代码接线，本机无 acceleration-structure feature；连续多层 host OOM 的 fail-stop 未实测。新故障在真实驱动 wait 前注入，真实提交保持未完成引用；这验证后端错误处理而非真实 GPU 丢失，未改变上述 Windows/NVIDIA 根因仍未确定的结论。
 
+2026-12-31 Apple M2 MoltenVK 补充：新增 attachment-first 的 shadow/offscreen/MRT/cubemap-depth 四场景，旧实现均实际报告同一 image view/image/memory 的失效句柄二次销毁；解除已失效 texture slot 对应别名后，普通与 ASan/UBSan **32/32** 通过，validation 为 **0 条诊断**，相关 RHI focused **9/9 PASS**。该顺序覆盖公开 attachment 先销毁再聚合销毁，不改变设备丢失与 pending 的既有结论，也不作为真实 TDR、AS 硬件或其它驱动证据。
+
 ## 实测数据行（计划 B，2026-10-15）
 
 填写纪律：禁止无收据填表。只有携带收据的 lane 填实测值；其余 lane 标注「本次无收据」，等级沿用上表，数据列待对应 CI 日志（`Vulkan GPU:` 与 `VK: swapchain present mode=` 两行，见 `rhi_vk.c`）补齐。`feature_bits` 位定义见 `rhi.h` `RHIFeatureBits`；`dynamic_rendering_supported`/`synchronization2_supported` 为迁移期「只探测不消费」字段（`rhi_vk.c` vk_init）。

@@ -1531,6 +1531,136 @@ static int case_mrt_pending_destroy_retry(void) {
     return failures;
 }
 
+static void expect_attachment_destroy_count(RHIVkTestCounts before, u32 views,
+                                            u32 memories, int *failures) {
+    RHIVkTestCounts after = test_counts();
+    expect_true(after.image_view_destroy == before.image_view_destroy + views &&
+                after.memory_free == before.memory_free + memories,
+                "attachment/aggregate alias was destroyed more than once", failures);
+}
+
+static void finish_attachment_reclaim(Fixture *fixture, int *failures) {
+    static const char source[] =
+        "#version 460\nlayout(local_size_x = 1) in;\nvoid main() {}\n";
+    RHIShader shader = rhi_shader_create_compute(fixture->device, source, sizeof(source) - 1u);
+    RHIPipelineDesc desc = {0};
+    desc.is_compute = true;
+    desc.frag = shader;
+    RHIPipeline pipeline = rhi_pipeline_create(fixture->device, &desc);
+    expect_true(rhi_handle_valid(shader) && rhi_handle_valid(pipeline),
+                "attachment reclaim compute setup failed", failures);
+    for (u32 i = 0u; i < 2u; ++i) {
+        RHICmdBuffer *cmd = begin_frame(fixture->device, failures);
+        if (cmd != NULL) {
+            rhi_cmd_bind_pipeline(cmd, pipeline);
+            rhi_cmd_dispatch(cmd, 1u, 1u, 1u);
+            end_frame(fixture->device, failures);
+            expect_true(rhi_present_ex(fixture->device) == RHI_RESULT_OK,
+                        "attachment reclaim present failed", failures);
+        }
+    }
+    if (rhi_handle_valid(pipeline)) rhi_pipeline_destroy(fixture->device, pipeline);
+    if (rhi_handle_valid(shader)) rhi_shader_destroy(fixture->device, shader);
+    expect_true(rhi_device_idle(fixture->device), "attachment reclaim idle failed", failures);
+    RHICmdBuffer *final_cmd = begin_frame(fixture->device, failures);
+    if (final_cmd != NULL) {
+        end_frame(fixture->device, failures);
+        expect_true(rhi_present_ex(fixture->device) == RHI_RESULT_OK,
+                    "attachment reclaim final present failed", failures);
+    }
+    expect_true(rhi_device_idle(fixture->device), "attachment reclaim final idle failed", failures);
+}
+
+static int case_shadow_attachment_first_destroy(void) {
+    Fixture fixture;
+    int failures = 0;
+    int created = fixture_create(&fixture, "rhi-shadow-attachment-first-destroy");
+    if (created != 0) return created;
+    RHIShadowMap sm = rhi_shadow_map_create(fixture.device, 8u, 8u);
+    expect_true(rhi_handle_valid(sm.fbo), "shadow attachment setup failed", &failures);
+    finish_attachment_reclaim(&fixture, &failures);
+    RHIVkTestCounts before = test_counts();
+    if (rhi_handle_valid(sm.fbo)) {
+        expect_true(rhi_device_idle(fixture.device), "shadow attachment idle failed", &failures);
+        rhi_texture_destroy(fixture.device, sm.depth_tex);
+        rhi_shadow_map_destroy(fixture.device, &sm);
+        finish_attachment_reclaim(&fixture, &failures);
+    }
+    expect_attachment_destroy_count(before, 1u, 1u, &failures);
+    fixture_destroy(&fixture);
+    expect_zero_live_resources(&failures);
+    return failures;
+}
+
+static int case_offscreen_attachment_first_destroy(void) {
+    Fixture fixture;
+    int failures = 0;
+    int created = fixture_create(&fixture, "rhi-offscreen-attachment-first-destroy");
+    if (created != 0) return created;
+    RHIOffscreenFBO fbo = rhi_offscreen_fbo_create(fixture.device, 8u, 8u);
+    expect_true(rhi_handle_valid(fbo.fb), "offscreen attachment setup failed", &failures);
+    finish_attachment_reclaim(&fixture, &failures);
+    RHIVkTestCounts before = test_counts();
+    if (rhi_handle_valid(fbo.fb)) {
+        expect_true(rhi_device_idle(fixture.device), "offscreen attachment idle failed", &failures);
+        expect_true(rhi_handle_valid(fbo.depth_tex), "offscreen depth handle is invalid", &failures);
+        rhi_texture_destroy(fixture.device, fbo.color_tex);
+        rhi_texture_destroy(fixture.device, fbo.depth_tex);
+        rhi_offscreen_fbo_destroy(fixture.device, &fbo);
+        finish_attachment_reclaim(&fixture, &failures);
+        expect_attachment_destroy_count(before, 2u, 2u, &failures);
+    }
+    fixture_destroy(&fixture);
+    expect_zero_live_resources(&failures);
+    return failures;
+}
+
+static int case_mrt_attachment_first_destroy(void) {
+    Fixture fixture;
+    int failures = 0;
+    int created = fixture_create(&fixture, "rhi-mrt-attachment-first-destroy");
+    if (created != 0) return created;
+    RHIFormat formats[2] = {
+        RHI_FORMAT_R8G8B8A8_UNORM, RHI_FORMAT_R8G8B8A8_UNORM
+    };
+    RHIMRTFBO fbo = rhi_mrt_fbo_create(fixture.device, 8u, 8u, formats, 2u);
+    expect_true(rhi_handle_valid(fbo.fb), "MRT attachment setup failed", &failures);
+    finish_attachment_reclaim(&fixture, &failures);
+    RHIVkTestCounts before = test_counts();
+    if (rhi_handle_valid(fbo.fb)) {
+        expect_true(rhi_device_idle(fixture.device), "MRT attachment idle failed", &failures);
+        rhi_texture_destroy(fixture.device, fbo.color_tex[0]);
+        rhi_texture_destroy(fixture.device, fbo.depth_tex);
+        rhi_mrt_fbo_destroy(fixture.device, &fbo);
+        finish_attachment_reclaim(&fixture, &failures);
+    }
+    expect_attachment_destroy_count(before, 3u, 3u, &failures);
+    fixture_destroy(&fixture);
+    expect_zero_live_resources(&failures);
+    return failures;
+}
+
+static int case_cubemap_depth_attachment_first_destroy(void) {
+    Fixture fixture;
+    int failures = 0;
+    int created = fixture_create(&fixture, "rhi-cubemap-depth-attachment-first-destroy");
+    if (created != 0) return created;
+    RHICubemapDepthFBO fbo = rhi_cubemap_depth_fbo_create(fixture.device, 8u);
+    expect_true(rhi_handle_valid(fbo.fb), "cubemap depth attachment setup failed", &failures);
+    finish_attachment_reclaim(&fixture, &failures);
+    RHIVkTestCounts before = test_counts();
+    if (rhi_handle_valid(fbo.fb)) {
+        expect_true(rhi_device_idle(fixture.device), "cubemap attachment idle failed", &failures);
+        rhi_texture_destroy(fixture.device, fbo.depth_tex);
+        rhi_cubemap_depth_fbo_destroy(fixture.device, &fbo);
+        finish_attachment_reclaim(&fixture, &failures);
+    }
+    expect_attachment_destroy_count(before, 7u, 1u, &failures);
+    fixture_destroy(&fixture);
+    expect_zero_live_resources(&failures);
+    return failures;
+}
+
 typedef int (*CaseFn)(void);
 typedef struct {
     const char *name;
@@ -1572,6 +1702,10 @@ int main(int argc, char **argv) {
         { "layout_submit_wait_retry", case_layout_submit_wait_retry },
         { "offscreen_pending_destroy_retry", case_offscreen_pending_destroy_retry },
         { "mrt_pending_destroy_retry", case_mrt_pending_destroy_retry },
+        { "shadow_attachment_first_destroy", case_shadow_attachment_first_destroy },
+        { "offscreen_attachment_first_destroy", case_offscreen_attachment_first_destroy },
+        { "mrt_attachment_first_destroy", case_mrt_attachment_first_destroy },
+        { "cubemap_depth_attachment_first_destroy", case_cubemap_depth_attachment_first_destroy },
     };
     const char *selected = argc > 1 ? argv[1] : NULL;
     int failures = 0;
