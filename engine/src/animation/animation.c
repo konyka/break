@@ -270,7 +270,7 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
         return false;
     AnimationLayer *L = &state->layers[layer];
     if (L->queued_transition_active) {
-        if (L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count > 4u) return false;
+        if (L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count > 5u) return false;
         if (L->queued_tail_count > 5u ||
             (L->queued_tail_count >= 1u &&
              !L->queued_tail[0].transition_active) ||
@@ -283,7 +283,7 @@ bool anim_layer_queue_transition(AnimBlendState *state, u32 layer,
             (L->queued_tail_count == 5u &&
              !L->queued_tail[4].transition_active)) return false;
         if (L->mode != ANIM_BLEND_OVERRIDE &&
-            !(L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count <= 4u))
+            !(L->mode == ANIM_BLEND_ADDITIVE && L->queued_tail_count <= 5u))
             return false;
         if (state->crossfade.active && state->crossfade.layer_index == layer)
             return false;
@@ -1481,9 +1481,13 @@ void anim_blend_evaluate(AnimBlendState *state, f32 dt,
                 Vec3 eighth_pos[ANIM_BLEND_MAX_BONES];
                 Quat eighth_rot[ANIM_BLEND_MAX_BONES];
                 Vec3 eighth_scl[ANIM_BLEND_MAX_BONES];
-                memcpy(eighth_pos, state->local_positions, bc * sizeof(Vec3));
-                memcpy(eighth_rot, state->local_rotations, bc * sizeof(Quat));
-                memcpy(eighth_scl, state->local_scales, bc * sizeof(Vec3));
+                if (L->mode == ANIM_BLEND_ADDITIVE) {
+                    fill_bind_pose(eighth_pos, eighth_rot, eighth_scl, bc);
+                } else {
+                    memcpy(eighth_pos, state->local_positions, bc * sizeof(Vec3));
+                    memcpy(eighth_rot, state->local_rotations, bc * sizeof(Quat));
+                    memcpy(eighth_scl, state->local_scales, bc * sizeof(Vec3));
+                }
                 if (eighth_clip) {
                     clip_sample(eighth_clip, eighth->time, eighth_pos, eighth_rot,
                                 eighth_scl, state->bone_count);
