@@ -30,7 +30,7 @@
 
 - 激活 guard 改为仅当 additive 且 `queued_tail_count>5u` 时拒绝；既有 OVERRIDE-only 守卫额外接受 `mode==ADDITIVE && queued_tail_count<=5u`。override 原三至八项逻辑不变。
 - 第八项复用 `grow_queued_tail` 后写 tail 5，包含 `clip_index/speed/looping/time/transition_priority/transition_weight/transition_time/transition_active`；初始 time/priority/weight 为0，active=true。
-- 正常 capacity8 时第八项不触发 realloc，pointer/capacity不变。强制 `capacity=count=5` 的扩容 OOM 必须保持完整 state、旧 pointer/capacity/count、内联字段和五份旧 tail 深字节，恢复后可成功并恢复 capacity8。
+- 正常 capacity8 时第八项不触发 realloc，pointer/capacity不变。强制 `capacity=count=5` 的扩容 OOM 必须保持完整 state、旧 pointer/capacity/count、内联字段和五份旧 tail 深字节，恢复后可成功并按既有策略从 capacity5 增长到 capacity10。
 - 第九项 additive 在分配前原子拒绝，使用六份旧 tail 的深快照、完整 state 和 realloc 调用数验证；普通 FIFO 冲突规则不变。override 第八项仍成功，override 第九项继续按现有上限原子拒绝。
 - `anim_layer_set_mode` 在已有活动 transition 时只允许保持原 mode；公开 API、结构布局和动态 tail 所有权不变。
 
