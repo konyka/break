@@ -19279,3 +19279,87 @@ Still missing: certificate revocation (CRL/OCSP), proxy support, HTTP/2, and a s
 - **直接证据**：真实 compute dispatch + present 推进回收后，shadow 为 **1 view/1 memory**，offscreen 为 **2/2**，MRT 为 **3/3**，cubemap-depth 为 **7 view/1 memory**，终局资源归零。普通和 ASan/UBSan 全部 **32/32 PASS**，validation 为 **0 条诊断**，相关 RHI focused **9/9 PASS**；Apple `detect_leaks=0` 不代表有LSan证据。独立 scoped 审查通过。
 - **完整 macOS**：Metal `engine/build-macos-current` **562 = 557 PASS + 5条件SKIP + 0 FAIL（475.45秒）**；auto/Vulkan `engine/build-macos` **569 = 563 PASS + 6条件SKIP + 0 FAIL（281.93秒）**。生产提交为 `42276855732d8c592589ccca6c2b8813e56200c5`，树半保持 **101 delivered + 14 open + 32 kept，9 documents，0 findings**，不新增能力交付行。
 - **边界**：这是 attachment/aggregate 销毁顺序的失效句柄与潜在驱动崩溃修复，不宣称原28场景的固定顺序都曾崩溃。真实TDR、真实AS硬件、连续多层OOM、其它驱动与实体机未由本机结果替代；MSAA、slot 重用与 stale attachment + DEVICE_LOST 的组合仅按代码复审，未另设运行时场景。
+
+## Cry兼容八项活动additive transition（2026-12-31）
+
+- **范围与生产**：Task 2 BASE及Task 1生产均为 `824ef510390e8111fb91e142adb6ef1acae761e6`。tail 5接受第八项ADDITIVE活动，active_count最大8；第九项ADDITIVE在分配前原子拒绝，完整state和六份深尾字节不变，第九项OVERRIDE仍拒绝。正常第八项复用capacity 8且realloc为0；强制 `capacity==count==5` 的第八项扩容OOM保持完整state、pointer/capacity/count和五份深尾字节，故障清除后重试成功并按既有策略增长到capacity 10。OVERRIDE-only守卫、公开布局与动态FIFO所有权不变，旧两至七项ADDITIVE、二至八项OVERRIDE及普通FIFO保持兼容。
+- **独立求值与手算**：八项独立time/speed/loop/event/TRS，第八项以position 0、identity rotation、scale 1的additive-neutral seed开始，OVERRIDE仍从 `state->local_*` seed。raw `(1-p1)(1-p2)(1-p3)(1-p4)(1-p5)(1-p6)(1-p7),p1(1-p2)(1-p3)(1-p4)(1-p5)(1-p6)(1-p7),p2(1-p3)(1-p4)(1-p5)(1-p6)(1-p7),p3(1-p4)(1-p5)(1-p6)(1-p7),p4(1-p5)(1-p6)(1-p7),p5(1-p6)(1-p7),p6(1-p7),p7` 分别shaping并归一化；p1至p7均为.5时weights为 **107890705/1089135283628、107890705/1089135283628、438356945/1089135283628、1809019825/1089135283628、7700341025/1089135283628、34805541433/1089135283628、174027707165/1089135283628、870138535825/1089135283628**，position **157029654930259/8713082269024**、scale **2381161824089/272283820907**，公开nlerp首帧z/w **0.0430188721/0.9990742598**；最终为 **37/2、9** 与 **0.0326840182/0.9994657348**。非identity bone1保持 **6/2/90°Z**。
+- **八类缺失与层权重**：第八项缺失为 **70015801347759/8713082269024、3433677545581/1089135283628**，第七项为 **71118649910617/4356541134512、605748646669/77795377402**，第六项为 **154593267029949/8713082269024、9350619589191/1089135283628**，第五项为 **39151534043471/2178270567256、339065926152/38897688701**，第四项为 **22422470591037/1244726038432、9519220236881/1089135283628**，第三项为 **11215621143331/622363019216、680269327319/77795377402**，第二项为 **157028360241799/8713082269024、9524539405651/1089135283628**，当前项为 **157029223367439/8713082269024、2381161824089/272283820907**，第八项time均为 `.001953125`，事件只来自实际存在clip。layer weight、`additive_weight`、`layer_blend`之后由层0 multilayer门控，组合position **209308148544403/17426164538048**、scale **2925729465903/544567641814**，基层保持 **6/2**、identity和bone1的90°Z。
+- **提升与时间边界**：逐帧 **8→7→6→5→4→3→2→1** 且每次求值最多提升一个队首，保留第八项time/speed/loop/priority/weight/trans_time，OVERRIDE清零语义不变。zero-weight继续，预淡出no-pose不停止后续项也不复活旧项；mid、正/反loop-wrap及完整周期事件、零duration和反向dt均保持定义。
+- **Task 1与恢复证据**：Task 1已批准状态为focused **5/5**、animation **187/187**、locomotion **10/10**、AIM **5/5**、注册 **704**。Task 2全部恢复后复验相同结果，生产与Task 1正式测试diff为0；本Task只执行focused、direct和注册检查，未运行完整704、sanitizer、fuzz、Task 3或远端门禁。
+- **Task 2执行方式**：`build-animation-eight-active-additive/task2-mutations/run_mutations.py` 每轮只改一个概念性生产缺陷，构建animation/locomotion/AIM并运行同三项CTest，保存mutant diff、build/direct/CTest原始日志和精确SHA-256恢复证明。临时不中断探针与正式测试合计188项，每轮CTest状态精确为8，同探针PASS控制188/188。显式manifest `validate_evidence.py` 比较预期/实际round及exclusion集合，派生class/round计数，并拒绝缺失、重复、未知、不当排除、错误状态/计数/hash、空或错误类型RED/PASS targets和原始exit不一致；实测 **validated_classes=13、validated_rounds=19、exclusions=9、findings=0**（即 **13 classes + 19 rounds + 9 exclusions + 0 findings**），34项自测（33项负向及1个有效fixture）全部通过。
+- **变异1——保留第八项ADDITIVE激活拒绝**：`eighth_activation`、active_count 8、tail_count 6和第八项clip均目标RED；先前七项setup/active_count与capacity/pointer复用为PASS。
+- **变异2——第八项从state-local seed**：非identity bone1的position 6、scale 2、90°Z四元数z/w均RED；同一变异在第八项clip缺失时另取得neutral position **70015801347759/8713082269024**、scale **3433677545581/1089135283628** RED。主场景全通道bone0 TRS、identity旋转及缺失场景time/event为PASS不变量。
+- **变异3——八项不归一化**：令归一化sum为1，**107890705/1089135283628、107890705/1089135283628、438356945/1089135283628、1809019825/1089135283628、7700341025/1089135283628、34805541433/1089135283628、174027707165/1089135283628、870138535825/1089135283628** 八项weight及 **157029654930259/8713082269024、2381161824089/272283820907** 输出均RED；time/priority和有限性为PASS。
+- **变异4——第八项time不推进**：首帧 `.001953125`、第八项clip缺失场景和提升后的第八项time均RED；其他clip clocks、缺失场景pose和提升后speed/loop/priority/weight/trans_time为PASS。
+- **变异5——漏第八项事件**：mid、正向loop-wrap、反向wrap、完整周期以及当前/第二/第三/第四/第五/第六/第七项缺失时的第八项事件均RED；第八项自身缺失不虚构事件为PASS，其他五项mid事件、time和loop time为PASS。
+- **变异6——一帧连续提升两项或p1<1提前提升**：两个独立子变异在中间阶段的active_count/current clip均目标RED，提前提升还包含首轮提前出队。两路径最终active_count 1/current clip 8以及 **37/2、9** 均为PASS不变量，不要求无区分度的终态RED。
+- **变异7——提升/左移丢第八项metadata**：以独立 `looping=true`、较长duration探针取得time/speed/loop/priority/weight/trans_time六项RED，clip/count保持PASS；独立OVERRIDE探针的priority/weight/trans_time清零和queued inactive保持PASS。
+- **变异8——第八项clip缺失时丢弃transition**：transition-drop使主场景 **157029654930259/8713082269024、2381161824089/272283820907**、缺失第八项scale **3433677545581/1089135283628** 及第八项time RED；缺失neutral position **70015801347759/8713082269024** 因position零贡献保持PASS，未强行计红。priority/weight、其他clocks/count和其他事件为PASS。
+- **变异9——no-pose第八项复活**：no-pose第八项time/priority、inactive、layer_blend 0、事件及后续current clip/active_count均RED；预淡出首帧inactive/blend/time和进入no-pose时的active_count 8为PASS。
+- **变异10——接受第九项ADDITIVE及独立覆盖旧尾**：普通acceptor的ninth accepted、完整state、count/active_count、强制capacity==count时realloc/capacity均RED，旧六份深尾字节和未移动pointer/capacity/realloc为PASS。独立且仅在第九项提交时覆盖旧clip id的子变异取得六份深尾字节RED，同时保留完整state/count与强制扩容RED证据，未把普通acceptor下天然保留的旧尾强行计红。
+- **变异11——第八项扩容OOM预提交**：capacity-precommit使完整state/capacity及retry realloc RED，pointer/count/深尾为PASS；独立count-precommit使count/state和retry目标RED，pointer/capacity/深尾为PASS；独立retry-failure使retry/retry active_count/count/capacity RED，clean OOM完整state及未触及字段由PASS控制验证。未要求同一变异全字段失败。
+- **变异12——layer_blend或multilayer错用**：漏乘layer_blend使 **209308148544403/17426164538048、2925729465903/544567641814** 均RED，既有门控基层保持PASS；独立门控错用使基层bone0 position/scale/rotation RED，首轮层权重输出为PASS。不受additive影响的bone1仅position/scale记录为PASS不变量；组合base-rotation断言在该变异中为RED，不能据此宣称bone1 rotation PASS。
+- **变异13——零duration或反向dt**：移除零duration下限使dt=0时priorities/weights/output有限性、后续weight、提升后time和逐帧提升RED；删除priority的 `fabs(dt)` 使反向dt的priority、八项weight、position/scale和逐帧提升RED，未被该变异改变的独立clip time及有限性为PASS。
+- **排除与无效试跑**：显式exclusion manifest共 **9 exclusions**：`c01_initial_unused_helpers`（未使用helper编译失败）、`c01_activation_fixture_off_by_one`（错误八项fixture）、`c04_time_replacement_mismatch`（未落盘的replacement miss）、`c07_loop_time_zero_fixture`（loop回卷使time探针不敏感）、`c11_unscoped_capacity_precommit`（波及七项并中止）、`c13_reverse_output_constant_mismatch`、`c13_reverse_negative_layer_blend_fixture`（两个反向dt fixture问题）、`c13_zero_time_invariant_label`（RED目标误命名为invariant）和 `c10_tail_overwrite_unscoped_setup`（fixture阶段即覆盖旧尾）。这些exclusion不计19个有效轮；原始diff/log及适用时的恢复证据予以保留。`c04_time_replacement_mismatch`仅保留setup-failure记录：replacement在源文件写入前miss，未执行任何测试，也未写源文件，因此无需恢复，不宣称存在restoration record。
+- **合同与anchor**：两至七项ADDITIVE历史行及anchor保持 `94079efc`、`72fa4f86`、`e4980f11`、`dc8c3f05`、`e2516b3f`、`ea2c5654` 不变。新第102行使用 `fill_bind_pose(eighth_pos, eighth_rot, eighth_scl, bc);`，`git log --reverse -S` 仅返回Task 1生产 `824ef510390e8111fb91e142adb6ef1acae761e6`。合同-only RED exit 1，唯一finding为缺 `824ef510` 第102行，输出 **101 delivered + 14 open + 32 kept + 9 documents + 1 finding**，对应101个文档delivered对102个合同要求。GREEN后树半 **102 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **102 rows + 0 findings**。
+- **证据与开放边界**：Task 1首次运行即GREEN的断言由上述十三类19个有效行为敏感变异轮补证；只逐项声称实际取得的RED，PASS不变量不写成失败。逐轮脚本、探针、有效/无效原始日志保留在 `build-animation-eight-active-additive/task2-mutations/`。本项只有source-derived与unit/CTest证据；**复杂flags、fade/crossfade完整组合、deferred queue、repeat/start-after、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity**继续开放；QNX暂停且不读取凭据，Snowflake pin保持 `c72c6285fac34bd0e0f5c5086a1eb0468156d53d`，长期goal不complete。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 八项活动additive实际恢复记录验证修正（2026-12-31，fix 1/5）
+
+- **问题**：原runner在恢复前把 `status.restored_hashes` 赋为baseline，validator只读status而不读实际 `restoration.json`，因此删除或破坏实际记录不会被发现。
+- **runner修正**：`finally` 恢复两文件后实测SHA-256，将实测值写入独立 `restoration.json`，再同步到本轮 `status.json`；既有19轮也按当前受保护文件实测hash同步，不再以赋值代替测量。
+- **validator修正**：每轮必须存在实际 `restoration.json`；顶层仅允许name/restored_hashes/matches_baseline，name必须对应当前轮，flag必须为 `true`。restored_hashes必须精确包含两个受保护文件、逐项等于baseline及status，并由validator重新计算当前两文件hash进行比对。缺失、损坏、部分键、额外键、错误轮名、错误hash、false和当前文件漂移均产生finding。
+- **TDD与实测**：先新增8个直接删除/破坏实际记录且保持 `status.json` 字节不变的负向用例，旧validator返回空findings而全部失败；实现后自测 **33/33 PASS（32负向+1有效fixture）**。既有19轮actual/status/current三方hash一致，真实validator输出 **validated_classes=13 validated_rounds=19 exclusions=9 findings=0**。生产与Task 1正式测试未修改，focused/direct/registration、102行树半/Git半及 `git diff --check` 均复验通过。
+
+
+## 八项活动additive空恢复记录拒绝修正（2026-12-31，fix 2/5）
+
+- **问题**：fix 1/5的 `_validate_restoration` 在 `_read_json` 返回空对象时提前return，因此字面 `{}` 能在status和当前文件不变时绕过全部必需键与hash检查。
+- **TDD**：新增 `test_empty_actual_restoration_record`，仅把实际 `restoration.json` 写成 `{}` 并保持 `status.json` 字节不变。修正前该用例得到空findings并失败，其余33项保持通过。
+- **修正**：`_read_json` 对空JSON对象显式记finding；`_validate_restoration` 不再提前return，空对象、缺文件和缺少精确两文件键的记录继续进入顶层键、轮名、flag、hash和当前文件检查，确保fail closed。
+- **结果**：保留原33项自测并新增空对象用例，最终 **34/34 PASS（33负向+1有效fixture）**；19个真实记录及当前两文件hash复验 **validated_classes=13 validated_rounds=19 exclusions=9 findings=0**。生产和Task 1正式测试未改，102行树半/Git半均0 findings，`git diff --check` 通过。
+
+
+## 八项活动additive容量修复后证据再生成（2026-12-31）
+
+- **原始历史与RED**：原 `build-animation-eight-active-additive/task2-mutations/` 未改写，整体迁移并保留为 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`。迁移前在当前 `g_clips[9]` 文件上运行原validator得到 **13 classes、19 rounds、9 exclusions、19 findings**，19项均为 `engine/tests/test_animation.c` current-file hash与actual restoration record不一致；原始输出保存在 `build-a8additive-task3-logs/phase-a/22-stale-evidence-validator-red.log`。
+- **新基线**：新 `task2-mutations/` 基于 `9f17d121b2a97fc49f5d35f0aca690bd1ff2e606`。`engine/src/animation/animation.c` SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`，`engine/tests/test_animation.c` 为 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`。旧测试hash `44ccaa5bea793a7f3d693952ed1b1a3328e7de33ab304f5b509a661a7441d0d8`只保留在历史包，未回填或伪装为当前hash。
+- **19轮实际重跑**：`python3 build-animation-eight-active-additive/task2-mutations/run_mutations.py` 未使用 `--only`，耗时55.02秒。每轮均目标RED、animation总数188、CTest exit 8、locomotion/AIM PASS、PASS-control 188/188并精确恢复。依次输出：
+
+```text
+c01_eighth_activation_reject: RED=4 PASS=3 animation=188 CTest=8 control=PASS
+c02_eighth_state_seed: RED=5 PASS=5 animation=188 CTest=8 control=PASS
+c03_eighth_skip_normalization: RED=10 PASS=3 animation=188 CTest=8 control=PASS
+c04_eighth_time_freeze: RED=3 PASS=4 animation=188 CTest=8 control=PASS
+c05_eighth_event_drop: RED=11 PASS=6 animation=188 CTest=8 control=PASS
+c06_two_promotions_per_frame: RED=12 PASS=7 animation=188 CTest=8 control=PASS
+c06_early_p1_promotion: RED=14 PASS=5 animation=188 CTest=8 control=PASS
+c07_eighth_promotion_metadata_drop: RED=6 PASS=4 animation=188 CTest=8 control=PASS
+c08_eighth_transition_drop: RED=5 PASS=5 animation=188 CTest=8 control=PASS
+c09_no_pose_eighth_revival: RED=8 PASS=3 animation=188 CTest=8 control=PASS
+c10_accept_ninth_additive: RED=8 PASS=10 animation=188 CTest=8 control=PASS
+c10_ninth_commit_tail_overwrite: RED=15 PASS=3 animation=188 CTest=8 control=PASS
+c11_oom_capacity_precommit: RED=3 PASS=10 animation=188 CTest=8 control=PASS
+c11_oom_count_precommit: RED=6 PASS=7 animation=188 CTest=8 control=PASS
+c11_oom_retry_failure: RED=6 PASS=7 animation=188 CTest=8 control=PASS
+c12_layer_blend_drop: RED=2 PASS=10 animation=188 CTest=8 control=PASS
+c12_multilayer_gate_misuse: RED=3 PASS=9 animation=188 CTest=8 control=PASS
+c13_zero_duration_nan: RED=7 PASS=3 animation=188 CTest=8 control=PASS
+c13_reverse_dt_without_fabs: RED=6 PASS=4 animation=188 CTest=8 control=PASS
+```
+
+- **当前validator与自测**：`python3 build-animation-eight-active-additive/task2-mutations/validate_evidence.py build-animation-eight-active-additive/task2-mutations` 输出 `validated_classes=13 validated_rounds=19 exclusions=9 findings=0`，exit 0；`python3 build-animation-eight-active-additive/task2-mutations/test_validate_evidence.py` 为 `Ran 34 tests ... OK`，33项负向及1个有效fixture全部通过。当前文件检查未绕过。
+- **class 12事实修正**：新 `c12_multilayer_gate_misuse/status.json` 的PASS仅为 `base_bone1_position_preserved` 与 `base_bone1_scale_preserved`（及其他独立目标），组合 `base_rotations_preserved` 为RED；因此PASS不变量只声称bone1 position/scale，不声称bone1 rotation。
+- **c04保留修正**：新 `exclusions/c04_time_replacement_mismatch/setup-failure.json` 明确replacement miss发生在源文件写入前，`source_written=false`、`tests_executed=false`、`restoration_required=false`。历史空目录未改写，当前文档不再宣称该exclusion存在restoration record。
+- **class 8计划/规格修正**：transition-drop只要求缺失第八项scale/time RED；缺失neutral position因additive-neutral位置贡献为零而明确为PASS。独立missing-position RED仍由class 2的state-local-seed变异要求并取得，plan/spec均保留该要求。
+- **再生成后复验**：focused五目标构建2.79秒，focused CTest **5/5 PASS（0.04秒）**；直接animation **187/187**、locomotion **10/10**、AIM **5/5**；注册 **704**。树半 **102 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **102 rows + 0 findings**。最终current-evidence validator再次为 **13 classes + 19 rounds + 9 exclusions + 0 findings**。`git diff --exit-code -- engine/src/animation/animation.c engine/tests/test_animation.c` 与 `git diff --check` 均exit 0，证明正式生产/测试文件保持 corrected HEAD字节。原始命令与输出在 `build-a8additive-task3-logs/phase-a/29-` 至 `39-`。
+
+
+## 八项活动additive Task 3本地验证、审查与证据再生成（2026-12-31）
+
+- **Phase A实测**：Clang **23.1.6**。ASan+UBSan配置/初始构建 **4.52/21.39秒**；容量fixture修正后的重建 **2.85秒**，显式LSan focused **5/5 PASS（0.11秒）**，直接animation **187/187**、locomotion **10/10**、AIM **5/5**，无sanitizer诊断且未关闭LSan。TSan配置/构建 **5.91/1.67秒**，focused **3/3 PASS（0.07秒）**，无TSan诊断。默认all构建 **79.95秒**；未过滤CTest **704 registered = 700 PASS + 4 SKIP + 0 FAIL（716.64秒）**，四个skip为D3D12 dependency gate及三个core_app NM能力合同。独立fuzz配置/30目标构建 **4.19/27.59秒**，fuzz **37/37 PASS（wrapper 6.78秒，CTest 6.77秒）**；七项合同 **7/7 PASS（202.89秒）**。原始日志在 `build-a8additive-task3-logs/phase-a/`。
+- **内存安全修正与审查**：原ASan RED为 `g_clips[8]` 在base clip 0加additive clips 1–8时越界；`9f17d121b2a97fc49f5d35f0aca690bd1ff2e606` 仅把测试fixture改为 `g_clips[9]`，scoped review接受且确认无新增破坏。whole-branch初审为 **With fixes**；后续证据修正提交 `f24b32898c0125ca66b7954396881914ae609e54` 经scoped re-review接受，Critical/Important均清零。
+- **证据再生成**：原始19轮证据包完整保留于 `build-animation-eight-active-additive/task2-mutations-pre-capacity-fix/`，迁移前current-file validator实测 **19 stale-hash findings**，未改写旧restoration records。新包基于 `9f17d121b2a97fc49f5d35f0aca690bd1ff2e606`，`engine/src/animation/animation.c` SHA-256为 `e6832339bf876eb8580a25ec6f174289f28924e2ea16e25be2406d28e8b8a751`，`engine/tests/test_animation.c` 为 `0f3ac306e1d4531e58795c5fb9d94df828dd9a18a05d07d8e47ce2c705b30530`。无过滤重跑19轮均目标RED、CTest exit 8并精确恢复；hardened validator实测 **13 classes + 19 rounds + 9 exclusions + 0 findings**，34项测试（33负向+1有效fixture）全部OK。class 12仅声称bone1 position/scale PASS，c04保留无写盘/无测试/无需恢复的setup-failure记录，class 8以scale/time RED并将missing-position保留为class 2独立敏感性证据。
+- **警告与复验**：既有第三方Lua `tmpnam` linker warning精确为默认all **17行**、fuzz **1行**；不冒充新增animation问题。证据再生成后focused **5/5**、直接 **187/10/5**、注册 **704**，树半 **102 delivered + 14 open + 32 kept + 9 documents + 0 findings**、Git半 **102 rows + 0 findings**，`git diff --check`及正式生产/测试文件diff均为0。上述结果只覆盖本地和独立审查证据，后续archive/clean、集成、普通推送与远端状态按实际日志另行追加。
