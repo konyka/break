@@ -2343,3 +2343,12 @@ Cry `SkeletonAnim_Queue.cpp:712-725` 在成功 `push_back` 后按完整FIFO条�
 七项新测试覆盖API/原子性、正反向与loop、生命周期、FIFO/fade、transition及精确/无效duration。Task 3八类18个有效变异轮均目标RED并精确恢复，覆盖两条FIFO路径、fade释放、transition、play/提升、三种crossfade、两层locomotion、setter/default和边界duration；每轮locomotion/AIM与四个非animation focused CTest均PASS。恢复后直接animation **195/195**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，四文件与Task 2 diff为0，证据在 `build-animation-repeat-last-key/task3-mutations/`。合同-only RED只有缺第103行一个finding；GREEN后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **103 rows + 0 findings**。
 
 本项只有source-derived与unit/CTest证据，未运行完整CTest、sanitizer、fuzz、archive、Task 4或远端门禁。**repeat-last-key已交付；start-after仍开放**。自动flags默认策略、独立per-animation flags、deferred queue、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放，Snowflake与QNX边界未改；本项不声称完整CryAnimation对等。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-31）：只关闭内联 start-after 后继子集
+
+`467d227be51e3ebbfdbcec4030fc1aa6e8dc9b27` 只关闭当前项与第一个内联后继之间的start-after窄缺口。后继pending时计queue_count、不计active_count，time/priority/event冻结；前项loop或已有非零repeat_count时，下一次evaluate帧首激活。本帧新形成count仍等待，loop不会永久等待，激活后清count不退回。无repeat非循环前项到尾走普通FIFO提升，后继作为time0/count0的新队首，不声称渐变。空层首项立即play；普通FIFO、即时transition、重复start-after、fade-in/out、mode和crossfade原子拒绝，play/stop/locomotion清pending，旧无delay与活动tail不变。公开 `AnimationLayer`/`AnimBlendState` 布局变化要求所有调用方整体重编译。
+
+六项新测试覆盖API默认与原子性、正反向repeat、loop与旧入口对照、无repeat回退与零speed等待、ADDITIVE neutral-seed/shaping及生命周期。Task 2十类 **24** 个有效变异轮均命名行为RED并精确恢复，每轮build成功、animation exit 1、三项CTest exit 8，直接locomotion **10/10**和AIM **5/5**保持PASS；逐轮保存PASS不变量、diff、原始日志/状态及四文件SHA恢复。最终animation **201/201**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四文件与Task 1一致，证据在 `build-animation-start-after/task2-mutations/`。合同-only RED只有缺第104行一个finding；GREEN后树半 **104 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **104 rows + 0 findings**。
+
+本项只有source-derived与unit/CTest证据，未运行完整CTest、sanitizer、fuzz、archive、Task 3完整门禁、动态Cry参考差分或远端门禁。**内联start-after后继已交付；tail链start-after和通用逐动画flags仍开放**。start-at-keytime、idle/move flags、deferred queue、Cry自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；`g_clips[9]`、Snowflake与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

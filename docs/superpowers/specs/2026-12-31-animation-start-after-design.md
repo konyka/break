@@ -1,7 +1,7 @@
 # Animation Start-After 设计
 
 日期：2026-12-31
-状态：设计已收敛并提交，待实施；交付状态只由后续实测更新。
+状态：Task 1生产与Task 2定向变异、合同及当前文档实测完成；Task 3完整门禁与远端交付待执行。
 基线：`cf6d927578c611180685d272f29b8831e749c4d5`。
 隔离树：`.worktrees/animation-start-after`，分支 `animation-start-after`。
 
@@ -163,7 +163,7 @@ static bool layer_has_transition(const AnimationLayer *L) {
 
 ## 8. 文档、完整门禁与开放边界
 
-交付后新增 `CRY-ANIM-START-AFTER-001`，目标为第 **104** 个 delivered，14 open、32 kept、9 documents 不变。同步当前状态文档、`animation_extended.md`、相关架构/运行文档和 `test_status_ledger.py`。合同-only RED 必须只有缺失的新行，anchor 必须由本切片生产提交首次引入且当前稳定。日期历史不改写。
+已新增 `CRY-ANIM-START-AFTER-001` 和第 **104** 个 delivered，14 open、32 kept、9 documents 不变。已同步八份当前文档、`animation_extended.md`、相关架构/运行文档和 `test_status_ledger.py`。合同-only RED 实际只有缺失的新行；稳定anchor `L->queued_start_after &&` 经 `git log --reverse -S` 与 `verify_status_ledger.py` 确认由Task 1生产提交首次引入。日期历史保持原文，当前边界明确拆分为内联后继已交付、tail链与通用逐动画flags仍开放。
 
 完整门禁包括 focused、默认全部目标、未过滤普通 CTest、独立 fuzz、ASan+UBSan+显式 LSan、TSan、七项合同、最终 HEAD archive/clean、独立逐任务和 whole-branch 审查、master 集成复验、普通推送与实际远端收据。注册预期保持704、fuzz预期37，只写实际输出。skip/cancelled/pending/not triggered 不计通过，WARP/Proton/lavapipe 不冒充物理 GPU。
 
@@ -172,3 +172,30 @@ static bool layer_has_transition(const AnimationLayer *L) {
 ## 9. 决策记录
 
 本次沿用既定增量路线和自动权限，由主代理选择内联 pending 方案并收敛边界；没有额外请求交互，也不把此记录写成用户对具体 API 或测试的另行批准。后续计划、实现和审查均以本规格为唯一范围。
+
+
+## 10. 实施与 Task 2 实测记录（2026-12-31）
+
+Task 1生产提交为 `467d227be51e3ebbfdbcec4030fc1aa6e8dc9b27`。实现保持内联pending API与计数、冻结后继clock/priority/event、下一次evaluate帧首激活、loop防卡死、激活不退回、无repeat普通首项回退、原子冲突及play/stop/locomotion清理；旧无delay与活动tail行为不变，ADDITIVE复用neutral-seed和既有shaping。公开 `AnimationLayer`/`AnimBlendState` 定长布局变化要求所有树内及外部调用方整体重编译。`g_clips[9]`、Snowflake pin和QNX边界未改。
+
+六项正式新增测试为：
+
+1. `animation_start_after_api_defaults_and_atomic_reject`
+2. `animation_start_after_repeat_forward_clock_weights_and_promote`
+3. `animation_start_after_reverse_repeat_activates_next_evaluation`
+4. `animation_start_after_loop_fallback_and_no_delay_control`
+5. `animation_start_after_nonrepeat_fifo_fallback_and_wait`
+6. `animation_start_after_additive_and_lifecycle`
+
+Task 2完成十类共 **24** 个有效行为敏感变异轮：repeat永不/同帧提前激活两轮；pending time/priority/event三轮；loop等待、激活后重新pending、无repeat回退堵死各一轮；queue_count/active_count两轮；普通FIFO、即时transition、重复start-after、fade-in、fade-out、mode、crossfade七个独立守卫轮；play/stop/locomotion三轮；活动tail与旧无delay两轮；ADDITIVE neutral-seed与shaping两轮。每轮均构建成功，animation以命名目标断言RED/exit 1，三项CTest以animation RED/exit 8，直接locomotion **10/10**和AIM **5/5**及对应CTest均PASS。repeat轮的loop控制、loop轮的既有repeat控制、ADDITIVE shaping轮的OVERRIDE控制等PASS不变量逐轮记录；没有把编译失败、错误fixture、陈旧binary、崩溃或任意失败计为证据。
+
+逐轮mutant diff、build/direct/CTest原始输出与退出状态、目标RED/PASS和四文件恢复SHA-256保存在 `build-animation-start-after/task2-mutations/`。恢复后的四个hash与Task 1完全一致：
+
+- `animation.h`: `efa76768b2b2fa3697a9228ce33a4e854e839f96644b1d585aab77b8d9bc6e5e`
+- `animation.c`: `bf1587cd0c815126b4d2b51e9ed8101836730f221ff8b3f6b9e826a930794cc1`
+- `anim_locomotion.c`: `4e1ea22fe8b3e554c28de8835477db1fe39529a4d9ac460debe5d1c5f1681c5f`
+- `test_animation.c`: `60ec13470ec0c91e1e7dcb488574fb734f4ada139e20207ede42aaf18fd98d5c`
+
+独立复算为 **10 classes + 24 rounds + 0 findings**。最终protected diff为0；重新构建五个focused消费目标后animation **201/201**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**。稳定anchor的 `git log --reverse -S'L->queued_start_after &&'` 仅返回Task 1生产提交。只加入合同tuple后实际exit 1，唯一finding为缺第104行，输出 **103 delivered + 14 open + 32 kept + 9 documents + 1 finding**；文档同步后树半 **104 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **104 rows + 0 findings**，`git diff --check`通过。
+
+本切片证据仅为source-derived与unit/CTest；未运行完整CTest、sanitizer、fuzz、archive、Task 3完整门禁、动态Cry参考差分或远端验收。**内联start-after后继已交付；tail链start-after与通用逐动画flags仍开放**。start-at-keytime、idle/move flags、deferred queue、Cry自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，长期goal不complete。

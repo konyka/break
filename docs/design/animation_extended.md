@@ -435,3 +435,14 @@ Task 2十三类共 **19** 个有效行为敏感变异轮均取得目标RED并精
 七项新测试覆盖上述API、正反向、loop、FIFO/fade、transition、生命周期和精确边界。Task 3八类共18个有效变异轮均行为敏感RED并精确恢复，另以临时非中断探针覆盖三个crossfade提交、两个locomotion层及零/负duration和缺失clip三个独立场景；每轮locomotion/AIM及四个非animation focused CTest保持PASS。恢复后四文件hash与Task 2一致且diff为0，直接animation **195/195**、locomotion **10/10**、AIM **5/5**，focused **5/5 PASS**，证据在 `build-animation-repeat-last-key/task3-mutations/`。合同-only RED仅缺第103行，计数 **102 delivered + 14 open + 32 kept + 9 documents + 1 finding**；GREEN后树半 **103 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **103 rows + 0 findings**。
 
 本项只有source-derived与unit/CTest证据，未执行完整CTest、sanitizer、fuzz、archive、Task 4或远端门禁。**repeat-last-key已交付；start-after仍开放**。延迟激活和deferred queue、Cry自动flags默认策略、独立per-animation flags、动态Cry参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-31）：Cry兼容内联动画 start-after 后继
+
+最终生产 `467d227be51e3ebbfdbcec4030fc1aa6e8dc9b27` 在公开 `AnimationLayer` 尾部加入 `queued_start_after`，并新增 `anim_layer_queue_start_after`。非空层只把第一个内联后继置为pending：queue_count包含它，active_count不包含；后继time、transition priority和event冻结。前项loop或repeat_count非零时，下一次evaluate帧首清pending并复用既有活动transition；本帧越界刚形成count仍等待下一轮，loop避免永久等待，激活后即使清count也不退回。无repeat的非循环前项到尾沿用普通FIFO提升，后继成为time0/count0的新队首而非伪造渐变。空层首项立即play，旧无delay入口与活动tail语义不变。
+
+普通FIFO、即时transition、第二个start-after、fade-in/out、mode和crossfade对pending均原子拒绝，crossfade不会先提交另一层旧fade；play/stop/locomotion清pending并保留既有tail容量/repeat配置。ADDITIVE激活复用neutral seed和既有shaping。新增公开字段改变定长`AnimationLayer`/`AnimBlendState`布局，树内与外部调用方必须整体重编译；`g_clips[9]`保持不变。
+
+六项正式测试覆盖上述API、正反向repeat、loop、FIFO回退、ADDITIVE和生命周期。Task 2执行十类 **24** 个有效变异轮（每类 **2/3/1/1/1/2/7/3/2/2**），每轮build成功、命名animation断言RED/exit 1、三项CTest exit 8，locomotion **10/10**与AIM **5/5**始终PASS；逐轮保存目标RED/PASS不变量、diff、原始输出/退出状态和四文件SHA恢复。最终animation **201/201**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四文件与Task 1一致，证据在 `build-animation-start-after/task2-mutations/`。合同-only RED仅缺第104行，计数 **103 delivered + 14 open + 32 kept + 9 documents + 1 finding**；GREEN后树半 **104 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **104 rows + 0 findings**。
+
+本项只有source-derived与unit/CTest证据，未执行完整CTest、sanitizer、fuzz、archive、Task 3完整门禁、动态Cry参考差分或远端验收。**内联start-after已交付；tail链start-after和通用逐动画flags仍开放**。start-at-keytime、idle/move flags、deferred queue、Cry自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
