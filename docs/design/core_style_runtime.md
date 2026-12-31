@@ -474,3 +474,14 @@ pending与普通FIFO、即时transition、重复start-after、fade-in/out、mode
 六项新测试与Task 2十类 **24** 个有效变异轮覆盖上述行为，轮次按类为 **2/2/2/2/2/3/4/3/2/2**。每轮build成功并取得命名animation RED/exit 1，三项CTest exit 8，locomotion **10/10**、AIM **5/5**保持PASS；逐轮RED/PASS、diff、原始日志/状态和四文件SHA-256恢复均在 `build-animation-start-at-keytime/task2-mutations/`。最终animation **207/207**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，生产与正式测试相对Task 1 diff为0。
 
 合同-only RED为 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**，仅缺第105行。其后误选不存在的 `&&` anchor形式，两半各出现一次literal-not-found finding；根因是文档anchor选择错误，并非生产行为缺失。现统一采用实际稳定条件 `if (L->queued_start_at_keytime) {`，pickaxe仅返回Task 1 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`；更正后树半 **105 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **105 rows + 0 findings**，生产、正式测试、四文件hash和两个validators未改。内联keytime已交付；**空层首项seek、tail/通用flags、idle/move、deferred queue、自动flags、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity保持开放**；Snowflake pin及QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+
+## 补充（2026-12-31）：空层首项 initial keytime 状态与一次性物化
+
+`11e80d363091a532babf90c3d9a825330d9aa83d` 交付 `CRY-ANIM-INITIAL-KEYTIME-001`。空层首项立即active，`has_queued_clip=false`，queue/active count均为1；独立 `initial_keytime_pending/initial_keytime` 与queued后继隔离，也不构成delay/transition。非空keytime仍写queued字段，start-after和无delay路径不写initial。首次evaluate仅执行一次 `keytime*当前正duration` seek并清pending/value，后续从key位置推进；`prev_time` 在物化后取得，dt=0不产生pre-key事件，正dt只产生实际跨过的key后事件。
+
+缺失clip和零duration均在time=0消费pending，之后有效clip不会再次seek；ADDITIVE首项复用neutral-seed，6+2与下一步8.25的公开输出保持手算合同。play/fade-in/普通提升、stop、instant crossfade、gradual fade_done、跨层旧fade提交及locomotion两层都清initial；未提交fade保留from clip的首次物化，tail capacity/repeat配置不变。公开定长 `AnimationLayer/AnimBlendState` 布局变化要求所有调用方整体重编译，`core_app` 与 `test_public_api_cpp20` 已在最终构建中重建，`g_clips[9]`未变。
+
+四项新测试与Task 2六类 **20** 个有效变异轮按类 **2/2/3/2/7/4** 覆盖上述行为。每轮build成功并取得命名animation RED/exit 1，三项CTest exit 8，locomotion **10/10**、AIM **5/5**及其CTest保持PASS；逐轮RED/PASS、diff、原始日志/状态和四文件SHA-256恢复均在 `build-animation-initial-keytime/task2-mutations/`。一个波及普通no-delay的宽泛探针作为排除项保留，不计20轮。最终animation **211/211**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，生产与正式测试相对Task 1 diff为0。
+
+合同-only RED为 **105 delivered + 14 open + 32 kept + 9 documents + 1 finding**，仅缺第106行。稳定anchor `if (L->initial_keytime_pending) {` 仅由Task 1首次引入；同步文档后树半 **106 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **106 rows + 0 findings**。证据仅为source-derived + unit/CTest，完整Task 3门禁、动态参考差分和远端验收未执行。**空层首项seek已交付；tail/通用flags、idle/move、deferred queue、自动flags、动态参考差分、真实GPU、多平台实体机、QNX、`#326` 和完整parity保持开放**；Snowflake pin及QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。

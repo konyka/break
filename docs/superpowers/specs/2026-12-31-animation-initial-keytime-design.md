@@ -1,7 +1,7 @@
 # Animation Initial Keytime 设计
 
 日期：2026-12-31
-状态：设计已收敛并提交，待实施；交付状态只由后续实测更新。
+状态：Task 1生产与Task 2变异/合同/当前文档已交付；Task 3完整门禁待执行。
 基线：`6149cd11aa89777a39dcb1085e065cb7a2e136d7`。
 隔离树：`.worktrees/animation-initial-keytime`，分支 `animation-initial-keytime`。
 
@@ -142,3 +142,12 @@ if (L->initial_keytime_pending) {
 ## 9. 决策记录
 
 本次在自动权限下选择独立initial seek状态，而非复用queued标志或新增play API；没有额外请求交互，也不把此记录写成用户对具体字段或测试的另行批准。后续计划、实现与审查以本规格为唯一范围。
+
+
+## 10. 交付记录（2026-12-31）
+
+Task 1 `11e80d363091a532babf90c3d9a825330d9aa83d` 已交付 `CRY-ANIM-INITIAL-KEYTIME-001`：空层首项立即active，`has_queued_clip=false`，queue_count/active_count均为1；独立initial状态与queued后继、delay/transition计数隔离，非空keytime、start-after与无delay旧路径保持。首次evaluate只做一次 `keytime*当前正duration` 物化并清pending/value；物化后的 `prev_time` 保证dt=0不伪造pre-key事件，正dt只发实际跨过的key后事件。缺失clip或duration<=0在time=0消费pending，后续有效clip不受旧seek污染；ADDITIVE首项沿用neutral-seed，手算输出8和8.25。play/fade-in/普通提升、stop、instant crossfade、gradual fade_done、跨层旧fade提交及locomotion两层均清initial，未提交fade仍可物化，tail capacity/repeat配置保持。公开定长布局变化要求整体重编译，最终构建覆盖core_app与 `test_public_api_cpp20`，`g_clips[9]`不变。
+
+Task 2完成六类 **20** 个有效变异轮，按类 **2/2/3/2/7/4**；每轮build成功、命名animation RED/exit 1、三项CTest exit 8，locomotion **10/10**与AIM **5/5**及其CTest保持PASS，逐轮保存diff、原始输出/状态、RED/PASS目标和四文件SHA-256恢复。一个影响普通no-delay的宽泛inactive探针导致locomotion失败，保留为排除项且不计有效轮。恢复后直接animation **211/211**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四个受保护文件与Task 1一致；证据在 `build-animation-initial-keytime/task2-mutations/`。
+
+稳定anchor `if (L->initial_keytime_pending) {` 仅由Task 1首次引入。只加入tuple后的合同-only RED实际exit 1，唯一finding为缺第106行，输出 **105 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档与本规格后树半 **106 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **106 rows + 0 findings**。当前证据仅为source-derived + unit/CTest，Task 3完整门禁、动态Cry参考差分与远端验收未执行。**空层首项seek已交付；tail链start-after/keytime与通用逐动画flags仍开放**。idle/move、deferred queue、自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake与QNX边界未改，长期goal不complete。

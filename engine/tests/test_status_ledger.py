@@ -161,6 +161,7 @@ DELIVERED = (
     ('c28becc7', 'Cry兼容动画repeat-last-key'),
     ('467d227b', 'Cry兼容动画start-after后继激活'),
     ('b2a5a79d', 'Cry兼容动画start-at-keytime后继激活'),
+    ('11e80d36', 'Cry兼容空层首项keytime seek'),
 )
 OPEN = (
     'editor 的 aspect 接线',

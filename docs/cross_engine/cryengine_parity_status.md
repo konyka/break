@@ -113,6 +113,7 @@
 | Cry兼容动画repeat-last-key | `c28becc7` | `engine/src/animation/animation.c` | `!L->repeat_last_key &&` | `test_animation` |
 | Cry兼容动画start-after后继激活 | `467d227b` | `engine/src/animation/animation.c` | `L->queued_start_after &&` | `test_animation` |
 | Cry兼容动画start-at-keytime后继激活 | `b2a5a79d` | `engine/src/animation/animation.c` | `if (L->queued_start_at_keytime) {` | `test_animation` |
+| Cry兼容空层首项keytime seek | `11e80d36` | `engine/src/animation/animation.c` | `if (L->initial_keytime_pending) {` | `test_animation` |
 
 证据补充（2026-12-26）：core_app Aspect 持久身份生产启用交付行现也由 `test_core_app_network_remote_projectile_production_aspect_identity` 提供生产服务端/生产 remote 的同拓扑 BRA2 身份验收，实际学习 source/target id 1/2；既有生产 projectile 场景保留 BRA1 且身份 0/0。独立开火端只驱动战斗。这是测试证据扩展，不新增产品能力行，也不关闭下表迁移/共享 World 项。
 
@@ -520,3 +521,12 @@ start-at-keytime archive/clean与集成推送（2026-12-31）：validation HEAD 
 start-at-keytime远端有界快照（2026-12-31T21:05:24+08:00）：主CI run **52969587491** 为 **queued / NONE**，28 jobs为 **6 completed + 14 in_progress + 8 queued**，conclusion **3 success + 3 skipped + 22 NONE**，不称全绿。独立Windows run **52969587420**、job **164001994950** 为 **in_progress**；14 steps为 **6 success + 1 in_progress + 7 pending**，Build执行中，后续合同、WARP、Agility、artifact及Real GPU placeholder均pending。Snowflake **164001995409** queued且零steps，**NOT RUN**。独立Proton和QUIC对本SHA均无run，**NOT TRIGGERED / NOT RUN**；主CI Proton reference **164001997918** 零步骤skipped。
 
 主CI Windows D3D12 runtime **164001997268** 和Steam Deck **164001997150** 零步骤skipped；unavailable-receipt **164001995193** 仅记录UNAVAILABLE；native Metal **164001995518** queued，lavapipe/benchmark queued且为软件渲染。WARP/Proton/lavapipe、placeholder、pending、skipped和UNAVAILABLE不构成物理真实GPU验收。原始收据为 `43-step6-integration-run-list.json.log` 至 `48-step6-receipt-summary.log` 及对应status。本收据提交自身CI不循环追加；空层首项keytime seek、tail/通用flags、idle/move、deferred queue、动态参考差分、物理GPU/硬件、QNX、`#326` 和完整parity继续开放，Snowflake pin不变，长期goal不complete。
+
+
+initial-keytime 当前交付与 Task 2 证据（2026-12-31）：`CRY-ANIM-INITIAL-KEYTIME-001` 对应生产 `11e80d363091a532babf90c3d9a825330d9aa83d`。空层调用start-at-keytime现在复用play建立立即active的首项，`has_queued_clip=false`，queue_count与active_count均为1；独立的 `initial_keytime_pending/initial_keytime` 不复用queued后继状态，也不进入delay/transition计数。非空层仍走queued keytime，start-after与无delay入口保持initial=false/0。首次evaluate仅物化一次 `keytime*当前正duration`，随后清pending/value并从该位置继续；`prev_time` 在物化后取得，dt=0只采样key姿态而不伪造pre-key事件，正dt只发实际跨过的key后事件。缺失clip或duration<=0保持time=0并消费pending，后续有效clip不继承陈旧seek；ADDITIVE首项沿用neutral-seed，基层6加delta 2得到8，后续为8.25。
+
+公开play/fade-in/普通提升、stop、instant crossfade、gradual fade_done、另一层提交旧fade以及locomotion primary/secondary都清initial状态；未提交fade的from clip仍可物化，tail capacity与repeat配置保持。新增公开字段改变 `AnimationLayer/AnimBlendState` 定长布局，所有树内与外部调用方必须整体重编译；最终构建覆盖 `core_app` 与 `test_public_api_cpp20`，`g_clips[9]`不变。
+
+四项新测试覆盖上述行为。Task 2六类共 **20** 个有效变异轮按类为 **2/2/3/2/7/4**，每轮build exit 0、命名animation RED/exit 1、三项CTest exit 8，直接及CTest locomotion **10/10**、AIM **5/5**保持PASS；逐轮diff、原始direct/CTest输出/状态、RED/PASS目标与四文件SHA-256恢复在 `build-animation-initial-keytime/task2-mutations/`。一个把普通空层no-delay也置inactive的早期探针导致locomotion 9/10，保留在 `excluded/` 且不计有效轮。恢复后直接animation **211/211**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四文件与Task 1一致。
+
+稳定anchor `if (L->initial_keytime_pending) {` 的pickaxe仅返回Task 1 `11e80d363091a532babf90c3d9a825330d9aa83d`。只加入tuple后的合同-only RED实际exit 1，唯一finding为缺第106行，输出 **105 delivered + 14 open + 32 kept + 9 documents + 1 finding**；同步八份当前文档后树半 **106 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **106 rows + 0 findings**。本项只有source-derived与unit/CTest证据，完整Task 3门禁、动态Cry参考差分与远端验收未执行。**空层首项seek已交付；tail链start-after/keytime与通用逐动画flags仍开放**。idle/move、deferred queue、自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake pin与QNX边界未改，长期goal不complete。
