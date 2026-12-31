@@ -58,25 +58,25 @@ bool anim_layer_queue_start_after(AnimBlendState *state, u32 layer,
 ```mermaid
 flowchart TB
     Host[调用方] --> API[anim_layer_queue_start_after]
-    API --> Pending[queued_start_after=true\nactive=false, clock=0]
+    API --> Pending[queued_start_after=true<br/>active=false, clock=0]
     Pending --> Eval{下一次 evaluate 开始}
-    Eval -->|前项 looping| Activate[清除 pending\n进入既有活动 transition]
+    Eval -->|前项 looping| Activate[清除 pending<br/>进入既有活动 transition]
     Eval -->|前项 repeat_count!=0| Activate
-    Eval -->|其他| Wait[继续 pending\n后继 clock/priority 不推进]
+    Eval -->|其他| Wait[继续 pending<br/>后继 clock/priority 不推进]
     Wait --> Eval
     Activate --> Blend[既有 time/event/TRS/shaping]
-    Blend --> Done[transition weight=0 后提升\n新当前 count=0]
+    Blend --> Done[transition weight=0 后提升<br/>新当前 count=0]
     Pending -->|无 repeat 的非循环前项结束| First[既有 FIFO 提升/队首激活]
 ```
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Pending: start-after 入队\nactive_count 不含后继
-    Pending --> Pending: 前项未 loop 且 count=0\n后继 clock 保持
+    [*] --> Pending: start-after 入队<br/>active_count 不含后继
+    Pending --> Pending: 前项未 loop 且 count=0<br/>后继 clock 保持
     Pending --> Active: 下一次 evaluate 前项 loop 或 count!=0
-    Pending --> Promoted: 无 repeat 的非循环前项结束移除\n按既有首项路径
+    Pending --> Promoted: 无 repeat 的非循环前项结束移除<br/>按既有首项路径
     Active --> Active: 已激活保持，不重新等待
-    Active --> Current: transition weight=0\nplay_current 清 count
+    Active --> Current: transition weight=0<br/>play_current 清 count
 ```
 
 ```mermaid
@@ -133,7 +133,7 @@ static bool layer_has_transition(const AnimationLayer *L) {
 
 `play` 与 `stop` 按现有所有权清整个内联/tail 逻辑队列并清 pending；`clear_queued` 统一清 flag。`anim_loco1d_apply` 两个被覆盖层也清 pending，保留动态 tail capacity 和层 repeat 配置。无 repeat 普通 FIFO 提升复用现有 plain-FIFO 分支，不把 pending 当作两项活动混合。
 
-既有 `anim_layer_queue_transition(..., false 语义)` 的函数签名、立即激活、活动 tail 追加和八项上限不变。内部可用一个带 `start_after` 布尔参数的共享实现避免复制校验，但公开旧入口只传 false，新入口只传 true。
+既有 `anim_layer_queue_transition` 的函数签名和无 delay 立即激活行为、活动 tail 追加及八项上限不变。内部可用一个带 `start_after` 布尔参数的共享实现避免复制校验，但公开旧入口只传 false，新入口只传 true。
 
 ## 7. TDD 设计
 
