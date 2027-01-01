@@ -468,3 +468,9 @@ Task 2十三类共 **19** 个有效行为敏感变异轮均取得目标RED并精
 四项正式测试覆盖上述行为。Task 2六类共 **20** 个有效变异轮按类为 **2/2/3/2/7/4**，每轮build成功、命名animation RED/exit 1、三项CTest exit 8，locomotion **10/10**与AIM **5/5**及其CTest保持PASS；逐轮保存RED/PASS目标、diff、原始输出/状态和四文件SHA-256恢复。一个同时改变普通no-delay的宽泛inactive探针导致locomotion失败，保留为排除项；缩小到start-at-keytime后取得有效RED。恢复后直接animation **211/211**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四文件与Task 1一致，证据在 `build-animation-initial-keytime/task2-mutations/`。
 
 只加入tuple后的合同-only RED实际exit 1，唯一finding为缺第106行，计数 **105 delivered + 14 open + 32 kept + 9 documents + 1 finding**。稳定anchor `if (L->initial_keytime_pending) {` 仅由Task 1首次引入；同步文档后树半 **106 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **106 rows + 0 findings**。本项只有source-derived与unit/CTest证据，未执行完整Task 3门禁、动态Cry参考差分或远端验收。**空层首项keytime seek已交付；tail链start-after/keytime和通用逐动画flags仍开放**。idle/move、deferred queue、自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity继续开放；Snowflake与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 修正（2027-01-01）：keytime 零位移回绕与合同边界
+
+`advance_time_value` 对循环时钟的零位移直接返回，不再以 `fmodf` 把 `key=1` 的尾端位置变成0。空层initial-keytime及plain-FIFO looping后继在首次 `dt=0` 时保持尾端姿态、不制造尾端事件；实际正dt仍按原规则回绕并发事件。非循环时钟及正常正反向loop不变。
+
+严格近端比较不读取speed/dt。此前“反向不命中”的简述仅指从key上方整段跨到下方的fixture；若帧首已位于 `atold<key && atnew>key` 窗口，负speed也会激活。缺失clip或duration<=0的initial-keytime只保证不seek并清pending，已验证的time=0限于首次dt=0，正dt继续走既有时钟。本段取代本文及旧交付日志中上述无条件简写；完整验证证据见 `docs/Implementation_Status.md` 的2027-01-01维护记录。

@@ -48,7 +48,7 @@ bool anim_layer_queue_start_at_keytime(AnimBlendState *state, u32 layer,
 - 空层调用成功时复用 `anim_layer_play` 建立 active 当前项，然后只写 `initial_keytime_pending=true` 与 `initial_keytime=key_time`。`has_queued_clip=false`、`queued_start_at_keytime=false`、`queued_transition_active=false`，queue_count和active_count都为1。
 - 首次 evaluate 前 `time=0` 是既有 play 初始化；首次 evaluate 才物化 `time=initial_keytime*当前duration`。这不是 delay，也不是把 normalized 值误当秒写入。
 - 首次物化后立即清 `initial_keytime_pending=false` 与 `initial_keytime=0`，后续 evaluate 不得再次 seek。`prev_time` 在物化后取得，因此 dt=0只采样key位置而不伪造从0到key的事件区间。
-- 当前 clip 缺失或 duration<=0 时保持time=0并消费/清理pending，不留下影响后续clip的陈旧seek；没有有效duration时不虚构姿态。
+- 当前 clip 缺失或 duration<=0 时不 seek 并消费/清理pending，不留下影响后续clip的陈旧seek；首次 `dt=0` 求值仍保持time=0，正dt的time推进沿用既有时钟。没有有效duration时不虚构姿态。
 - 非空已有当前项仍走原 `queued_start_at_keytime` pending，不写initial字段。start-after与无delay首项仍为 `initial_keytime_pending=false/initial_keytime=0`。
 - 两个字段改变公开定长 `AnimationLayer`/`AnimBlendState` 布局，树内与外部调用方必须整体重编译，不声称旧二进制ABI兼容；memset初始化默认false/0。
 
@@ -60,7 +60,7 @@ flowchart TB
     Play --> Initial[initial_pending=true<br/>queue_count=active_count=1]
     Initial --> First{第一次evaluate}
     First -->|有效正duration| Seek[time=keytime*duration<br/>清pending/keytime]
-    First -->|缺失或duration<=0| Zero[time=0<br/>清pending/keytime]
+    First -->|缺失或duration<=0| Zero[不seek，dt=0时time=0<br/>清pending/keytime]
     Seek --> Sample[从key位置采样<br/>之后正常time/event]
     Zero --> Sample
     Sample --> Continue[后续evaluate不再seek]
@@ -100,7 +100,7 @@ if (L->initial_keytime_pending) {
 
 - dt=0时time保持key位置，prev==now，只采样该姿态，不触发key前或key后事件。
 - 正dt从key位置继续，只有实际跨过后续时间点的key后事件触发；key前事件不能补发。
-- key=0时从0开始并清pending；key=1时从duration开始，非循环/loop/repeat沿用既有规则，不额外制造端点事件。
+- key=0时从0开始并清pending；key=1时从duration开始，非循环/loop/repeat沿用既有规则，不额外制造端点事件。循环零位移不再取模，因此key=1的dt=0保持尾端位置；实际非零位移仍正常回绕。
 - 若首次evaluate同时存在活动后继，先物化首项time，再执行既有queued激活与两项时钟/混合；initial pending本身不进入 `layer_has_transition`。
 
 ## 6. 生命周期与兼容边界
@@ -116,7 +116,7 @@ if (L->initial_keytime_pending) {
 先新增现有 `test_animation` 四项用例，取得缺字段的编译RED，再取得空层拒绝/未seek的行为RED后实现。CTest注册不变；若无其他变化，直接animation预期 **211/211**，只记录真实输出。
 
 1. **空层seek、姿态、事件和只消费一次**：clip duration4、位置0→8，pre_key@1.9/post_key@2.1，空层key=.5。入队立即active/count1/has_queued=false/initial_pending=true。dt=0后time=2、姿态4、无事件；再dt=.25后time=2.25、姿态4.5，只有post_key一次；后续不再重置time。
-2. **key=0/1、缺失/零duration与ADDITIVE**：key=0从0开始；key=1从duration开始且遵循repeat/端点规则。缺失clip和零duration在首次evaluate清pending、time=0。基层6、空层additive delta0→4/duration4/key=.5，首次dt=0输出8，active_count=1。非法keytime继续原子拒绝。
+2. **key=0/1、缺失/零duration与ADDITIVE**：key=0从0开始；key=1从duration开始且遵循repeat/端点规则，loop在dt=0保持尾端、实际正dt才回绕，plain-FIFO looping后继同样覆盖。缺失clip和零duration在首次evaluate(dt=0)清pending、time=0；正dt沿用既有时钟。基层6、空层additive delta0→4/duration4/key=.5，首次dt=0输出8，active_count=1。非法keytime继续原子拒绝。
 3. **play/stop/crossfade/locomotion清理**：分别建立未物化initial pending，验证公开play、stop、instant crossfade、gradual fade_done、跨层旧fade提交和locomotion两层均清flag/value；crossfade提交前from clip的seek仍有效，tail capacity/repeat配置保持。
 4. **非空与无delay兼容**：已有当前项仍只使用queued字段，initial字段保持false/0；严格近端激活、无repeat time3回退、start-after空层play和无delay立即active保持。非法层/keytime/transition_time完整state原子拒绝。
 

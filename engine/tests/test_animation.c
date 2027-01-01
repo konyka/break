@@ -11810,7 +11810,7 @@ TEST(animation_start_at_keytime_exact_activation_seek_events_and_promote)
     anim_blend_state_destroy(&st);
 }
 
-TEST(animation_start_at_keytime_large_step_and_reverse_do_not_activate)
+TEST(animation_start_at_keytime_large_step_and_reverse_crossing_do_not_activate)
 {
     AnimBlendState st;
     anim_blend_state_init(&st, 4u);
@@ -12121,6 +12121,79 @@ TEST(animation_initial_keytime_zero_one_invalid_and_additive)
     anim_blend_state_destroy(&st);
 }
 
+TEST(animation_keytime_loop_endpoint_has_no_zero_delta_wrap)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 4.0f, 0, 0, 0, 8, 0, 0);
+    anim_clip_add_event(&g_clips[0], 4.0f, "tail");
+    g_evt_count = 0;
+    anim_set_event_callback(&st, test_event_cb, NULL);
+    ASSERT_TRUE(anim_layer_queue_start_at_keytime(&st, 0u, 0u, 1.0f,
+                                                  true, 1.0f, 1.0f));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FALSE(st.layers[0].initial_keytime_pending);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 4.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 8.0f, 1e-6f);
+    ASSERT_EQ(g_evt_count, 0);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 4.0f, 0.0f);
+    ASSERT_EQ(g_evt_count, 0);
+    anim_blend_evaluate(&st, .25f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, .25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], .5f, 1e-6f);
+    ASSERT_EQ(g_evt_count, 1);
+    ASSERT_STR_EQ(g_evt_name, "tail");
+    anim_blend_evaluate(&st, 0.0f, g_clips, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, .25f, 1e-6f);
+    ASSERT_EQ(g_evt_count, 1);
+    anim_blend_state_destroy(&st);
+
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 2.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 4.0f, 0, 0, 0, 8, 0, 0);
+    anim_clip_add_event(&g_clips[1], 4.0f, "tail");
+    g_evt_count = 0;
+    anim_set_event_callback(&st, test_event_cb, NULL);
+    anim_layer_play(&st, 0u, 0u, 1.0f, false);
+    ASSERT_TRUE(anim_layer_queue_start_at_keytime(&st, 0u, 1u, 1.0f,
+                                                  true, 1.0f, 1.0f));
+    anim_blend_evaluate(&st, 2.0f, g_clips, 2u);
+    ASSERT_EQ(st.layers[0].clip_index, 1u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 4.0f, 0.0f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 1u);
+    ASSERT_EQ(g_evt_count, 0);
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 4.0f, 0.0f);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], 8.0f, 1e-6f);
+    ASSERT_EQ(g_evt_count, 0);
+    anim_blend_evaluate(&st, .25f, g_clips, 2u);
+    ASSERT_FLOAT_EQ(st.layers[0].time, .25f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.local_positions[0].e[0], .5f, 1e-6f);
+    ASSERT_EQ(g_evt_count, 1);
+    ASSERT_STR_EQ(g_evt_name, "tail");
+    anim_blend_state_destroy(&st);
+}
+
+TEST(animation_start_at_keytime_near_window_reverse_preserves_strict_comparison)
+{
+    AnimBlendState st;
+    anim_blend_state_init(&st, 4u);
+    init_translation_clip(&g_clips[0], 0u, 2.0f, 4, 0, 0, 4, 0, 0);
+    init_translation_clip(&g_clips[1], 0u, 4.0f, 0, 0, 0, 8, 0, 0);
+    anim_layer_play(&st, 0u, 0u, -1.0f, false);
+    st.layers[0].time = 1.000001f;
+    ASSERT_TRUE(anim_layer_queue_start_at_keytime(&st, 0u, 1u, 1.0f,
+                                                  false, 1.0f, .5f));
+    anim_blend_evaluate(&st, 0.0f, g_clips, 2u);
+    ASSERT_FALSE(st.layers[0].queued_start_at_keytime);
+    ASSERT_TRUE(st.layers[0].queued_transition_active);
+    ASSERT_FLOAT_EQ(st.layers[0].time, 1.000001f, 1e-6f);
+    ASSERT_FLOAT_EQ(st.layers[0].queued_time, 2.0f, 1e-6f);
+    ASSERT_EQ(anim_layer_queue_active_count(&st, 0u), 2u);
+    anim_blend_state_destroy(&st);
+}
+
 static void animation_arm_initial_keytime_on_event(const char *name, f32 time,
                                                     void *user_data) {
     (void)name;
@@ -12325,7 +12398,9 @@ TEST_MAIN_BEGIN()
     RUN_TEST(animation_initial_keytime_existing_pending_and_atomic_compatibility);
     RUN_TEST(animation_start_at_keytime_api_defaults_and_atomic_reject);
     RUN_TEST(animation_start_at_keytime_exact_activation_seek_events_and_promote);
-    RUN_TEST(animation_start_at_keytime_large_step_and_reverse_do_not_activate);
+    RUN_TEST(animation_start_at_keytime_large_step_and_reverse_crossing_do_not_activate);
+    RUN_TEST(animation_start_at_keytime_near_window_reverse_preserves_strict_comparison);
+    RUN_TEST(animation_keytime_loop_endpoint_has_no_zero_delta_wrap);
     RUN_TEST(animation_start_at_keytime_loop_and_zero_speed_boundaries);
     RUN_TEST(animation_start_at_keytime_nonrepeat_fallback_preserves_seek);
     RUN_TEST(animation_start_at_keytime_additive_and_lifecycle);

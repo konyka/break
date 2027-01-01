@@ -101,7 +101,7 @@ bool key_hit = atold < L->queued_keytime &&
 
 3. `key_hit=true` 时清 `queued_start_at_keytime`、设 `queued_transition_active=true`，随后在本帧进入既有两项 time/event/priority/shaping/TRS路径。否则保持pending。
 4. 比较使用帧首已经保存的前项位置，与本切片其他 delay 激活顺序一致。`atnew==key` 不命中；下一小步使 `atnew>key` 且仍在归一化 `0.000001` 窗口内时，下一次evaluate才命中。
-5. 这是 Cry 的严格近端比较，不是通用 `previous<key && now>=key` 区间 crossing。若大步进已使 `atold>key`，即使更早一帧曾跨过keytime也不命中；反向经过keytime同样不满足 `atnew>key`。这些源码边界必须有直接测试，不得“修正”为更符合直觉但不同的行为。
+5. 这是 Cry 的严格近端比较，不是通用 `previous<key && now>=key` 区间 crossing。若大步进已使 `atold>key`，即使更早一帧曾跨过keytime也不命中；负speed从key上方整段跨到下方后，`atnew>key` 不成立，也不命中。但比较本身不检查speed/dt，帧首位置已处于 `atold<key && atnew>key` 近端窗口时，即使负speed或dt=0也会命中。这些源码边界必须有直接测试，不得“修正”为更符合直觉但不同的行为。
 6. keytime不依赖repeat_count，也没有start-after的loop清除特例。前项loop可继续绕回直到近端命中；`repeat_last_key=true` 的非循环组合无法命中时保持pending，不增加人工超时；repeat=false的非循环前项按第6节走既有FIFO回退。
 7. 激活后keytime flag已清，后续repeat/count变化不会重新pending。weight=0仍按既有路径提升，后继从keytime位置继续成为当前项。
 
@@ -126,7 +126,7 @@ return L->queued_transition_active ||
 
 1. **API默认、空层拒绝和原子冲突**：全层默认false/0；空层完整state不变地拒绝。非法层、负数、>1、NaN/±Inf拒绝。活动transition、普通FIFO/tail、start-after、重复keytime及pending与普通FIFO/即时transition/fade/mode/crossfade冲突均原子拒绝，且不进入活动tail。
 2. **精确端点、近端激活、后继seek、事件与weight=0**：前项duration2、位置4、repeat=true，归一化key=.5；后继duration4、位置0→8。time=1时dt=0不命中；再走0.000001秒仍未到下一次帧首检查，随后dt=.25在前项atnew=.5000005/atold=.4999995时激活。后继从time2推进到2.25，p=.25、weights=.9/.1，后继样本4.5、公开输出4.05；key前事件不触发，key后事件触发一次。继续p=1提升，输出6、count=0。
-3. **大步进漏检与反向不命中**：duration2、key=.5，前项从0一次推进1.25秒至归一化.625，下一次evaluate不得因历史区间跨越激活。负speed从归一化.75经过.5到0，不得激活；repeat_count可形成但不替代key_hit。
+3. **大步进漏检、反向整段跨越与近端窗口**：duration2、key=.5，前项从0一次推进1.25秒至归一化.625，下一次evaluate不得因历史区间跨越激活。负speed从归一化.75经过.5到0，不得激活；repeat_count可形成但不替代key_hit。另以负speed、dt=0、前项帧首time1.000001直接置于近端窗口，比较满足时必须激活，不得把“反向不命中”扩展成额外方向门。
 4. **loop与零speed边界**：loop前项用同样的精确近端窗口可以激活且repeat_count保持0。key=0且speed=0时atnew>0不成立，持续pending，不伪造完成。
 5. **无repeat回退保留seek**：前项duration2、repeat=false、key=.75，后继duration4。前项到尾后按FIFO提升，后继从time3开始并采样位置6，pending=false/count=0，而非错误从0开始。
 6. **ADDITIVE与生命周期**：基层6、当前delta2、后继常量delta4/duration4/key=.5，近端激活后dt=.25，delta=2.2、公开输出8.2。play/stop/locomotion清keytime flag/keytime值，保留tail pointer/capacity和repeat配置；旧start-after/additive/golden保持。
@@ -160,9 +160,9 @@ return L->queued_transition_active ||
 
 ## 10. Task 1生产与Task 2实测记录（2026-12-31）
 
-Task 1生产提交为 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`。交付仅覆盖当前项与第一个内联后继：pending计queue_count而不计active_count，priority/event冻结；每次evaluate先物化后继 `queued_time=keytime*queued_duration`，再以 `atnew=L->time/current_duration`、`atold=atnew-0.000001f` 执行严格 `atold<key && atnew>key`。精确等于、大步进和反向不命中；命中后复用活动transition并从keytime位置推进time/event/TRS。无repeat非循环前项到尾按普通FIFO提升并保留time3；pending冲突和活动tail拒绝、play/stop/locomotion清理、ADDITIVE neutral-seed/shaping及旧start-after/no-delay行为保持。公开布局变化要求整体重编译，`g_clips[9]`未变。
+Task 1生产提交为 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`。交付仅覆盖当前项与第一个内联后继：pending计queue_count而不计active_count，priority/event冻结；每次evaluate先物化后继 `queued_time=keytime*queued_duration`，再以 `atnew=L->time/current_duration`、`atold=atnew-0.000001f` 执行严格 `atold<key && atnew>key`。精确等于、大步进和反向整段跨越不命中；帧首近端窗口内即使负speed也按比较命中；命中后复用活动transition并从keytime位置推进time/event/TRS。无repeat非循环前项到尾按普通FIFO提升并保留time3；pending冲突和活动tail拒绝、play/stop/locomotion清理、ADDITIVE neutral-seed/shaping及旧start-after/no-delay行为保持。公开布局变化要求整体重编译，`g_clips[9]`未变。
 
-六项正式测试为 `animation_start_at_keytime_api_defaults_and_atomic_reject`、`animation_start_at_keytime_exact_activation_seek_events_and_promote`、`animation_start_at_keytime_large_step_and_reverse_do_not_activate`、`animation_start_at_keytime_loop_and_zero_speed_boundaries`、`animation_start_at_keytime_nonrepeat_fallback_preserves_seek`、`animation_start_at_keytime_additive_and_lifecycle`。Task 2执行十类 **24** 个有效变异轮，按类为 **2/2/2/2/2/3/4/3/2/2**：永不/等号激活，大步进/反向crossing，归一化/seek，pending与key前后事件，回退堵死/time清零，计数/守卫/活动tail，play/stop/locomotion清理，start-after/no-delay/pending互斥，loop/零speed，ADDITIVE neutral-seed/shaping。每轮build成功、命名animation RED/exit 1、三项CTest exit 8，locomotion **10/10**和AIM **5/5**保持PASS；逐轮保存diff、原始direct/CTest输出与状态、RED/PASS目标和四文件SHA-256恢复证明。ADDITIVE neutral-seed轮的新keytime六项天然PASS，由既有13个命名ADDITIVE用例取得RED；无效、陈旧binary和编译失败试跑均排除。最终直接animation **207/207**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四文件与Task 1一致，证据在 `build-animation-start-at-keytime/task2-mutations/`。
+六项正式测试为 `animation_start_at_keytime_api_defaults_and_atomic_reject`、`animation_start_at_keytime_exact_activation_seek_events_and_promote`、`animation_start_at_keytime_large_step_and_reverse_crossing_do_not_activate`、`animation_start_at_keytime_loop_and_zero_speed_boundaries`、`animation_start_at_keytime_nonrepeat_fallback_preserves_seek`、`animation_start_at_keytime_additive_and_lifecycle`。Task 2执行十类 **24** 个有效变异轮，按类为 **2/2/2/2/2/3/4/3/2/2**：永不/等号激活，大步进/反向crossing，归一化/seek，pending与key前后事件，回退堵死/time清零，计数/守卫/活动tail，play/stop/locomotion清理，start-after/no-delay/pending互斥，loop/零speed，ADDITIVE neutral-seed/shaping。每轮build成功、命名animation RED/exit 1、三项CTest exit 8，locomotion **10/10**和AIM **5/5**保持PASS；逐轮保存diff、原始direct/CTest输出与状态、RED/PASS目标和四文件SHA-256恢复证明。ADDITIVE neutral-seed轮的新keytime六项天然PASS，由既有13个命名ADDITIVE用例取得RED；无效、陈旧binary和编译失败试跑均排除。最终直接animation **207/207**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，四文件与Task 1一致，证据在 `build-animation-start-at-keytime/task2-mutations/`。
 
 只加入 `('b2a5a79d', 'Cry兼容动画start-at-keytime后继激活')` 后的合同-only RED实际exit 1，唯一finding为缺第105行，输出 **104 delivered + 14 open + 32 kept + 9 documents + 1 finding**。其后误选不存在的 `&&` anchor形式，两半各出现一次literal-not-found finding；根因是文档anchor选择错误，并非生产行为缺失。现统一采用实际稳定条件 `if (L->queued_start_at_keytime) {`，pickaxe仅返回Task 1 `b2a5a79d97138a0aaab4e2186932bfadf9f75157`；更正后树半 **105 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **105 rows + 0 findings**，生产、正式测试、四文件hash和两个validators未改。
 

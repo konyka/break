@@ -702,7 +702,9 @@ void anim_set_event_callback(AnimBlendState *state, AnimEventCallback cb,
 
 static void advance_time_value(f32 *time, f32 speed, bool looping,
                                f32 dt, f32 duration) {
-    *time += dt * speed;
+    f32 delta = dt * speed;
+    if (looping && delta == 0.0f) return;
+    *time += delta;
     if (duration > 0.0f) {
         if (looping) {
             *time = fmodf(*time, duration);

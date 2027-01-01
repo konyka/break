@@ -1324,3 +1324,7 @@ TDD 证据：旧生产代码在更正后的 both-held 用例上为 **153 PASS / 
 四项新测试与Task 2六类 **20** 个有效变异轮按类 **2/2/3/2/7/4** 覆盖上述行为。每轮build成功并取得命名animation RED/exit 1，三项CTest exit 8，locomotion **10/10**、AIM **5/5**及其CTest保持PASS。逐轮diff、原始输出/退出状态、RED/PASS目标和四文件SHA-256恢复证据在 `build-animation-initial-keytime/task2-mutations/`；一个同时改变普通no-delay的宽泛inactive探针被排除并保留。最终animation **211/211**、locomotion **10/10**、AIM **5/5**、focused **5/5 PASS**，生产与正式测试相对Task 1 diff为0。ADDITIVE neutral-seed轮的新首项用例因通道覆盖seed保持PASS，由既有未寻址骨骼用例取得目标RED。
 
 稳定anchor `if (L->initial_keytime_pending) {` 仅由Task 1首次引入；合同-only RED只有缺第106行一个finding，输出 **105 delivered + 14 open + 32 kept + 9 documents + 1 finding**。同步文档后树半 **106 delivered + 14 open + 32 kept + 9 documents + 0 findings**，Git半 **106 rows + 0 findings**。本项证据等级仅为source-derived + unit/CTest，完整Task 3门禁、动态Cry参考差分和远端验收未执行。**空层首项keytime seek已交付；tail链start-after/keytime和通用逐动画flags仍开放**。idle/move、deferred queue、Cry自动flags默认策略、真实GPU、多平台实体机、QNX、`#326` 和完整CryAnimation/CryENGINE parity保持开放，Snowflake与QNX边界未改。本线各能力的当前状态以 `docs/cross_engine/cryengine_parity_status.md` 为准；本文按日期追加的交付日志保持原文。
+
+## 2027-01-01：keytime边界修正
+
+循环时钟零位移不再取模，initial/FIFO looping的key=1在dt=0不再伪回绕。start-at-keytime保留严格近端比较：反向整段跨越不命中，但帧首已在窗口内时即使负speed也命中。缺失/非正duration的initial-keytime不seek并清pending，time=0仅为已验证的首次dt=0，正dt沿用旧时钟。本段取代上文相应无条件简写，不新增能力delivered行。
